@@ -9,11 +9,13 @@ export function BrandLoader({
   step = 0,
   dark = false,
   label = "Loading",
+  caption,
 }: {
   loading?: boolean
   step?: 0 | 1 | 2
   dark?: boolean
   label?: string
+  caption?: string
 }) {
   const progress = stepProgress[step] ?? 0.35
 
@@ -127,6 +129,20 @@ export function BrandLoader({
                 />
               </motion.div>
             </div>
+            {caption && (
+              <motion.p
+                key={caption}
+                initial={{ opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: "easeOut" }}
+                className={cn(
+                  "text-xs font-medium tracking-wide",
+                  dark ? "text-white/75" : "text-muted-foreground"
+                )}
+              >
+                {caption}
+              </motion.p>
+            )}
           </motion.div>
         </motion.div>
       )}

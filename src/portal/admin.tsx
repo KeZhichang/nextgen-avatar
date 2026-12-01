@@ -546,13 +546,13 @@ function OrderDetailInspector({
 
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-2.5">
-                <Avatar className="size-9 rounded-lg border">
+                <Avatar className="size-9 rounded-full border">
                   <AvatarImage
                     src={clientAvatar}
                     alt=""
                     referrerPolicy="no-referrer"
                   />
-                  <AvatarFallback className="rounded-lg text-xs font-semibold">
+                  <AvatarFallback className="rounded-full text-xs font-semibold">
                     {order.client.slice(0, 1).toUpperCase()}
                   </AvatarFallback>
                 </Avatar>
@@ -1894,9 +1894,9 @@ export function AdminSettingsPage() {
                               key={presenter.nameEn}
                               className="flex items-center gap-3 rounded-xl border border-border bg-muted/20 p-3"
                             >
-                              <Avatar className="size-10 rounded-lg">
+                              <Avatar className="size-10 rounded-full">
                                 <AvatarImage src={presenter.avatar} alt="" />
-                                <AvatarFallback className="rounded-lg">
+                                <AvatarFallback className="rounded-full">
                                   {presenter.nameEn.slice(0, 2)}
                                 </AvatarFallback>
                               </Avatar>

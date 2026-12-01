@@ -244,13 +244,13 @@ function WorkbenchSidebar({
                   size="lg"
                   className="h-auto py-2 data-open:bg-sidebar-accent data-open:text-sidebar-accent-foreground"
                 >
-                  <Avatar className="size-8 rounded-lg">
+                  <Avatar className="size-8 rounded-full">
                     <AvatarImage
                       src={account.image}
                       alt=""
                       referrerPolicy="no-referrer"
                     />
-                    <AvatarFallback className="rounded-lg">
+                    <AvatarFallback className="rounded-full">
                       {account.name.slice(0, 1)}
                     </AvatarFallback>
                   </Avatar>

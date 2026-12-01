@@ -398,10 +398,12 @@ export function StripePreviewPayment({
 export function StripePreviewStatus({
   sessionId,
   onPaid,
+  onNonPaid,
   reset,
 }: {
   sessionId: string
   onPaid: (receipt: StripePreviewReceipt) => void
+  onNonPaid?: () => void
   reset: () => void
 }) {
   const { t } = usePortal()
@@ -409,6 +411,7 @@ export function StripePreviewStatus({
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const finish = useEffectEvent(onPaid)
+  const notifyNonPaid = useEffectEvent(() => onNonPaid?.())
 
   useEffect(() => {
     const abort = new AbortController()
@@ -423,11 +426,18 @@ export function StripePreviewStatus({
         const receipt = (await response.json()) as StripePreviewReceipt
         if (abort.signal.aborted) return
         setStatus(receipt.status)
-        if (receipt.status === "paid") finish(receipt)
-        if (receipt.status === "processing")
-          timer = window.setTimeout(() => void check(), 5000)
+        if (receipt.status === "paid") {
+          finish(receipt)
+        } else {
+          notifyNonPaid()
+          if (receipt.status === "processing")
+            timer = window.setTimeout(() => void check(), 5000)
+        }
       } catch {
-        if (!abort.signal.aborted) setFailed(true)
+        if (!abort.signal.aborted) {
+          setFailed(true)
+          notifyNonPaid()
+        }
       }
     }
     void check()

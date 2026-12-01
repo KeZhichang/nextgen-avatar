@@ -668,12 +668,25 @@ export type AuthTransitionState = {
   active: boolean
   portal: "client" | "team"
   step: 0 | 1 | 2
+  captionZh?: string
+  captionEn?: string
 }
 
 type DemoContextValue = {
   isLiveSupabase: boolean
   authLoading: boolean
   authTransition: AuthTransitionState
+  setPortalTransition: (next: {
+    portal?: "client" | "team"
+    step: 0 | 1 | 2
+    captionZh?: string
+    captionEn?: string
+  }) => void
+  finishPortalTransition: (
+    portal?: "client" | "team",
+    caption?: { zh?: string; en?: string }
+  ) => void
+  clearPortalTransition: () => void
   authUser: AuthUser | null
   data: DemoState
   update: (fn: (current: DemoState) => DemoState) => void
@@ -796,13 +809,44 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
-  const finishAuthTransition = useCallback((portal: "client" | "team") => {
-    window.clearTimeout(transitionDismissTimerRef.current)
-    setAuthTransition({ active: true, portal, step: 2 })
-    transitionDismissTimerRef.current = window.setTimeout(() => {
-      setAuthTransition((current) => ({ ...current, active: false }))
-    }, 260)
-  }, [])
+  const setPortalTransition = useCallback(
+    (next: {
+      portal?: "client" | "team"
+      step: 0 | 1 | 2
+      captionZh?: string
+      captionEn?: string
+    }) => {
+      window.clearTimeout(transitionDismissTimerRef.current)
+      setAuthTransition({
+        active: true,
+        portal: next.portal ?? "client",
+        step: next.step,
+        captionZh: next.captionZh,
+        captionEn: next.captionEn,
+      })
+    },
+    []
+  )
+
+  const finishAuthTransition = useCallback(
+    (
+      portal: "client" | "team" = "client",
+      caption?: { zh?: string; en?: string }
+    ) => {
+      window.clearTimeout(transitionDismissTimerRef.current)
+      setAuthTransition({
+        active: true,
+        portal,
+        step: 2,
+        captionZh: caption?.zh,
+        captionEn: caption?.en,
+      })
+      transitionDismissTimerRef.current = window.setTimeout(() => {
+        setAuthTransition((current) => ({ ...current, active: false }))
+      }, 320)
+    },
+    []
+  )
 
   function isDemoOrder(orderId: string): boolean {
     return Boolean(
@@ -2154,6 +2198,9 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         isLiveSupabase: supabaseConfigured,
         authLoading,
         authTransition,
+        setPortalTransition,
+        finishPortalTransition: finishAuthTransition,
+        clearPortalTransition: clearAuthTransition,
         authUser,
         data,
         update: setData,

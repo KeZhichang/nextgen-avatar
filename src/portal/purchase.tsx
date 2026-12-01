@@ -608,7 +608,15 @@ export function CheckoutPage() {
   const { href, t, zh, locale } = usePortal()
   const navigate = useNavigate()
   const [query, setQuery] = useSearchParams()
-  const { data, authUser, createOrder, loadCustomQuote } = useDemo()
+  const {
+    data,
+    authUser,
+    createOrder,
+    loadCustomQuote,
+    setPortalTransition,
+    finishPortalTransition,
+    clearPortalTransition,
+  } = useDemo()
   const amount = Number(query.get("amount"))
   const quota = Number(query.get("quota"))
   const quote = query.get("quote")?.trim() || ""
@@ -707,24 +715,46 @@ export function CheckoutPage() {
     })
   )
   const [created, setCreated] = useState("")
-  const [redirectCountdown, setRedirectCountdown] = useState(2)
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<StripePreviewReceipt>()
 
   useEffect(() => {
+    if (!stripeSession || !stripePreviewConfigured || created) return
+    setPortalTransition({
+      portal: "client",
+      step: 0,
+      captionZh: "正在确认付款结果…",
+      captionEn: "Confirming your payment…",
+    })
+    // Preload destination order-chat chunk while confirming payment so navigation never flashes
+    void import("./production").catch(() => undefined)
+  }, [stripeSession, created, setPortalTransition])
+
+  useEffect(() => {
     if (!created) return
-    const tick = window.setInterval(() => {
-      setRedirectCountdown((prev) => (prev > 1 ? prev - 1 : 0))
-    }, 1000)
-    const timer = window.setTimeout(() => {
+    let active = true
+    setPortalTransition({
+      portal: "client",
+      step: 1,
+      captionZh: "付款成功，正在进入订单工作台…",
+      captionEn: "Payment confirmed · Opening your order workspace…",
+    })
+    void Promise.all([
+      import("./production").catch(() => undefined),
+      new Promise((resolve) => window.setTimeout(resolve, 650)),
+    ]).then(() => {
+      if (!active) return
       void navigate(href("order-chat", { order: created }), { replace: true })
-    }, 2200)
+      finishPortalTransition("client", {
+        zh: "订单已就绪",
+        en: "Order workspace ready",
+      })
+    })
     return () => {
-      window.clearInterval(tick)
-      window.clearTimeout(timer)
+      active = false
     }
-  }, [created, href, navigate])
+  }, [created, href, navigate, setPortalTransition, finishPortalTransition])
   const locked = Boolean(created || stripeSession) || busy
   const chosenPlan = plans.find((item) => item.id === choice)
   const selected =
@@ -1707,12 +1737,7 @@ export function CheckoutPage() {
                   </div>
                 </div>
                 <p className="text-xs text-emerald-800/90">
-                  {redirectCountdown > 0
-                    ? t(
-                        `${redirectCountdown} 秒后自动进入订单工作台…`,
-                        `Redirecting to your order workspace in ${redirectCountdown}s…`
-                      )
-                    : t("正在进入订单工作台…", "Opening your order workspace…")}
+                  {t("正在进入订单工作台…", "Opening your order workspace…")}
                 </p>
                 <Button asChild size="lg" className="w-full">
                   <Link to={href("order-chat", { order: created })}>
@@ -1728,6 +1753,7 @@ export function CheckoutPage() {
                 key={stripeSession}
                 sessionId={stripeSession}
                 onPaid={recordPayment}
+                onNonPaid={clearPortalTransition}
                 reset={resumeCheckout}
               />
             ) : useStripe ? (

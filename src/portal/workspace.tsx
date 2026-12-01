@@ -580,20 +580,20 @@ function ProfileSettingsView({
         <div className="px-4 pb-5 sm:px-6 sm:pb-6">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div className="relative -mt-12 flex items-end sm:-mt-14">
-              <Avatar className="size-22 rounded-2xl bg-card shadow-md ring-4 ring-card sm:size-24">
+              <Avatar className="size-22 rounded-full bg-card shadow-md ring-4 ring-card sm:size-24">
                 <AvatarImage
                   src={account.avatarUrl || clientImage}
                   alt=""
                   referrerPolicy="no-referrer"
                 />
-                <AvatarFallback className="rounded-2xl text-xl font-semibold">
+                <AvatarFallback className="rounded-full text-xl font-semibold">
                   {(account.name || account.email || "U")
                     .slice(0, 1)
                     .toUpperCase()}
                 </AvatarFallback>
               </Avatar>
               <span
-                className="absolute right-0.5 bottom-0.5 size-3.5 rounded-full bg-emerald-500 ring-2 ring-card"
+                className="absolute right-1 bottom-1 size-3.5 rounded-full bg-emerald-500 ring-2 ring-card"
                 aria-hidden="true"
               />
             </div>

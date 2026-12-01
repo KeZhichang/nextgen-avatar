@@ -278,6 +278,7 @@ function AuthTransitionOverlay() {
       step={authTransition.step}
       dark={authTransition.portal === "team"}
       label={zh ? "正在进入工作台" : "Entering workspace"}
+      caption={zh ? authTransition.captionZh : authTransition.captionEn}
     />
   )
 }
