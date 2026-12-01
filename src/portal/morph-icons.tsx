@@ -2,6 +2,7 @@ import {
   BadgeDollarSign,
   Bell,
   BellRing,
+  Camera,
   Check,
   CircleCheck,
   CirclePlay,
@@ -12,6 +13,7 @@ import {
   Eye,
   FileText,
   Film,
+  Focus,
   House,
   IdCard,
   Inbox,
@@ -24,7 +26,6 @@ import {
   Send,
   ShieldCheck,
   SlidersHorizontal,
-  SquarePlay,
   Tag,
   Upload,
   UserRound,
@@ -95,7 +96,7 @@ export const checkoutPlanMorphIcons: Record<
   presenter: { idle: Video, active: CirclePlay },
   cinematic: { idle: Film, active: Clapperboard },
   other: { idle: Layers, active: SlidersHorizontal },
-  trial: { idle: SquarePlay, active: CirclePlay },
+  trial: { idle: Camera, active: Focus },
 }
 
 export function AppMorphIcon({
