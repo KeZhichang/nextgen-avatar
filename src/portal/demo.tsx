@@ -817,6 +817,42 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return { sb, user }
   }
 
+  function dispatchOrderEmailNotification(
+    sb: NonNullable<ReturnType<typeof getSupabaseClient>>,
+    payload: {
+      kind:
+        | "order_created"
+        | "draft_ready"
+        | "revision_requested"
+        | "final_delivered"
+      orderId: string
+      projectTitle?: string
+      note?: string
+      amountDollars?: number
+    }
+  ) {
+    void sb.auth
+      .getSession()
+      .then(({ data }) => {
+        const token = data.session?.access_token
+        if (!token) return
+        const locale =
+          typeof window !== "undefined" &&
+          window.location.pathname.startsWith("/zh")
+            ? "zh"
+            : "en"
+        return fetch("/api/notifications/email", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ ...payload, locale }),
+        })
+      })
+      .catch(() => undefined)
+  }
+
   useEffect(() => {
     dataRef.current = data
   }, [data])
@@ -1164,6 +1200,12 @@ export function DemoProvider({ children }: { children: ReactNode }) {
               bodyZh: orderNotif.bodyZh,
               bodyEn: orderNotif.bodyEn,
             }).catch(() => undefined)
+            dispatchOrderEmailNotification(live.sb, {
+              kind: "order_created",
+              orderId: id,
+              projectTitle: titleEn,
+              amountDollars: total,
+            })
           }
           await loadSnapshotForUser(live.user)
         })
@@ -1724,6 +1766,12 @@ export function DemoProvider({ children }: { children: ReactNode }) {
           bodyEn: `${targetOrder.en} (#${orderId})`,
         }).catch(() => undefined)
       }
+      dispatchOrderEmailNotification(live.sb, {
+        kind: version.type === "final" ? "final_delivered" : "draft_ready",
+        orderId,
+        projectTitle: targetOrder?.en || targetOrder?.zh || orderId,
+        note: version.note?.trim() || messageText.trim() || undefined,
+      })
       return true
     } catch {
       await refreshFromSupabase()
@@ -1778,6 +1826,15 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         undefined,
         messageId
       )
+      if (action === "revision") {
+        const targetOrder = dataRef.current.orders.find((o) => o.id === orderId)
+        dispatchOrderEmailNotification(live.sb, {
+          kind: "revision_requested",
+          orderId,
+          projectTitle: targetOrder?.en || targetOrder?.zh || orderId,
+          note: revisionNote?.trim() || messageText.trim() || undefined,
+        })
+      }
       return true
     } catch {
       await refreshFromSupabase()

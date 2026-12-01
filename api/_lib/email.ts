@@ -123,9 +123,10 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
 }
 
 export async function sendTransactionalEmail(
-  input: TransactionalEmailInput
-): Promise<{ sent: boolean; skipped?: boolean; id?: string }> {
-  const runtimeEnv = resolveRuntimeEnv(process.env)
+  input: TransactionalEmailInput,
+  env: Record<string, string | undefined> = process.env
+): Promise<{ sent: boolean; skipped?: boolean; id?: string; error?: string }> {
+  const runtimeEnv = resolveRuntimeEnv(env)
   const apiKey = runtimeEnv.resendApiKey
   const from = runtimeEnv.mailFrom
   if (!apiKey || !from || !input.to.includes("@")) {
@@ -147,7 +148,9 @@ export async function sendTransactionalEmail(
     }),
   })
   if (!response.ok) {
-    return { sent: false }
+    const detail = await response.text().catch(() => "")
+    console.warn("[email] Resend rejected request:", response.status, detail.slice(0, 240))
+    return { sent: false, error: `resend_${response.status}` }
   }
   const payload = (await response.json().catch(() => ({}))) as { id?: string }
   return { sent: true, id: payload.id }
