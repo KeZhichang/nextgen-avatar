@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router"
 import { LayoutGroup, motion } from "motion/react"
 import {
@@ -718,9 +718,13 @@ export function CheckoutPage() {
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<StripePreviewReceipt>()
+  const startedConfirmRef = useRef("")
+  const redirectedOrderRef = useRef("")
 
   useEffect(() => {
     if (!stripeSession || !stripePreviewConfigured || created) return
+    if (startedConfirmRef.current === stripeSession) return
+    startedConfirmRef.current = stripeSession
     setPortalTransition({
       portal: "client",
       step: 0,
@@ -733,7 +737,9 @@ export function CheckoutPage() {
 
   useEffect(() => {
     if (!created) return
-    let active = true
+    if (redirectedOrderRef.current === created) return
+    redirectedOrderRef.current = created
+    const targetPath = `/${locale}/order-chat?order=${encodeURIComponent(created)}`
     setPortalTransition({
       portal: "client",
       step: 1,
@@ -742,19 +748,15 @@ export function CheckoutPage() {
     })
     void Promise.all([
       import("./production").catch(() => undefined),
-      new Promise((resolve) => window.setTimeout(resolve, 650)),
+      new Promise((resolve) => window.setTimeout(resolve, 600)),
     ]).then(() => {
-      if (!active) return
-      void navigate(href("order-chat", { order: created }), { replace: true })
+      void navigate(targetPath, { replace: true })
       finishPortalTransition("client", {
         zh: "订单已就绪",
         en: "Order workspace ready",
       })
     })
-    return () => {
-      active = false
-    }
-  }, [created, href, navigate, setPortalTransition, finishPortalTransition])
+  }, [created, locale, navigate, setPortalTransition, finishPortalTransition])
   const locked = Boolean(created || stripeSession) || busy
   const chosenPlan = plans.find((item) => item.id === choice)
   const selected =

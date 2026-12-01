@@ -1,4 +1,7 @@
+import { BRAND_LOGO_PNG_BASE64 } from "./brand-logo-base64.js"
 import { resolveRuntimeEnv } from "./env.js"
+
+const BRAND_LOGO_CID = "nextgen-logo"
 
 export type EmailTemplateKind =
   | "order_created"
@@ -27,25 +30,6 @@ function escapeHtml(raw: string): string {
     .replaceAll("'", "&#39;")
 }
 
-function resolveLogoOrigin(actionUrl: string, assetOrigin?: string): string {
-  const candidates = [assetOrigin, actionUrl]
-  for (const candidate of candidates) {
-    if (!candidate) continue
-    try {
-      const parsed = new URL(candidate)
-      if (
-        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
-        !/^(?:localhost|127\.0\.0\.1)$/i.test(parsed.hostname)
-      ) {
-        return parsed.origin
-      }
-    } catch {
-      // ignore invalid URL and fall back
-    }
-  }
-  return "https://nextgen-avatar.vercel.app"
-}
-
 export function renderTransactionalEmail(input: TransactionalEmailInput): {
   subject: string
   html: string
@@ -60,10 +44,7 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
     typeof input.amountDollars === "number" && input.amountDollars > 0
       ? `$${input.amountDollars.toFixed(2)} USD`
       : ""
-  const logoOrigin = resolveLogoOrigin(input.actionUrl, input.assetOrigin)
-  const logoUrl = escapeHtml(
-    `${logoOrigin}/portal-media/nextgen-avatar-mark-small.png`
-  )
+  const logoUrl = `cid:${BRAND_LOGO_CID}`
   const brandTitle = isStudioRecipient ? "NextGen Studio" : "NextGen Avatar"
 
   const templates: Record<
@@ -298,6 +279,13 @@ export async function sendTransactionalEmail(
       to: [input.to],
       subject,
       html,
+      attachments: [
+        {
+          filename: "nextgen-avatar-logo.png",
+          content: BRAND_LOGO_PNG_BASE64,
+          content_id: BRAND_LOGO_CID,
+        },
+      ],
     }),
   })
   if (!response.ok) {
