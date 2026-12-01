@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { appRuntimeEnv } from "@/lib/app-env"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
   type CheckoutExtras,
@@ -29,10 +30,7 @@ import {
 } from "./checkout-catalog"
 import { formatDollars, usePortal } from "./demo"
 
-const publishableKey = (
-  (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string | undefined) ||
-  (import.meta.env.VITE_STRIPE_PREVIEW_PUBLISHABLE_KEY as string | undefined)
-)?.trim()
+const publishableKey = appRuntimeEnv.stripePublishableKey
 
 export const stripeIsLiveMode = Boolean(publishableKey?.startsWith("pk_live_"))
 export const stripePreviewConfigured = Boolean(

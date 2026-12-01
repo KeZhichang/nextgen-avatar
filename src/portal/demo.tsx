@@ -11,6 +11,7 @@ import type { User } from "@supabase/supabase-js"
 import { useTranslation } from "react-i18next"
 import { useParams } from "react-router"
 
+import { appRuntimeEnv } from "@/lib/app-env"
 import { getSupabaseClient, supabaseConfigured } from "@/lib/supabase"
 import { isLocale } from "./i18n"
 import {
@@ -68,19 +69,8 @@ export type {
 
 export const sampleOrder = "NGA-20261108"
 const storageKey = "nextgen-avatar-demo-v2"
-const rawAppEnv = (
-  (import.meta.env.VITE_APP_ENV as string | undefined)?.trim().toLowerCase() ??
-  ""
-)
-export const isTestEnvironment =
-  rawAppEnv === "production" || rawAppEnv === "prod"
-    ? false
-    : rawAppEnv === "test" ||
-        rawAppEnv === "staging" ||
-        rawAppEnv === "development" ||
-        rawAppEnv === "dev"
-      ? true
-      : import.meta.env.DEV
+export const currentAppEnv = appRuntimeEnv.appEnv
+export const isTestEnvironment = appRuntimeEnv.isTestEnvironment
 
 export const testEnvAccounts = {
   client: {
@@ -108,21 +98,12 @@ export const testEnvAccounts = {
   ],
 } as const
 
-const enableLocalDemoInSupabase =
-  (import.meta.env.VITE_ENABLE_DEMO_MODE as string | undefined)
-    ?.trim()
-    .toLowerCase() === "true"
-const hideSampleData = supabaseConfigured
-  ? !enableLocalDemoInSupabase
-  : (import.meta.env.VITE_HIDE_SAMPLE_DATA as string | undefined)
-      ?.trim()
-      .toLowerCase() === "true"
+const hideSampleData = !appRuntimeEnv.enableMockData
 
-export const marketingSiteUrl = (
-  (import.meta.env.VITE_MARKETING_SITE_URL as string | undefined)?.trim() ?? ""
-).replace(/\/+$/, "")
+export const marketingSiteUrl = appRuntimeEnv.marketingSiteUrl
 
-export const demoExperienceEnabled = !supabaseConfigured || !hideSampleData
+export const demoExperienceEnabled =
+  currentAppEnv !== "production" && (!supabaseConfigured || !hideSampleData)
 export const demoClientEmail = "sarah.lin@gmail.com"
 export const demoClientPassword = "nextgen-demo"
 export const demoTeamPassword = "studio-demo"

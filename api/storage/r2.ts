@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient } from "@supabase/supabase-js"
 
+import { resolveRuntimeEnv } from "../_lib/env.js"
 import {
   readR2Config,
   sanitizeR2FileName,
@@ -48,12 +49,9 @@ async function verifyOrderAccess(params: {
   orderCode: string
   env: Record<string, string | undefined>
 }): Promise<boolean> {
-  const supabaseUrl = (
-    params.env.SUPABASE_URL ?? params.env.VITE_SUPABASE_URL
-  )?.trim()
-  const supabaseAnonKey = (
-    params.env.SUPABASE_ANON_KEY ?? params.env.VITE_SUPABASE_PUBLISHABLE_KEY
-  )?.trim()
+  const runtimeEnv = resolveRuntimeEnv(params.env)
+  const supabaseUrl = runtimeEnv.supabaseUrl
+  const supabaseAnonKey = runtimeEnv.supabaseAnonKey
   if (!supabaseUrl || !supabaseAnonKey) return false
 
   const userSb = createClient(supabaseUrl, supabaseAnonKey, {

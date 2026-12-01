@@ -1,5 +1,7 @@
 import { createHmac, createHash } from "node:crypto"
 
+import { resolveRuntimeEnv } from "./env.js"
+
 export type R2EnvConfig = {
   accountId: string
   accessKeyId: string
@@ -11,16 +13,16 @@ export type R2EnvConfig = {
 export function readR2Config(
   env: Record<string, string | undefined> = process.env
 ): R2EnvConfig | null {
-  const accountId = env.R2_ACCOUNT_ID?.trim() ?? ""
-  const accessKeyId = env.R2_ACCESS_KEY_ID?.trim() ?? ""
-  const secretAccessKey = env.R2_SECRET_ACCESS_KEY?.trim() ?? ""
-  const bucketName = env.R2_BUCKET_NAME?.trim() ?? ""
+  const { r2 } = resolveRuntimeEnv(env)
+  const accountId = r2.accountId
+  const accessKeyId = r2.accessKeyId
+  const secretAccessKey = r2.secretAccessKey
+  const bucketName = r2.bucketName
   if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) {
     return null
   }
   const rawEndpoint =
-    env.R2_ENDPOINT?.trim() ||
-    `https://${accountId}.r2.cloudflarestorage.com`
+    r2.endpoint || `https://${accountId}.r2.cloudflarestorage.com`
   const endpoint = rawEndpoint.replace(/\/+$/, "")
   return {
     accountId,

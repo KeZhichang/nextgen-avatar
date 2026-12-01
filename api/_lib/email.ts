@@ -1,3 +1,5 @@
+import { resolveRuntimeEnv } from "./env.js"
+
 export type EmailTemplateKind =
   | "order_created"
   | "draft_ready"
@@ -123,12 +125,9 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
 export async function sendTransactionalEmail(
   input: TransactionalEmailInput
 ): Promise<{ sent: boolean; skipped?: boolean; id?: string }> {
-  const apiKey = process.env.RESEND_API_KEY?.trim()
-  const from = (
-    process.env.MAIL_FROM ||
-    process.env.EMAIL_FROM ||
-    "NextGen Avatar <support@nextgenavatar.com>"
-  ).trim()
+  const runtimeEnv = resolveRuntimeEnv(process.env)
+  const apiKey = runtimeEnv.resendApiKey
+  const from = runtimeEnv.mailFrom
   if (!apiKey || !from || !input.to.includes("@")) {
     return { sent: false, skipped: true }
   }

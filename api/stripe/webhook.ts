@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
 
 import { sendTransactionalEmail } from "../_lib/email.js"
+import { resolveRuntimeEnv } from "../_lib/env.js"
 
 export const config = {
   api: {
@@ -37,18 +38,15 @@ export default async function handler(
     return
   }
 
-  const stripeSecret = (
-    process.env.STRIPE_SECRET_KEY ||
-    process.env.STRIPE_PREVIEW_SECRET_KEY ||
-    ""
-  ).trim()
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim()
-  const supabaseUrl = (
-    process.env.SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    ""
-  ).trim()
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+  const runtimeEnv = resolveRuntimeEnv(process.env)
+  if (runtimeEnv.stripeSecretKeyError) {
+    sendJson(res, 503, { error: runtimeEnv.stripeSecretKeyError })
+    return
+  }
+  const stripeSecret = runtimeEnv.stripeSecretKey
+  const webhookSecret = runtimeEnv.stripeWebhookSecret
+  const supabaseUrl = runtimeEnv.supabaseUrl
+  const serviceRoleKey = runtimeEnv.supabaseServiceRoleKey
 
   if (!stripeSecret || !webhookSecret || !supabaseUrl || !serviceRoleKey) {
     sendJson(res, 503, { error: "webhook_not_configured" })
@@ -246,9 +244,7 @@ export default async function handler(
   })
 
   if (customerEmail) {
-    const appOrigin = (
-      process.env.APP_PUBLIC_URL || "https://nextgenavatar.com"
-    ).replace(/\/$/, "")
+    const appOrigin = runtimeEnv.appPublicUrl
     await sendTransactionalEmail({
       to: customerEmail,
       locale: preferredLocale,

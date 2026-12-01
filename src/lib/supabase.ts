@@ -1,16 +1,11 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 
+import { appRuntimeEnv } from "@/lib/app-env"
 import type { Database } from "@/portal/database.types"
 
-const dataMode = (import.meta.env.VITE_DATA_MODE as string | undefined)
-  ?.trim()
-  .toLowerCase()
-const supabaseUrl = (
-  import.meta.env.VITE_SUPABASE_URL as string | undefined
-)?.trim()
-const supabasePublishableKey = (
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
-)?.trim()
+const dataMode = appRuntimeEnv.dataMode
+const supabaseUrl = appRuntimeEnv.supabaseUrl
+const supabasePublishableKey = appRuntimeEnv.supabasePublishableKey
 
 export const supabaseConfigured =
   dataMode !== "mock" && Boolean(supabaseUrl && supabasePublishableKey)

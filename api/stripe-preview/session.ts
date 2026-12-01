@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import Stripe from "stripe"
 
 import { verifyCheckoutEligibility } from "../_lib/checkout-eligibility.js"
+import { resolveRuntimeEnv } from "../_lib/env.js"
 
 const purpose = "nextgen_avatar_checkout_preview"
 const defaultAddons = { script: 50, duration: 25 }
@@ -76,11 +77,12 @@ function resolveOrigin(req: IncomingMessage) {
 }
 
 export default async function handler(req: Req, res: ServerResponse) {
-  const secret = (
-    process.env.STRIPE_SECRET_KEY ||
-    process.env.STRIPE_PREVIEW_SECRET_KEY ||
-    ""
-  ).trim()
+  const runtimeEnv = resolveRuntimeEnv(process.env)
+  if (runtimeEnv.stripeSecretKeyError) {
+    sendJson(res, 503, { error: runtimeEnv.stripeSecretKeyError })
+    return
+  }
+  const secret = runtimeEnv.stripeSecretKey
   const isLiveKey = /^(?:sk|rk)_live_/.test(secret)
   const isTestKey = /^(?:sk|rk|rkcs)_test_/.test(secret)
   if (!secret || (!isLiveKey && !isTestKey)) {
@@ -113,12 +115,9 @@ export default async function handler(req: Req, res: ServerResponse) {
         authorizationHeader: req.headers.authorization,
         clientId,
         env: {
-          supabaseUrl:
-            process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
-          supabaseAnonKey:
-            process.env.SUPABASE_ANON_KEY ||
-            process.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-          supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+          supabaseUrl: runtimeEnv.supabaseUrl,
+          supabaseAnonKey: runtimeEnv.supabaseAnonKey,
+          supabaseServiceRoleKey: runtimeEnv.supabaseServiceRoleKey,
         },
       })
       if (!eligibility.ok) {

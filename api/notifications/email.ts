@@ -4,6 +4,7 @@ import {
   sendTransactionalEmail,
   type EmailTemplateKind,
 } from "../_lib/email.js"
+import { resolveRuntimeEnv } from "../_lib/env.js"
 
 type Req = IncomingMessage & { body?: unknown }
 
@@ -38,7 +39,7 @@ export default async function handler(req: Req, res: ServerResponse) {
     return
   }
 
-  const internalSecret = process.env.INTERNAL_API_SECRET?.trim()
+  const internalSecret = resolveRuntimeEnv(process.env).internalApiSecret
   const authHeader = req.headers.authorization || ""
   if (internalSecret && authHeader !== `Bearer ${internalSecret}`) {
     sendJson(res, 401, { error: "unauthorized" })
