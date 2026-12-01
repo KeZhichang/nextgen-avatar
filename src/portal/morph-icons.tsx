@@ -23,14 +23,14 @@ import {
   ReceiptText,
   Send,
   ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
+  SquarePlay,
   Tag,
   Upload,
   UserRound,
   Users,
   Video,
   X,
-  Zap,
 } from "lucide"
 import {
   MorphIcon,
@@ -94,8 +94,8 @@ export const checkoutPlanMorphIcons: Record<
 > = {
   presenter: { idle: Video, active: CirclePlay },
   cinematic: { idle: Film, active: Clapperboard },
-  other: { idle: Layers, active: Sparkles },
-  trial: { idle: Sparkles, active: Zap },
+  other: { idle: Layers, active: SlidersHorizontal },
+  trial: { idle: SquarePlay, active: CirclePlay },
 }
 
 export function AppMorphIcon({
