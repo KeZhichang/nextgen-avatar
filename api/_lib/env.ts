@@ -303,9 +303,12 @@ export function resolveRuntimeEnv(
 
   const internalApiSecret = pickScoped(env, appEnv, ["INTERNAL_API_SECRET"])
   const resendApiKey = pickScoped(env, appEnv, ["RESEND_API_KEY"])
-  const mailFrom =
+  const mailFrom = (
     pickScoped(env, appEnv, ["MAIL_FROM", "EMAIL_FROM"]) ||
     "NextGen Avatar <support@nextgenavatar.com>"
+  )
+    .replace(/^["']+|["']+$/g, "")
+    .trim()
 
   const r2: ResolvedR2Env = {
     accountId: pickScoped(env, appEnv, ["R2_ACCOUNT_ID"]),

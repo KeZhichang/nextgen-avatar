@@ -195,12 +195,22 @@ export async function handleEmailNotificationRequest(
   res: ServerResponse,
   env: Record<string, string | undefined> = process.env
 ) {
+  const runtimeEnv = resolveRuntimeEnv(env)
+
+  if (req.method === "GET") {
+    sendJson(res, 200, {
+      configured: Boolean(runtimeEnv.resendApiKey && runtimeEnv.mailFrom),
+      mailFrom: runtimeEnv.mailFrom,
+      appEnv: runtimeEnv.appEnv,
+    })
+    return
+  }
+
   if (req.method !== "POST") {
     sendJson(res, 405, { error: "method_not_allowed" })
     return
   }
 
-  const runtimeEnv = resolveRuntimeEnv(env)
   const internalSecret = runtimeEnv.internalApiSecret
   const authHeader = req.headers.authorization || ""
   const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i)

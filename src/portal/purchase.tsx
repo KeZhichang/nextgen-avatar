@@ -606,6 +606,7 @@ export function AuthPage() {
 
 export function CheckoutPage() {
   const { href, t, zh, locale } = usePortal()
+  const navigate = useNavigate()
   const [query, setQuery] = useSearchParams()
   const { data, authUser, createOrder, loadCustomQuote } = useDemo()
   const amount = Number(query.get("amount"))
@@ -706,9 +707,24 @@ export function CheckoutPage() {
     })
   )
   const [created, setCreated] = useState("")
+  const [redirectCountdown, setRedirectCountdown] = useState(2)
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<StripePreviewReceipt>()
+
+  useEffect(() => {
+    if (!created) return
+    const tick = window.setInterval(() => {
+      setRedirectCountdown((prev) => (prev > 1 ? prev - 1 : 0))
+    }, 1000)
+    const timer = window.setTimeout(() => {
+      void navigate(href("order-chat", { order: created }), { replace: true })
+    }, 2200)
+    return () => {
+      window.clearInterval(tick)
+      window.clearTimeout(timer)
+    }
+  }, [created, href, navigate])
   const locked = Boolean(created || stripeSession) || busy
   const chosenPlan = plans.find((item) => item.id === choice)
   const selected =
@@ -719,10 +735,6 @@ export function CheckoutPage() {
     plans.find((item) => item.id === receipt?.planId) ??
     stripePreviewPlans.find((item) => item.id === receipt?.planId) ??
     selected
-  const effectivePlanPrice = getEffectivePlanPrice(plan)
-  const renewalDiscount = isRenewalApplied(plan)
-    ? plan.price - effectivePlanPrice
-    : 0
   const selectedAddonList = activeAddons.filter(
     (item) => selectedAddons[item.id]
   )
@@ -730,6 +742,12 @@ export function CheckoutPage() {
     (sum, item) => sum + item.price,
     0
   )
+  const effectivePlanPrice = getEffectivePlanPrice(plan)
+  const renewalDiscount =
+    isRenewalApplied(plan) &&
+    (!receipt || receipt.total < plan.price + addonsTotal)
+      ? plan.price - effectivePlanPrice
+      : 0
   const total = receipt?.total ?? effectivePlanPrice + addonsTotal
   const stripeExtras = {
     script: Boolean(selectedAddons.script),
@@ -1688,11 +1706,19 @@ export function CheckoutPage() {
                     </div>
                   </div>
                 </div>
+                <p className="text-xs text-emerald-800/90">
+                  {redirectCountdown > 0
+                    ? t(
+                        `${redirectCountdown} 秒后自动进入订单工作台…`,
+                        `Redirecting to your order workspace in ${redirectCountdown}s…`
+                      )
+                    : t("正在进入订单工作台…", "Opening your order workspace…")}
+                </p>
                 <Button asChild size="lg" className="w-full">
                   <Link to={href("order-chat", { order: created })}>
                     {t(
-                      "进入订单聊天传素材",
-                      "Open order chat and upload materials"
+                      "立即进入订单工作台",
+                      "Open order workspace now"
                     )}
                   </Link>
                 </Button>
