@@ -17,7 +17,6 @@ import {
   Download,
   ExternalLink,
   Film,
-  FolderOpen,
   Globe,
   Inbox,
   Landmark,
@@ -510,7 +509,7 @@ function ProfileSettingsView({
     company: string
   }) => Promise<boolean>
 }) {
-  const { t, href } = usePortal()
+  const { t } = usePortal()
   const [name, setName] = useState(account.name)
   const [email, setEmail] = useState(account.email)
   const [company, setCompany] = useState(account.company)
@@ -596,16 +595,6 @@ function ProfileSettingsView({
                 className="absolute right-1 bottom-1 size-3.5 rounded-full bg-emerald-500 ring-2 ring-card"
                 aria-hidden="true"
               />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <ActionLink
-                size="sm"
-                to={href("checkout", { profile: name || account.name })}
-              >
-                <FolderOpen data-icon="inline-start" aria-hidden="true" />
-                {t("复用人物档案下单", "Reuse presenter profile")}
-              </ActionLink>
             </div>
           </div>
 
