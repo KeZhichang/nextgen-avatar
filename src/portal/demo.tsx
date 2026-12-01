@@ -69,6 +69,16 @@ export type {
 
 export const sampleOrder = "NGA-20261108"
 const storageKey = "nextgen-avatar-demo-v2"
+const seededTestOrderIds = new Set([
+  "NGA-20261125-WAIT",
+  "NGA-20261125-PROD",
+  "NGA-20261125-REVW",
+  "NGA-20261125-DONE",
+])
+const seededTestQuoteIds = new Set(["QUOTE-9021", "QUOTE-8842"])
+function isSeededTestEmail(email: string | undefined): boolean {
+  return Boolean(email?.trim().toLowerCase().endsWith("@nextgenavatar.test"))
+}
 export const currentAppEnv = appRuntimeEnv.appEnv
 export const isTestEnvironment = appRuntimeEnv.isTestEnvironment
 
@@ -862,8 +872,25 @@ export function DemoProvider({ children }: { children: ReactNode }) {
           }),
         ])
         setData((current) => {
+          const filteredRealOrders = hideSampleData
+            ? snapshot.orders.filter((item) => !seededTestOrderIds.has(item.id))
+            : snapshot.orders
+          const filteredClients = hideSampleData
+            ? snapshot.clients.filter((item) => !isSeededTestEmail(item.email))
+            : snapshot.clients
+          const filteredQuotes = hideSampleData
+            ? snapshot.customQuotes.filter(
+                (item) => !seededTestQuoteIds.has(item.id)
+              )
+            : snapshot.customQuotes
+          const filteredNotifications = hideSampleData
+            ? snapshot.notifications.filter(
+                (item) => !item.orderId || !seededTestOrderIds.has(item.orderId)
+              )
+            : snapshot.notifications
+
           const mergedOrders = mergeWithSampleOrders(
-            snapshot.orders,
+            filteredRealOrders,
             current.orders,
             snapshot.account.name,
             Boolean(snapshot.teamMemberId)
@@ -891,26 +918,26 @@ export function DemoProvider({ children }: { children: ReactNode }) {
                 ?.roleId === "admin"
                 ? "admin"
                 : "producer",
-            clients: snapshot.clients,
+            clients: filteredClients,
             customQuotes:
-              snapshot.customQuotes.length > 0
-                ? snapshot.customQuotes
+              filteredQuotes.length > 0
+                ? filteredQuotes
                 : !hideSampleData
                   ? current.customQuotes.length > 0
                     ? current.customQuotes
                     : defaultDemoQuotes
                   : [],
             notifications:
-              snapshot.notifications.length > 0
-                ? snapshot.notifications
+              filteredNotifications.length > 0
+                ? filteredNotifications
                 : !hideSampleData
                   ? current.notifications.length > 0
                     ? current.notifications
                     : defaultDemoNotifications
                   : [],
             unread:
-              snapshot.notifications.length > 0
-                ? snapshot.unread
+              filteredNotifications.length > 0
+                ? filteredNotifications.some((item) => !item.isRead)
                 : !hideSampleData &&
                   (current.notifications.length > 0
                     ? current.notifications.some((item) => !item.isRead)

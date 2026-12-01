@@ -670,7 +670,7 @@ export function AdminLoginPage() {
               </FieldGroup>
             </form>
 
-            {isTestEnvironment && isLiveSupabase && (
+            {isTestEnvironment && isLiveSupabase && demoExperienceEnabled && (
               <>
                 <div className="flex items-center gap-3 text-xs text-muted-foreground">
                   <Separator className="min-w-0 flex-1" />
@@ -775,7 +775,7 @@ export function AdminLoginPage() {
                 "Accounts are provisioned by administrators."
               )}
             </span>
-            {isTestEnvironment && (
+            {isTestEnvironment && demoExperienceEnabled && (
               <ActionLink size="xs" variant="ghost" to={href("auth")}>
                 {t("← 返回客户端登录", "← Back to client sign in")}
               </ActionLink>

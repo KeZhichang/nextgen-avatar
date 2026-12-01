@@ -534,7 +534,9 @@ export function AuthPage() {
                               ? t("发送重置链接", "Send reset link")
                               : labels.register}
                       </Button>
-                      {panel === "login" && isTestEnvironment && (
+                      {panel === "login" &&
+                        isTestEnvironment &&
+                        demoExperienceEnabled && (
                         <div className="flex flex-col gap-3 pt-1">
                           <div className="flex items-center gap-3 text-xs text-muted-foreground">
                             <Separator className="min-w-0 flex-1" />
@@ -581,7 +583,7 @@ export function AuthPage() {
               ))}
             </Tabs>
           </CardContent>
-          {isTestEnvironment && (
+          {isTestEnvironment && demoExperienceEnabled && (
             <CardFooter className="justify-between border-t bg-muted/25 py-3 text-xs text-muted-foreground">
               <span>{t("测试环境 · 内部制作后台", "Test env · Studio Console")}</span>
               <Link
