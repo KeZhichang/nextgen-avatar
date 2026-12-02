@@ -662,13 +662,15 @@ export async function createOrderInDb(
 
   const method: PaymentMethodType =
     order.method === "apple" || order.method === "ach" ? order.method : "card"
+  const isDynamicMixPlan =
+    order.plan.startsWith("mix-") && order.plan !== "mix-6-2"
   const { error } = await sb.from("orders").insert({
     id: order.id,
     client_id: userId,
     title_zh: order.zh,
     title_en: order.en,
     status: order.status as OrderStatus,
-    plan_id: order.plan === "quote" ? null : order.plan,
+    plan_id: order.plan === "quote" || isDynamicMixPlan ? null : order.plan,
     custom_quote_id: options?.customQuoteId ?? null,
     addon_ids: addonIds,
     video_credits_total: order.count,
@@ -714,9 +716,10 @@ export async function insertMessageInDb(
   versionRef?: EntryVersionRef,
   attachments?: ChatAttachment[],
   senderMeta?: MessageSenderMeta,
-  messageId?: string
+  messageId?: string,
+  extraMetadata?: Record<string, unknown>
 ) {
-  const metadata: Record<string, unknown> = {}
+  const metadata: Record<string, unknown> = { ...(extraMetadata ?? {}) }
   if (versionRef) metadata.versionRef = versionRef
   if (senderMeta?.name) metadata.sender = senderMeta
 
@@ -751,6 +754,40 @@ export async function insertMessageInDb(
     const { error: attErr } = await sb.from("order_attachments").insert(rows)
     if (attErr) throw attErr
   }
+}
+
+export async function attachDraftToOrderInDb(
+  sb: SbClient,
+  orderId: string,
+  userId: string,
+  draftId: string,
+  body: string,
+  attachments: ChatAttachment[],
+  senderMeta?: MessageSenderMeta
+): Promise<boolean> {
+  const { data: existing } = await sb
+    .from("order_messages")
+    .select("id")
+    .eq("order_id", orderId)
+    .contains("metadata", { draftId })
+    .limit(1)
+    .maybeSingle()
+
+  if (existing?.id) return false
+
+  await insertMessageInDb(
+    sb,
+    orderId,
+    userId,
+    "client",
+    body,
+    undefined,
+    attachments,
+    senderMeta,
+    undefined,
+    { draftId, source: "marketing_builder" }
+  )
+  return true
 }
 
 export async function insertVersionInDb(

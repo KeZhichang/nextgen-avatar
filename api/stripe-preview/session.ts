@@ -5,17 +5,18 @@ import { verifyCheckoutEligibility } from "../_lib/checkout-eligibility.js"
 import { resolveRuntimeEnv } from "../_lib/env.js"
 
 const purpose = "nextgen_avatar_checkout_preview"
-const defaultAddons = { script: 50, duration: 25 }
+const defaultAddons = { script: 25, duration: 15 }
 const defaultPlans = [
-  { id: "trial", zh: "体验视频（单条）", en: "Trial Video (1 video)", price: 59, count: 1 },
-  { id: "presenter-5", zh: "AI 标准版口播 · 5 条套餐", en: "AI Standard Presenter · 5 Videos", price: 459, count: 5 },
-  { id: "presenter-10", zh: "AI 标准版口播 · 10 条套餐", en: "AI Standard Presenter · 10 Videos", price: 759, count: 10 },
-  { id: "presenter-15", zh: "AI 标准版口播 · 15 条套餐", en: "AI Standard Presenter · 15 Videos", price: 999, count: 15 },
-  { id: "cinematic-4", zh: "AI 电影版口播 · 4 条套餐", en: "AI Cinematic Presenter · 4 Videos", price: 459, count: 4 },
-  { id: "cinematic-6", zh: "AI 电影版口播 · 6 条套餐", en: "AI Cinematic Presenter · 6 Videos", price: 599, count: 6 },
-  { id: "cinematic-8", zh: "AI 电影版口播 · 8 条套餐", en: "AI Cinematic Presenter · 8 Videos", price: 739, count: 8 },
-  { id: "pro", zh: "专业 5 条套餐", en: "Pro 5-Pack", price: 299, count: 5 },
-  { id: "ent", zh: "企业 15 条套餐", en: "Enterprise 15-Pack", price: 765, count: 15 },
+  { id: "trial", zh: "体验视频（单条）", en: "Trial Video (1 video)", price: 39, count: 1 },
+  { id: "presenter-single", zh: "AI 标准版口播 · 单条按次", en: "AI Standard Presenter · Single", price: 69, count: 1 },
+  { id: "presenter-4", zh: "AI 标准版口播 · 4 条套餐", en: "AI Standard Presenter · 4 Videos", price: 349, count: 4 },
+  { id: "presenter-8", zh: "AI 标准版口播 · 8 条套餐", en: "AI Standard Presenter · 8 Videos", price: 569, count: 8 },
+  { id: "presenter-12", zh: "AI 标准版口播 · 12 条套餐", en: "AI Standard Presenter · 12 Videos", price: 769, count: 12 },
+  { id: "cinematic-single", zh: "AI 电影版口播 · 单条按次", en: "AI Cinematic Presenter · Single", price: 79, count: 1 },
+  { id: "cinematic-4", zh: "AI 电影版口播 · 4 条套餐", en: "AI Cinematic Presenter · 4 Videos", price: 399, count: 4 },
+  { id: "cinematic-8", zh: "AI 电影版口播 · 8 条套餐", en: "AI Cinematic Presenter · 8 Videos", price: 669, count: 8 },
+  { id: "cinematic-12", zh: "AI 电影版口播 · 12 条套餐", en: "AI Cinematic Presenter · 12 Videos", price: 919, count: 12 },
+  { id: "mix-6-2", zh: "个人品牌混合套餐（6 标准 + 2 电影）", en: "Personal Brand Hybrid Plan (6 Standard + 2 Cinematic)", price: 499, count: 8 },
   { id: "quote", zh: "定制报价单", en: "Custom quote", price: 1250, count: 10 },
 ]
 
@@ -213,6 +214,11 @@ export default async function handler(req: Req, res: ServerResponse) {
         typeof input?.customQuoteId === "string" && input.customQuoteId.trim()
           ? input.customQuoteId.trim().slice(0, 64)
           : ""
+      const draftId =
+        typeof input?.draftId === "string" &&
+        /^[A-Za-z0-9_-]{12,64}$/.test(input.draftId.trim())
+          ? input.draftId.trim()
+          : ""
       const projectName =
         typeof input?.projectName === "string" && input.projectName.trim()
           ? input.projectName.trim().slice(0, 100)
@@ -241,6 +247,7 @@ export default async function handler(req: Req, res: ServerResponse) {
           : undefined
 
       if (customQuoteId) returnQuery.set("quote", customQuoteId)
+      if (draftId) returnQuery.set("draft", draftId)
 
       const session = await stripe.checkout.sessions.create({
         mode: "payment",
@@ -274,6 +281,7 @@ export default async function handler(req: Req, res: ServerResponse) {
           duration: extras.duration ? "1" : "0",
           ...(clientId ? { clientId } : {}),
           ...(customQuoteId ? { customQuoteId } : {}),
+          ...(draftId ? { draftId } : {}),
           ...(projectName ? { projectName } : {}),
           ...(videoCount ? { videoCount } : {}),
           ...(addonIds ? { addonIds } : {}),

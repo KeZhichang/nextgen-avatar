@@ -184,6 +184,11 @@ export function stripePreviewPlugin(
         inputRecord.customQuoteId.trim()
           ? inputRecord.customQuoteId.trim().slice(0, 64)
           : ""
+      const draftId =
+        typeof inputRecord.draftId === "string" &&
+        /^[A-Za-z0-9_-]{12,64}$/.test(inputRecord.draftId.trim())
+          ? inputRecord.draftId.trim()
+          : ""
       const projectName =
         typeof inputRecord.projectName === "string" &&
         inputRecord.projectName.trim()
@@ -214,6 +219,7 @@ export function stripePreviewPlugin(
           ? inputRecord.customerEmail.trim().slice(0, 120)
           : "checkout-preview@example.com"
       if (customQuoteId) returnQuery.set("quote", customQuoteId)
+      if (draftId) returnQuery.set("draft", draftId)
 
       const session = await stripe.checkout.sessions.create({
         mode: "payment",
@@ -243,6 +249,7 @@ export function stripePreviewPlugin(
           duration: extras.duration ? "1" : "0",
           ...(clientId ? { clientId } : {}),
           ...(customQuoteId ? { customQuoteId } : {}),
+          ...(draftId ? { draftId } : {}),
           ...(projectName ? { projectName } : {}),
           ...(videoCount ? { videoCount } : {}),
           ...(addonIds ? { addonIds } : {}),

@@ -30,56 +30,115 @@ const fallbackPlans: Record<string, ServerPlanPricing> = {
     nameZh: "体验视频（单条）",
     nameEn: "Trial Video (1 video)",
     videoCount: 1,
-    priceDollars: 59,
+    priceDollars: 39,
   },
-  "presenter-5": {
-    id: "presenter-5",
-    nameZh: "AI 标准版口播 · 5 条套餐",
-    nameEn: "AI Standard Presenter · 5 Videos",
-    videoCount: 5,
-    priceDollars: 459,
-    renewalDollars: 359,
+  "presenter-single": {
+    id: "presenter-single",
+    nameZh: "AI 标准版口播 · 单条按次",
+    nameEn: "AI Standard Presenter · Single",
+    videoCount: 1,
+    priceDollars: 69,
   },
-  "presenter-10": {
-    id: "presenter-10",
-    nameZh: "AI 标准版口播 · 10 条套餐",
-    nameEn: "AI Standard Presenter · 10 Videos",
-    videoCount: 10,
-    priceDollars: 759,
-    renewalDollars: 659,
+  "presenter-4": {
+    id: "presenter-4",
+    nameZh: "AI 标准版口播 · 4 条套餐",
+    nameEn: "AI Standard Presenter · 4 Videos",
+    videoCount: 4,
+    priceDollars: 349,
+    renewalDollars: 249,
   },
-  "presenter-15": {
-    id: "presenter-15",
-    nameZh: "AI 标准版口播 · 15 条套餐",
-    nameEn: "AI Standard Presenter · 15 Videos",
-    videoCount: 15,
-    priceDollars: 999,
-    renewalDollars: 899,
+  "presenter-8": {
+    id: "presenter-8",
+    nameZh: "AI 标准版口播 · 8 条套餐",
+    nameEn: "AI Standard Presenter · 8 Videos",
+    videoCount: 8,
+    priceDollars: 569,
+    renewalDollars: 469,
+  },
+  "presenter-12": {
+    id: "presenter-12",
+    nameZh: "AI 标准版口播 · 12 条套餐",
+    nameEn: "AI Standard Presenter · 12 Videos",
+    videoCount: 12,
+    priceDollars: 769,
+    renewalDollars: 669,
+  },
+  "cinematic-single": {
+    id: "cinematic-single",
+    nameZh: "AI 电影版口播 · 单条按次",
+    nameEn: "AI Cinematic Presenter · Single",
+    videoCount: 1,
+    priceDollars: 79,
   },
   "cinematic-4": {
     id: "cinematic-4",
     nameZh: "AI 电影版口播 · 4 条套餐",
     nameEn: "AI Cinematic Presenter · 4 Videos",
     videoCount: 4,
-    priceDollars: 459,
-    renewalDollars: 359,
-  },
-  "cinematic-6": {
-    id: "cinematic-6",
-    nameZh: "AI 电影版口播 · 6 条套餐",
-    nameEn: "AI Cinematic Presenter · 6 Videos",
-    videoCount: 6,
-    priceDollars: 599,
-    renewalDollars: 499,
+    priceDollars: 399,
+    renewalDollars: 299,
   },
   "cinematic-8": {
     id: "cinematic-8",
     nameZh: "AI 电影版口播 · 8 条套餐",
     nameEn: "AI Cinematic Presenter · 8 Videos",
     videoCount: 8,
-    priceDollars: 739,
-    renewalDollars: 639,
+    priceDollars: 669,
+    renewalDollars: 569,
   },
+  "cinematic-12": {
+    id: "cinematic-12",
+    nameZh: "AI 电影版口播 · 12 条套餐",
+    nameEn: "AI Cinematic Presenter · 12 Videos",
+    videoCount: 12,
+    priceDollars: 919,
+    renewalDollars: 819,
+  },
+  "mix-6-2": {
+    id: "mix-6-2",
+    nameZh: "个人品牌混合套餐（6 标准 + 2 电影）",
+    nameEn: "Personal Brand Hybrid Plan (6 Standard + 2 Cinematic)",
+    videoCount: 8,
+    priceDollars: 499,
+  },
+}
+
+const presenterRenewalByCount: Record<number, number> = {
+  4: 249,
+  8: 469,
+  12: 669,
+}
+const cinematicRenewalByCount: Record<number, number> = {
+  4: 299,
+  8: 569,
+  12: 819,
+}
+
+function resolveFallbackPlan(rawPlanId: string): ServerPlanPricing | undefined {
+  const cleanId = rawPlanId.endsWith("-scripts")
+    ? rawPlanId.slice(0, -"-scripts".length)
+    : rawPlanId
+  if (fallbackPlans[cleanId]) return fallbackPlans[cleanId]
+  const match = /^mix-(\d+)-(\d+)$/.exec(cleanId)
+  if (!match) return undefined
+  const standard = Number(match[1])
+  const cinematic = Number(match[2])
+  const total = standard + cinematic
+  if (standard < 1 || cinematic < 1) return undefined
+  const pRenewal = presenterRenewalByCount[total]
+  const cRenewal = cinematicRenewalByCount[total]
+  if (!pRenewal || !cRenewal) return undefined
+  const renewalDollars =
+    Math.round(((standard * pRenewal + cinematic * cRenewal) * 100) / total) /
+    100
+  return {
+    id: cleanId,
+    nameZh: `自选混搭套餐（${standard} 标准 + ${cinematic} 电影）`,
+    nameEn: `Mixed Presenter Plan (${standard} Standard + ${cinematic} Cinematic)`,
+    videoCount: total,
+    priceDollars: Math.round((renewalDollars + 100) * 100) / 100,
+    renewalDollars,
+  }
 }
 
 function readBearerToken(authorizationHeader: string | string[] | undefined) {
@@ -99,7 +158,10 @@ export async function verifyCheckoutEligibility(options: {
   env: CheckoutEligibilityEnv
 }): Promise<EligibilityCheckResult> {
   const { planId, locale, authorizationHeader, clientId, env } = options
-  if (!planId || planId === "quote") {
+  const normalizedPlanId = planId.endsWith("-scripts")
+    ? planId.slice(0, -"-scripts".length)
+    : planId
+  if (!normalizedPlanId || normalizedPlanId === "quote") {
     return { ok: true, isRepeatCustomer: false, appliedRenewal: false }
   }
 
@@ -162,7 +224,7 @@ export async function verifyCheckoutEligibility(options: {
       const apiKey = serviceRoleKey || anonKey
       const authBearer = serviceRoleKey || userToken || anonKey
       const planRes = await fetch(
-        `${supabaseUrl}/rest/v1/plans?id=eq.${encodeURIComponent(planId)}&select=id,name_zh,name_en,video_count,price_cents,renewal_price_cents&limit=1`,
+        `${supabaseUrl}/rest/v1/plans?id=eq.${encodeURIComponent(normalizedPlanId)}&select=id,name_zh,name_en,video_count,price_cents,renewal_price_cents&limit=1`,
         {
           headers: {
             apikey: apiKey,
@@ -200,8 +262,8 @@ export async function verifyCheckoutEligibility(options: {
     }
   }
 
-  // Rule 1: Starter Trial ($59) is strictly limited to new customers (first order only)
-  if (planId === "trial" && isRepeatCustomer) {
+  // Rule 1: Starter Trial ($39) is strictly limited to new customers (first order only)
+  if (normalizedPlanId === "trial" && isRepeatCustomer) {
     return {
       ok: false,
       status: 403,
@@ -210,7 +272,7 @@ export async function verifyCheckoutEligibility(options: {
   }
 
   // Rule 2: Repeat customers automatically receive renewal pricing; new customers pay first-month price
-  const authoritative = dbPlan ?? fallbackPlans[planId]
+  const authoritative = dbPlan ?? resolveFallbackPlan(normalizedPlanId)
   if (!authoritative) {
     return { ok: true, isRepeatCustomer, appliedRenewal: false }
   }

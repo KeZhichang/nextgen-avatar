@@ -2,6 +2,10 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
 
+import {
+  buildDraftMessageBody,
+  readDraftManifestFromR2,
+} from "../_lib/draft.js"
 import { sendTransactionalEmail } from "../_lib/email.js"
 import { resolveRuntimeEnv } from "../_lib/env.js"
 
@@ -141,6 +145,7 @@ export default async function handler(
   let titleZh = meta.projectName?.trim() || "数字人视频制作"
   let titleEn = meta.projectName?.trim() || "Digital avatar video production"
 
+  let persistedPlanId = planId
   if (planId) {
     const { data: planRow } = await sb
       .from("plans")
@@ -153,6 +158,8 @@ export default async function handler(
         titleZh = planRow.name_zh
         titleEn = planRow.name_en
       }
+    } else {
+      persistedPlanId = null
     }
   } else if (customQuoteId) {
     const { data: quoteRow } = await sb
@@ -199,7 +206,7 @@ export default async function handler(
     title_zh: titleZh,
     title_en: titleEn,
     status: "waiting_assets",
-    plan_id: planId,
+    plan_id: persistedPlanId,
     custom_quote_id: customQuoteId,
     addon_ids: addonIds,
     video_credits_total: videoCreditsTotal,
@@ -224,6 +231,54 @@ export default async function handler(
     reason: "purchase",
     note: `Stripe session ${session.id}`,
   })
+
+  const draftId = meta.draftId?.trim() || ""
+  if (draftId) {
+    try {
+      const manifest = await readDraftManifestFromR2(draftId, process.env)
+      if (manifest && (manifest.files.length > 0 || manifest.script)) {
+        const { data: existingDraftMsg } = await sb
+          .from("order_messages")
+          .select("id")
+          .eq("order_id", orderId)
+          .contains("metadata", { draftId })
+          .limit(1)
+          .maybeSingle()
+
+        if (!existingDraftMsg?.id) {
+          const body = buildDraftMessageBody(manifest)
+          const { data: msgRow } = await sb
+            .from("order_messages")
+            .insert({
+              order_id: orderId,
+              sender_user_id: clientId,
+              sender_side: "client",
+              body,
+              metadata: { draftId, source: "marketing_builder" },
+            })
+            .select("id")
+            .single()
+
+          if (msgRow?.id && manifest.files.length > 0) {
+            await sb.from("order_attachments").insert(
+              manifest.files.map((file) => ({
+                order_id: orderId,
+                message_id: msgRow.id,
+                uploader_user_id: clientId,
+                r2_key: file.fileId,
+                file_name: file.name,
+                mime_type: file.contentType || "application/octet-stream",
+                size_bytes: file.size || 0,
+                status: "ready",
+              }))
+            )
+          }
+        }
+      }
+    } catch (draftErr) {
+      console.warn("[api/stripe/webhook] failed to attach draft:", draftErr)
+    }
+  }
 
   if (customQuoteId) {
     await sb

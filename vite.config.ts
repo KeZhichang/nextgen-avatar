@@ -7,6 +7,7 @@ import {
   resolveRuntimeEnv,
 } from "./api/_lib/env.ts"
 import { emailNotificationsPlugin } from "./server/email-notifications.ts"
+import { publicApisPlugin } from "./server/public-apis.ts"
 import { r2StoragePlugin } from "./server/r2-storage.ts"
 import { stripePreviewPlugin } from "./server/stripe-preview.ts"
 
@@ -51,6 +52,11 @@ export default defineConfig(({ mode }) => {
       APP_ENV: runtimeEnv.appEnv,
     }),
     emailNotificationsPlugin({
+      ...mergedEnv,
+      VITE_APP_ENV: runtimeEnv.appEnv,
+      APP_ENV: runtimeEnv.appEnv,
+    }),
+    publicApisPlugin({
       ...mergedEnv,
       VITE_APP_ENV: runtimeEnv.appEnv,
       APP_ENV: runtimeEnv.appEnv,

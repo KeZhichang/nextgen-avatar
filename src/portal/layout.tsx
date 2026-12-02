@@ -146,7 +146,7 @@ export function LanguageSwitch({ dark = false }: { dark?: boolean }) {
                 option.minWidth,
                 selected
                   ? dark
-                    ? "text-primary-foreground"
+                    ? "text-brand-gold-foreground"
                     : "text-primary"
                   : dark
                     ? "text-white/75 hover:text-white"
@@ -169,7 +169,7 @@ export function LanguageSwitch({ dark = false }: { dark?: boolean }) {
                   }
                   className={cn(
                     "pointer-events-none absolute inset-0 z-0 rounded-md shadow-xs",
-                    dark ? "bg-primary" : "bg-card"
+                    dark ? "bg-brand-gold" : "bg-card"
                   )}
                 />
               )}

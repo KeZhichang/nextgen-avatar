@@ -32,6 +32,7 @@ import {
 } from "./rbac"
 import {
   addTeamMemberInDb,
+  attachDraftToOrderInDb,
   createOrderInDb,
   fetchAuthenticatedSnapshot,
   fetchCustomQuoteInDb,
@@ -672,6 +673,60 @@ export type AuthTransitionState = {
   captionEn?: string
 }
 
+export type DraftAttachmentFile = {
+  kind: "front" | "side" | "half" | "voice"
+  objectKey: string
+  fileId: string
+  name: string
+  contentType: string
+  size: number
+  previewUrl?: string
+}
+
+export type OrderDraftPayload = {
+  draftId: string
+  locale?: "en" | "zh"
+  planId?: string
+  topicId?: string
+  topicTitle?: string
+  script: string
+  files: DraftAttachmentFile[]
+}
+
+function formatDraftSubmissionBody(draft: OrderDraftPayload): string {
+  const zh = draft.locale === "zh"
+  const lines: string[] = [
+    zh
+      ? "已从官网项目准备页同步初始制作素材："
+      : "Initial production materials synced from the website project builder:",
+  ]
+  if (draft.topicTitle) {
+    lines.push(
+      zh ? `参考选题：${draft.topicTitle}` : `Selected topic: ${draft.topicTitle}`
+    )
+  }
+  const photoCount = draft.files.filter((f) => f.kind !== "voice").length
+  const hasVoice = draft.files.some((f) => f.kind === "voice")
+  const parts: string[] = []
+  if (photoCount > 0) {
+    parts.push(zh ? `${photoCount} 张参考照片` : `${photoCount} reference photo(s)`)
+  }
+  if (hasVoice) {
+    parts.push(zh ? "1 段声音样本" : "1 voice sample")
+  }
+  if (parts.length > 0) {
+    lines.push(
+      zh ? `附带文件：${parts.join("、")}` : `Attached files: ${parts.join(", ")}`
+    )
+  }
+  if (draft.script.trim()) {
+    lines.push("")
+    lines.push(zh ? "【口播脚本】" : "[Spoken Script]")
+    lines.push(draft.script.trim())
+  }
+  return lines.join("\n")
+}
+
 type DemoContextValue = {
   isLiveSupabase: boolean
   authLoading: boolean
@@ -701,6 +756,8 @@ type DemoContextValue = {
       addonIds?: string[]
       customQuoteId?: string
       receiptUrl?: string
+      draftId?: string
+      draftPayload?: OrderDraftPayload | null
     }
   ) => string
   refreshFromSupabase: () => Promise<void>
@@ -1153,6 +1210,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       addonIds?: string[]
       customQuoteId?: string
       receiptUrl?: string
+      draftId?: string
+      draftPayload?: OrderDraftPayload | null
     }
   ) {
     const paymentSession = options?.paymentSession
@@ -1173,15 +1232,39 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     const titleEn = cleanProject || `${plan.en} · ${shortDate}`
 
     const live = getLiveDbUser()
+    const draftPayload = options?.draftPayload ?? null
+    const draftAttachments: ChatAttachment[] = draftPayload
+      ? draftPayload.files.map((file) => ({
+          name: file.name,
+          type: file.contentType || "application/octet-stream",
+          size: file.size || 0,
+          fileId: file.fileId,
+        }))
+      : []
+    const draftBody = draftPayload ? formatDraftSubmissionBody(draftPayload) : ""
+
+    const baseOrder = order(
+      id,
+      titleZh,
+      titleEn,
+      dataRef.current.account.name || authUserRef.current?.email || "Client",
+      "waiting_assets",
+      ""
+    )
     const createdOrder: Order = {
-      ...order(
-        id,
-        titleZh,
-        titleEn,
-        dataRef.current.account.name || authUserRef.current?.email || "Client",
-        "waiting_assets",
-        ""
-      ),
+      ...baseOrder,
+      entries:
+        draftPayload && (draftBody || draftAttachments.length > 0)
+          ? [
+              ...baseOrder.entries,
+              {
+                id: `draft-msg-${crypto.randomUUID().slice(0, 8)}`,
+                side: "client",
+                text: draftBody,
+                ...(draftAttachments.length ? { attachments: draftAttachments } : {}),
+              },
+            ]
+          : baseOrder.entries,
       clientId: live?.user.id,
       plan: plan.id,
       count: plan.count,
@@ -1227,7 +1310,53 @@ export function DemoProvider({ children }: { children: ReactNode }) {
           receiptUrl: options?.receiptUrl,
         }
       )
-        .then(async ({ existed }) => {
+        .then(async ({ orderId: persistedOrderId, existed }) => {
+          const targetDraftId = options?.draftId || draftPayload?.draftId
+          if (targetDraftId) {
+            let resolvedDraft = draftPayload
+            if (!resolvedDraft) {
+              try {
+                const draftRes = await fetch(
+                  `/api/storage/draft?id=${encodeURIComponent(targetDraftId)}`
+                )
+                if (draftRes.ok) {
+                  const json = (await draftRes.json()) as {
+                    draft?: OrderDraftPayload
+                  }
+                  resolvedDraft = json.draft ?? null
+                }
+              } catch {
+                resolvedDraft = null
+              }
+            }
+            if (
+              resolvedDraft &&
+              (resolvedDraft.files.length > 0 || resolvedDraft.script.trim())
+            ) {
+              const attachmentsToPersist: ChatAttachment[] =
+                resolvedDraft.files.map((file) => ({
+                  name: file.name,
+                  type: file.contentType || "application/octet-stream",
+                  size: file.size || 0,
+                  fileId: file.fileId,
+                }))
+              await attachDraftToOrderInDb(
+                live.sb,
+                persistedOrderId,
+                live.user.id,
+                resolvedDraft.draftId,
+                formatDraftSubmissionBody(resolvedDraft),
+                attachmentsToPersist,
+                {
+                  name:
+                    dataRef.current.account.name ||
+                    authUserRef.current?.fullName ||
+                    authUserRef.current?.email ||
+                    "Client",
+                }
+              ).catch(() => undefined)
+            }
+          }
           if (!existed) {
             if (options?.customQuoteId) {
               await markCustomQuotePaidInDb(
@@ -1237,7 +1366,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
             }
             await insertNotificationInDb(live.sb, {
               recipientUserId: live.user.id,
-              orderId: id,
+              orderId: persistedOrderId,
               eventType: "order_created",
               titleZh: orderNotif.titleZh,
               titleEn: orderNotif.titleEn,
@@ -1246,7 +1375,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
             }).catch(() => undefined)
             dispatchOrderEmailNotification(live.sb, {
               kind: "order_created",
-              orderId: id,
+              orderId: persistedOrderId,
               projectTitle: titleEn,
               amountDollars: total,
             })

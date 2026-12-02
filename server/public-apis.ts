@@ -1,0 +1,44 @@
+import type { IncomingMessage, ServerResponse } from "node:http"
+import type { Plugin } from "vite"
+
+import { handleCatalogPricingRequest } from "../api/catalog/pricing.ts"
+import { handleDraftStorageRequest } from "../api/storage/draft.ts"
+
+export function publicApisPlugin(
+  env: Record<string, string | undefined>
+): Plugin {
+  const mergedEnv: Record<string, string | undefined> = {
+    ...process.env,
+    ...env,
+  }
+
+  const mountPricing = (req: IncomingMessage, res: ServerResponse) => {
+    void handleCatalogPricingRequest(req, res, mergedEnv).catch((err) => {
+      console.error("[vite/catalog-pricing] unhandled error:", err)
+      res.statusCode = 500
+      res.setHeader("Content-Type", "application/json; charset=utf-8")
+      res.end(JSON.stringify({ error: "pricing_unavailable" }))
+    })
+  }
+
+  const mountDraft = (req: IncomingMessage, res: ServerResponse) => {
+    void handleDraftStorageRequest(req, res, mergedEnv).catch((err) => {
+      console.error("[vite/storage-draft] unhandled error:", err)
+      res.statusCode = 500
+      res.setHeader("Content-Type", "application/json; charset=utf-8")
+      res.end(JSON.stringify({ error: "draft_storage_failed" }))
+    })
+  }
+
+  return {
+    name: "nextgen-public-apis",
+    configureServer(server) {
+      server.middlewares.use("/api/catalog/pricing", mountPricing)
+      server.middlewares.use("/api/storage/draft", mountDraft)
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use("/api/catalog/pricing", mountPricing)
+      server.middlewares.use("/api/storage/draft", mountDraft)
+    },
+  }
+}

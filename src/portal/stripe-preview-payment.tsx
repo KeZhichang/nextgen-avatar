@@ -42,10 +42,10 @@ export const stripePreviewConfigured = Boolean(
 const appearance: Appearance = {
   theme: "stripe",
   variables: {
-    colorPrimary: "#1f4bc4",
-    colorBackground: "#fbfcfe",
-    colorText: "#111c30",
-    colorTextSecondary: "#45536b",
+    colorPrimary: "#181818",
+    colorBackground: "#ffffff",
+    colorText: "#181818",
+    colorTextSecondary: "#585753",
     colorDanger: "#dc2626",
     fontFamily:
       '"Manrope Variable", "PingFang SC", "Noto Sans SC", system-ui, sans-serif',
@@ -53,7 +53,7 @@ const appearance: Appearance = {
     spacingUnit: "4px",
     borderRadius: "8px",
   },
-  rules: { ".Input": { border: "1px solid #cbd4e2", boxShadow: "none" } },
+  rules: { ".Input": { border: "1px solid #cac8c0", boxShadow: "none" } },
 }
 
 const expressCheckoutOptions = {
@@ -242,6 +242,7 @@ export function StripePreviewPayment({
   clientId,
   customerEmail,
   customQuoteId,
+  draftId,
   projectName,
   canSubmit = true,
   total,
@@ -257,6 +258,7 @@ export function StripePreviewPayment({
   clientId?: string
   customerEmail?: string
   customQuoteId?: string
+  draftId?: string
   projectName?: string
   canSubmit?: boolean
   total: number
@@ -278,6 +280,7 @@ export function StripePreviewPayment({
     clientId: clientId || undefined,
     customerEmail: customerEmail || undefined,
     customQuoteId: customQuoteId || undefined,
+    draftId: draftId || undefined,
     projectName: projectName || undefined,
     locale,
   })

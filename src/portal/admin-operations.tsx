@@ -146,9 +146,9 @@ function emptyPlanDraft(): PlanDraft {
     en: "",
     tagZh: "",
     tagEn: "",
-    count: "5",
-    price: "459",
-    renewal: "359",
+    count: "4",
+    price: "349",
+    renewal: "249",
     regular: "",
     active: true,
   }
@@ -1133,7 +1133,7 @@ export function PricingCatalogView() {
                               code: event.target.value,
                             })
                           }
-                          placeholder="presenter-5"
+                          placeholder="presenter-4"
                         />
                       </InputGroup>
                       {planDraft.id && (
@@ -1930,7 +1930,7 @@ export function CustomQuotesView() {
                   value={activeUrl}
                   size={104}
                   margin={1}
-                  foregroundColor="#101b2d"
+                  foregroundColor="#181818"
                   backgroundColor="#ffffff"
                   className="rounded-xl border border-border bg-white p-2 shadow-2xs"
                 >

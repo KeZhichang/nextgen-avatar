@@ -85,6 +85,40 @@ async function verifyOrderAccess(params: {
   return false
 }
 
+async function verifyDraftAttachmentAccess(params: {
+  token: string
+  objectKey: string
+  env: Record<string, string | undefined>
+}): Promise<boolean> {
+  const runtimeEnv = resolveRuntimeEnv(params.env)
+  const supabaseUrl = runtimeEnv.supabaseUrl
+  const supabaseAnonKey = runtimeEnv.supabaseAnonKey
+  if (!supabaseUrl || !supabaseAnonKey) return false
+
+  const userSb = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+      },
+    },
+  })
+
+  const { data: userData, error: userError } = await userSb.auth.getUser(
+    params.token
+  )
+  if (userError || !userData.user) return false
+
+  const { data, error } = await userSb
+    .from("order_attachments")
+    .select("order_id")
+    .eq("r2_key", `r2:${params.objectKey}`)
+    .limit(1)
+    .maybeSingle()
+
+  return !error && Boolean(data?.order_id)
+}
+
 export async function handleR2StorageRequest(
   req: Req,
   res: ServerResponse,
@@ -185,20 +219,30 @@ export async function handleR2StorageRequest(
     const rawKey =
       typeof body.objectKey === "string" ? body.objectKey.trim() : ""
     const objectKey = rawKey.startsWith("r2:") ? rawKey.slice(3) : rawKey
-    const match = /^orders\/([A-Za-z0-9_-]{3,40})\/(attachments|videos)\/([A-Za-z0-9._-]+)$/.exec(
-      objectKey
-    )
-    if (!match) {
+    const orderMatch =
+      /^orders\/([A-Za-z0-9_-]{3,40})\/(attachments|videos)\/([A-Za-z0-9._-]+)$/.exec(
+        objectKey
+      )
+    const draftMatch =
+      /^drafts\/([A-Za-z0-9_-]{12,64})\/(front|side|half|voice)\/([A-Za-z0-9._-]+)$/.exec(
+        objectKey
+      )
+    if (!orderMatch && !draftMatch) {
       sendJson(res, 400, { error: "invalid_object_key" })
       return
     }
 
-    const orderCode = match[1]
-    const allowed = await verifyOrderAccess({
-      token,
-      orderCode,
-      env,
-    })
+    const allowed = orderMatch
+      ? await verifyOrderAccess({
+          token,
+          orderCode: orderMatch[1],
+          env,
+        })
+      : await verifyDraftAttachmentAccess({
+          token,
+          objectKey,
+          env,
+        })
     if (!allowed) {
       sendJson(res, 403, { error: "forbidden_order" })
       return
