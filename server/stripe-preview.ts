@@ -37,7 +37,13 @@ function extrasFrom(input: unknown): CheckoutExtras | undefined {
   if (!("script" in input) || !("duration" in input)) return
   if (typeof input.script !== "boolean" || typeof input.duration !== "boolean")
     return
-  return { script: input.script, duration: input.duration }
+  const creativeScript =
+    "creativeScript" in input && input.creativeScript === true
+  return {
+    script: input.script,
+    creativeScript,
+    duration: input.duration,
+  }
 }
 
 export function stripePreviewPlugin(
@@ -161,14 +167,19 @@ export function stripePreviewPlugin(
           details.push({ name: addon.name.slice(0, 80), price: addon.price })
         }
       } else {
-        if (extras.script)
+        if (extras.creativeScript)
           details.push({
-            name: zh ? "额外口播脚本" : "Additional script",
+            name: zh ? "深度原创脚本撰写" : "Creative Scriptwriting",
+            price: defaultAddons.creativeScript,
+          })
+        else if (extras.script)
+          details.push({
+            name: zh ? "专业口播脚本撰写" : "Professional Scriptwriting",
             price: defaultAddons.script,
           })
         if (extras.duration)
           details.push({
-            name: zh ? "延长视频时长" : "Extended duration",
+            name: zh ? "单条延长时长 (+30 秒)" : "Extra runtime (+30 seconds)",
             price: defaultAddons.duration,
           })
       }
@@ -178,6 +189,7 @@ export function stripePreviewPlugin(
       )
       const returnQuery = new URLSearchParams({ plan: planId })
       if (extras.script) returnQuery.set("script", "1")
+      if (extras.creativeScript) returnQuery.set("creative", "1")
       if (extras.duration) returnQuery.set("duration", "1")
       const customQuoteId =
         typeof inputRecord.customQuoteId === "string" &&
@@ -246,6 +258,7 @@ export function stripePreviewPlugin(
           planId,
           locale,
           script: extras.script ? "1" : "0",
+          creative: extras.creativeScript ? "1" : "0",
           duration: extras.duration ? "1" : "0",
           ...(clientId ? { clientId } : {}),
           ...(customQuoteId ? { customQuoteId } : {}),
@@ -281,8 +294,9 @@ export function stripePreviewPlugin(
       })
       const metadata = session.metadata
       const planId = metadata?.planId ?? ""
-      const extras = {
+      const extras: CheckoutExtras = {
         script: metadata?.script === "1",
+        creativeScript: metadata?.creative === "1",
         duration: metadata?.duration === "1",
       }
       if (

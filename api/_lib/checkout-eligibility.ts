@@ -24,75 +24,114 @@ export type EligibilityCheckResult = {
   authoritativeCount?: number
 }
 
+const ANNUAL_SERVICE_MONTHS = 12
+const ANNUAL_BILLED_MONTHS = 11
+
 const fallbackPlans: Record<string, ServerPlanPricing> = {
   trial: {
     id: "trial",
     nameZh: "体验视频（单条）",
     nameEn: "Trial Video (1 video)",
     videoCount: 1,
-    priceDollars: 39,
+    priceDollars: 59,
   },
   "presenter-single": {
     id: "presenter-single",
     nameZh: "AI 标准版口播 · 单条按次",
     nameEn: "AI Standard Presenter · Single",
     videoCount: 1,
-    priceDollars: 69,
+    priceDollars: 75,
   },
   "presenter-4": {
     id: "presenter-4",
-    nameZh: "AI 标准版口播 · 4 条套餐",
-    nameEn: "AI Standard Presenter · 4 Videos",
+    nameZh: "AI 标准版口播 · 4 条/月",
+    nameEn: "AI Standard Presenter · 4 Videos/mo",
     videoCount: 4,
-    priceDollars: 349,
-    renewalDollars: 249,
+    priceDollars: 249,
   },
   "presenter-8": {
     id: "presenter-8",
-    nameZh: "AI 标准版口播 · 8 条套餐",
-    nameEn: "AI Standard Presenter · 8 Videos",
+    nameZh: "AI 标准版口播 · 8 条/月",
+    nameEn: "AI Standard Presenter · 8 Videos/mo",
     videoCount: 8,
-    priceDollars: 569,
-    renewalDollars: 469,
+    priceDollars: 469,
   },
   "presenter-12": {
     id: "presenter-12",
-    nameZh: "AI 标准版口播 · 12 条套餐",
-    nameEn: "AI Standard Presenter · 12 Videos",
+    nameZh: "AI 标准版口播 · 12 条/月",
+    nameEn: "AI Standard Presenter · 12 Videos/mo",
     videoCount: 12,
-    priceDollars: 769,
-    renewalDollars: 669,
+    priceDollars: 669,
+  },
+  "presenter-4-yearly": {
+    id: "presenter-4-yearly",
+    nameZh: "AI 标准版口播 · 年付 48 条（4条/月）",
+    nameEn: "AI Standard Presenter · Yearly 48 (4/mo)",
+    videoCount: 48,
+    priceDollars: 2739,
+  },
+  "presenter-8-yearly": {
+    id: "presenter-8-yearly",
+    nameZh: "AI 标准版口播 · 年付 96 条（8条/月）",
+    nameEn: "AI Standard Presenter · Yearly 96 (8/mo)",
+    videoCount: 96,
+    priceDollars: 5159,
+  },
+  "presenter-12-yearly": {
+    id: "presenter-12-yearly",
+    nameZh: "AI 标准版口播 · 年付 144 条（12条/月）",
+    nameEn: "AI Standard Presenter · Yearly 144 (12/mo)",
+    videoCount: 144,
+    priceDollars: 7359,
   },
   "cinematic-single": {
     id: "cinematic-single",
     nameZh: "AI 电影版口播 · 单条按次",
     nameEn: "AI Cinematic Presenter · Single",
     videoCount: 1,
-    priceDollars: 79,
+    priceDollars: 89,
   },
   "cinematic-4": {
     id: "cinematic-4",
-    nameZh: "AI 电影版口播 · 4 条套餐",
-    nameEn: "AI Cinematic Presenter · 4 Videos",
+    nameZh: "AI 电影版口播 · 4 条/月",
+    nameEn: "AI Cinematic Presenter · 4 Videos/mo",
     videoCount: 4,
-    priceDollars: 399,
-    renewalDollars: 299,
+    priceDollars: 299,
   },
   "cinematic-8": {
     id: "cinematic-8",
-    nameZh: "AI 电影版口播 · 8 条套餐",
-    nameEn: "AI Cinematic Presenter · 8 Videos",
+    nameZh: "AI 电影版口播 · 8 条/月",
+    nameEn: "AI Cinematic Presenter · 8 Videos/mo",
     videoCount: 8,
-    priceDollars: 669,
-    renewalDollars: 569,
+    priceDollars: 569,
   },
   "cinematic-12": {
     id: "cinematic-12",
-    nameZh: "AI 电影版口播 · 12 条套餐",
-    nameEn: "AI Cinematic Presenter · 12 Videos",
+    nameZh: "AI 电影版口播 · 12 条/月",
+    nameEn: "AI Cinematic Presenter · 12 Videos/mo",
     videoCount: 12,
-    priceDollars: 919,
-    renewalDollars: 819,
+    priceDollars: 819,
+  },
+  "cinematic-4-yearly": {
+    id: "cinematic-4-yearly",
+    nameZh: "AI 电影版口播 · 年付 48 条（4条/月）",
+    nameEn: "AI Cinematic Presenter · Yearly 48 (4/mo)",
+    videoCount: 48,
+    priceDollars: 3289,
+  },
+  "cinematic-8-yearly": {
+    id: "cinematic-8-yearly",
+    nameZh: "AI 电影版口播 · 年付 96 条（8条/月）",
+    nameEn: "AI Cinematic Presenter · Yearly 96 (8/mo)",
+    videoCount: 96,
+    priceDollars: 6259,
+  },
+  "cinematic-12-yearly": {
+    id: "cinematic-12-yearly",
+    nameZh: "AI 电影版口播 · 年付 144 条（12条/月）",
+    nameEn: "AI Cinematic Presenter · Yearly 144 (12/mo)",
+    videoCount: 144,
+    priceDollars: 9009,
   },
   "mix-6-2": {
     id: "mix-6-2",
@@ -103,21 +142,30 @@ const fallbackPlans: Record<string, ServerPlanPricing> = {
   },
 }
 
-const presenterRenewalByCount: Record<number, number> = {
+const presenterMonthlyByCount: Record<number, number> = {
   4: 249,
   8: 469,
   12: 669,
 }
-const cinematicRenewalByCount: Record<number, number> = {
+const cinematicMonthlyByCount: Record<number, number> = {
   4: 299,
   8: 569,
   12: 819,
 }
 
+function stripScriptSuffix(rawPlanId: string): string {
+  const trimmed = rawPlanId.trim()
+  if (trimmed.endsWith("-creative")) {
+    return trimmed.slice(0, -"-creative".length)
+  }
+  if (trimmed.endsWith("-scripts")) {
+    return trimmed.slice(0, -"-scripts".length)
+  }
+  return trimmed
+}
+
 function resolveFallbackPlan(rawPlanId: string): ServerPlanPricing | undefined {
-  const cleanId = rawPlanId.endsWith("-scripts")
-    ? rawPlanId.slice(0, -"-scripts".length)
-    : rawPlanId
+  const cleanId = stripScriptSuffix(rawPlanId)
   if (fallbackPlans[cleanId]) return fallbackPlans[cleanId]
   const match = /^mix-(\d+)-(\d+)$/.exec(cleanId)
   if (!match) return undefined
@@ -125,19 +173,18 @@ function resolveFallbackPlan(rawPlanId: string): ServerPlanPricing | undefined {
   const cinematic = Number(match[2])
   const total = standard + cinematic
   if (standard < 1 || cinematic < 1) return undefined
-  const pRenewal = presenterRenewalByCount[total]
-  const cRenewal = cinematicRenewalByCount[total]
-  if (!pRenewal || !cRenewal) return undefined
-  const renewalDollars =
-    Math.round(((standard * pRenewal + cinematic * cRenewal) * 100) / total) /
+  const pMonthly = presenterMonthlyByCount[total]
+  const cMonthly = cinematicMonthlyByCount[total]
+  if (!pMonthly || !cMonthly) return undefined
+  const monthlyDollars =
+    Math.round(((standard * pMonthly + cinematic * cMonthly) * 100) / total) /
     100
   return {
     id: cleanId,
     nameZh: `自选混搭套餐（${standard} 标准 + ${cinematic} 电影）`,
     nameEn: `Mixed Presenter Plan (${standard} Standard + ${cinematic} Cinematic)`,
     videoCount: total,
-    priceDollars: Math.round((renewalDollars + 100) * 100) / 100,
-    renewalDollars,
+    priceDollars: monthlyDollars,
   }
 }
 
@@ -158,9 +205,7 @@ export async function verifyCheckoutEligibility(options: {
   env: CheckoutEligibilityEnv
 }): Promise<EligibilityCheckResult> {
   const { planId, locale, authorizationHeader, clientId, env } = options
-  const normalizedPlanId = planId.endsWith("-scripts")
-    ? planId.slice(0, -"-scripts".length)
-    : planId
+  const normalizedPlanId = stripScriptSuffix(planId)
   if (!normalizedPlanId || normalizedPlanId === "quote") {
     return { ok: true, isRepeatCustomer: false, appliedRenewal: false }
   }
@@ -223,17 +268,18 @@ export async function verifyCheckoutEligibility(options: {
     try {
       const apiKey = serviceRoleKey || anonKey
       const authBearer = serviceRoleKey || userToken || anonKey
-      const planRes = await fetch(
-        `${supabaseUrl}/rest/v1/plans?id=eq.${encodeURIComponent(normalizedPlanId)}&select=id,name_zh,name_en,video_count,price_cents,renewal_price_cents&limit=1`,
-        {
-          headers: {
-            apikey: apiKey,
-            Authorization: `Bearer ${authBearer}`,
-          },
-        }
-      )
-      if (planRes.ok) {
-        const rows = (await planRes.json()) as Array<{
+      const fetchPlanRow = async (id: string) => {
+        const res = await fetch(
+          `${supabaseUrl}/rest/v1/plans?id=eq.${encodeURIComponent(id)}&select=id,name_zh,name_en,video_count,price_cents,renewal_price_cents&limit=1`,
+          {
+            headers: {
+              apikey: apiKey,
+              Authorization: `Bearer ${authBearer}`,
+            },
+          }
+        )
+        if (!res.ok) return null
+        const rows = (await res.json()) as Array<{
           id: string
           name_zh: string
           name_en: string
@@ -241,19 +287,45 @@ export async function verifyCheckoutEligibility(options: {
           price_cents: number
           renewal_price_cents?: number | null
         }>
-        const row = rows[0]
-        if (row && row.price_cents > 0) {
+        return rows[0] ?? null
+      }
+
+      const row = await fetchPlanRow(normalizedPlanId)
+      if (row && row.price_cents > 0) {
+        dbPlan = {
+          id: row.id,
+          nameZh: row.name_zh,
+          nameEn: row.name_en,
+          videoCount: row.video_count,
+          priceDollars: Math.round(row.price_cents) / 100,
+          renewalDollars:
+            typeof row.renewal_price_cents === "number" &&
+            row.renewal_price_cents > 0
+              ? Math.round(row.renewal_price_cents) / 100
+              : undefined,
+        }
+      } else if (normalizedPlanId.endsWith("-yearly")) {
+        // Fallback: derive yearly pricing dynamically from monthly DB row if yearly row isn't seeded yet
+        const monthlyId = normalizedPlanId.slice(0, -"-yearly".length)
+        const monthlyRow = await fetchPlanRow(monthlyId)
+        if (monthlyRow && monthlyRow.price_cents > 0) {
+          const baseMonthlyDollars =
+            typeof monthlyRow.renewal_price_cents === "number" &&
+            monthlyRow.renewal_price_cents > 0
+              ? Math.round(monthlyRow.renewal_price_cents) / 100
+              : Math.round(monthlyRow.price_cents) / 100
+          const fallbackMeta = fallbackPlans[normalizedPlanId]
           dbPlan = {
-            id: row.id,
-            nameZh: row.name_zh,
-            nameEn: row.name_en,
-            videoCount: row.video_count,
-            priceDollars: Math.round(row.price_cents) / 100,
-            renewalDollars:
-              typeof row.renewal_price_cents === "number" &&
-              row.renewal_price_cents > 0
-                ? Math.round(row.renewal_price_cents) / 100
-                : fallbackPlans[row.id]?.renewalDollars,
+            id: normalizedPlanId,
+            nameZh:
+              fallbackMeta?.nameZh ??
+              `${monthlyRow.name_zh}（年付）`,
+            nameEn:
+              fallbackMeta?.nameEn ??
+              `${monthlyRow.name_en} (Yearly)`,
+            videoCount: monthlyRow.video_count * ANNUAL_SERVICE_MONTHS,
+            priceDollars:
+              Math.round(baseMonthlyDollars * ANNUAL_BILLED_MONTHS * 100) / 100,
           }
         }
       }
@@ -262,7 +334,7 @@ export async function verifyCheckoutEligibility(options: {
     }
   }
 
-  // Rule 1: Starter Trial ($39) is strictly limited to new customers (first order only)
+  // Rule 1: Starter Trial is strictly limited to new customers (first order only)
   if (normalizedPlanId === "trial" && isRepeatCustomer) {
     return {
       ok: false,
@@ -271,7 +343,6 @@ export async function verifyCheckoutEligibility(options: {
     }
   }
 
-  // Rule 2: Repeat customers automatically receive renewal pricing; new customers pay first-month price
   const authoritative = dbPlan ?? resolveFallbackPlan(normalizedPlanId)
   if (!authoritative) {
     return { ok: true, isRepeatCustomer, appliedRenewal: false }

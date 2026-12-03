@@ -1,0 +1,1167 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Link, useNavigate, useSearchParams } from "react-router"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Save,
+  UserCheck,
+  X,
+} from "lucide-react"
+import { toast } from "sonner"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Separator } from "@/components/ui/separator"
+import { Spinner } from "@/components/ui/spinner"
+import {
+  Stepper,
+  StepperIndicator,
+  StepperItem,
+  StepperList,
+  StepperSeparator,
+  StepperTitle,
+  StepperTrigger,
+} from "@/components/ui/stepper"
+import { useDemo, usePortal } from "./demo"
+import { BrandMark, LanguageSwitch } from "./layout"
+import { V6_ACADEMY_PRESETS } from "./v6-academy"
+import {
+  StepAboutYou,
+  StepAppearance,
+  StepBranding,
+  StepFinalReview,
+  StepVideoContent,
+  StepVideoStyle,
+  StepVoice,
+  type WizardConsentState,
+} from "./v6-create-steps"
+import {
+  createDefaultBrandingSpec,
+  createDefaultContentSpec,
+  useV6Studio,
+} from "./v6-store"
+import {
+  V6_SUBMITTED_FIRST_TIME_NOTICE,
+  v6SpringTransition,
+  v6StepSlideVariants,
+  type VideoProject,
+} from "./v6-types"
+
+type StepId =
+  | "about"
+  | "style"
+  | "photos"
+  | "voice"
+  | "content"
+  | "branding"
+  | "review"
+
+const ALL_STEP_DEFS: ReadonlyArray<{
+  id: StepId
+  zh: string
+  shortZh: string
+  en: string
+  shortEn: string
+  firstTimeOnly?: boolean
+}> = [
+  { id: "about", zh: "基础资料", shortZh: "基础资料", en: "About you", shortEn: "About you" },
+  { id: "style", zh: "风格与额度", shortZh: "风格与额度", en: "Style & balance", shortEn: "Style & balance" },
+  { id: "photos", zh: "上传照片", shortZh: "上传照片", en: "Photo", shortEn: "Photo", firstTimeOnly: true },
+  { id: "voice", zh: "采集声音", shortZh: "采集声音", en: "Voice", shortEn: "Voice", firstTimeOnly: true },
+  { id: "content", zh: "视频内容", shortZh: "视频内容", en: "Your video", shortEn: "Your video" },
+  { id: "branding", zh: "品牌与结尾", shortZh: "品牌与结尾", en: "Branding", shortEn: "Branding" },
+  { id: "review", zh: "最终确认", shortZh: "最终确认", en: "Final review", shortEn: "Review" },
+]
+
+function V6CreateWizardBody({
+  variant = "dialog",
+  initialDraftId,
+  initialTopicId,
+  initialStep,
+  forceNewAvatar = false,
+  onDraftCreated,
+  onRequestClose,
+  onCreateAnother,
+}: {
+  variant?: "dialog" | "page"
+  initialDraftId?: string | null
+  initialTopicId?: string | null
+  initialStep?: number | null
+  forceNewAvatar?: boolean
+  onDraftCreated?: (draftId: string) => void
+  onRequestClose?: () => void
+  onCreateAnother?: () => void
+}) {
+  const { t, href, zh } = usePortal()
+  const { data, authUser } = useDemo()
+  const {
+    projects,
+    activeAvatar,
+    defaultBrandProfile,
+    entitlementSummary,
+    entitlementsError,
+    refresh,
+    createProjectDraft,
+    saveProjectDraft,
+    submitProject,
+  } = useV6Studio()
+  const navigate = useNavigate()
+  const prefersReducedMotion = useReducedMotion()
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const contentInnerRef = useRef<HTMLDivElement | null>(null)
+  const [dialogBodyHeight, setDialogBodyHeight] = useState<number | "auto">(
+    "auto"
+  )
+
+  const [draft, setDraft] = useState<VideoProject | null>(null)
+  const [initializing, setInitializing] = useState(true)
+  const [stepIndex, setStepIndex] = useState(0)
+  const [maxReachedStepIndex, setMaxReachedStepIndex] = useState(0)
+  const [returnToReview, setReturnToReview] = useState(false)
+  const [direction, setDirection] = useState(1)
+  const [saving, setSaving] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [submittedProject, setSubmittedProject] = useState<VideoProject | null>(
+    null
+  )
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [consents, setConsents] = useState<WizardConsentState>({
+    likenessVoice: false,
+    digitalAvatar: false,
+    serviceTerms: false,
+    futureReuse: true,
+    publicShowcase: false,
+  })
+
+  const initOnceRef = useRef(false)
+  const usesExistingAvatar = Boolean(activeAvatar) && !forceNewAvatar
+
+  const visibleSteps = useMemo(
+    () =>
+      ALL_STEP_DEFS.filter((s) => !(usesExistingAvatar && s.firstTimeOnly)),
+    [usesExistingAvatar]
+  )
+
+  useEffect(() => {
+    if (initOnceRef.current) return
+    initOnceRef.current = true
+
+    async function boot() {
+      let loaded: VideoProject | undefined
+      if (initialDraftId) {
+        loaded = projects.find((p) => p.id === initialDraftId)
+      }
+
+      if (loaded) {
+        const loadedAvail =
+          entitlementSummary[loaded.entitlementType]?.available ?? 0
+        if (loadedAvail <= 0) {
+          const fallbackEntitlement: "presenter" | "cinematic" | "trial" | null =
+            entitlementSummary.presenter.available > 0
+              ? "presenter"
+              : entitlementSummary.cinematic.available > 0
+                ? "cinematic"
+                : entitlementSummary.trial.available > 0
+                  ? "trial"
+                  : null
+          if (fallbackEntitlement) {
+            loaded = {
+              ...loaded,
+              entitlementType: fallbackEntitlement,
+              videoStyle:
+                fallbackEntitlement === "cinematic" ? "cinematic" : "presenter",
+              isTrial: fallbackEntitlement === "trial",
+            }
+          }
+        }
+      }
+
+      if (!loaded) {
+        const matchedTopic = initialTopicId
+          ? V6_ACADEMY_PRESETS.find((tp) => tp.id === initialTopicId)
+          : undefined
+        const defaultEntitlement: "presenter" | "cinematic" | "trial" =
+          entitlementSummary.presenter.available > 0
+            ? "presenter"
+            : entitlementSummary.cinematic.available > 0
+              ? "cinematic"
+              : entitlementSummary.trial.available > 0
+                ? "trial"
+                : "presenter"
+        const defaultStyle: "presenter" | "cinematic" =
+          defaultEntitlement === "cinematic" ? "cinematic" : "presenter"
+
+        const priorProjects = [...projects]
+          .filter((p) => p.status !== "draft")
+          .sort(
+            (a, b) =>
+              new Date(b.updatedAt || b.createdAt).getTime() -
+              new Date(a.updatedAt || a.createdAt).getTime()
+          )
+        const latestAboutSource =
+          priorProjects.find(
+            (p) => p.aboutSnapshot.industry || p.aboutSnapshot.businessSummary
+          ) ??
+          projects.find((p) => p.aboutSnapshot.industry) ??
+          priorProjects[0]
+        const latestMediaSource = !forceNewAvatar
+          ? priorProjects.find(
+              (p) =>
+                p.rawMaterials.photos.length > 0 || Boolean(p.rawMaterials.voice)
+            )
+          : undefined
+
+        loaded = await createProjectDraft({
+          entitlementType: defaultEntitlement,
+          videoStyle: defaultStyle,
+          usesExistingAvatar,
+          avatarProfileId: usesExistingAvatar ? (activeAvatar?.id ?? null) : null,
+          title: matchedTopic
+            ? zh
+              ? matchedTopic.titleZh
+              : matchedTopic.titleEn
+            : "",
+          aboutSnapshot: {
+            fullName:
+              latestAboutSource?.aboutSnapshot.fullName ||
+              data.account.name ||
+              authUser?.fullName ||
+              "",
+            industry:
+              matchedTopic?.industryId ||
+              latestAboutSource?.aboutSnapshot.industry ||
+              "",
+            industryOther: latestAboutSource?.aboutSnapshot.industryOther || "",
+            company:
+              latestAboutSource?.aboutSnapshot.company ||
+              data.account.company ||
+              defaultBrandProfile?.company ||
+              "",
+            businessSummary:
+              latestAboutSource?.aboutSnapshot.businessSummary || "",
+          },
+          rawMaterials:
+            !usesExistingAvatar && latestMediaSource
+              ? {
+                  photos: [...latestMediaSource.rawMaterials.photos],
+                  voice: latestMediaSource.rawMaterials.voice
+                    ? { ...latestMediaSource.rawMaterials.voice }
+                    : null,
+                  appearancePreferences:
+                    latestMediaSource.rawMaterials.appearancePreferences || "",
+                }
+              : undefined,
+          contentSpec: matchedTopic
+            ? {
+                ...createDefaultContentSpec(),
+                entryMode: "find_topic",
+                scriptOption: "professional",
+                topicId: matchedTopic.id,
+                topicTitle: zh ? matchedTopic.titleZh : matchedTopic.titleEn,
+                ideaBrief: zh ? matchedTopic.outlineZh : matchedTopic.outlineEn,
+                aspectRatio: matchedTopic.aspectRatio,
+              }
+            : createDefaultContentSpec(),
+          brandingSpec: createDefaultBrandingSpec(defaultBrandProfile),
+        })
+
+        onDraftCreated?.(loaded.id)
+      }
+
+      setDraft(loaded)
+      let startIdx = 0
+      if (initialStep && Number.isFinite(initialStep)) {
+        startIdx = Math.max(
+          0,
+          Math.min(visibleSteps.length - 1, initialStep - 1)
+        )
+      } else if (loaded.currentStep > 1) {
+        startIdx = Math.min(visibleSteps.length - 1, loaded.currentStep - 1)
+      }
+      setStepIndex(startIdx)
+      setMaxReachedStepIndex(startIdx)
+      setInitializing(false)
+    }
+
+    void boot()
+  }, [
+    initialDraftId,
+    initialTopicId,
+    initialStep,
+    projects,
+    entitlementSummary,
+    usesExistingAvatar,
+    forceNewAvatar,
+    activeAvatar,
+    defaultBrandProfile,
+    data.account.name,
+    data.account.company,
+    authUser?.fullName,
+    zh,
+    createProjectDraft,
+    onDraftCreated,
+    visibleSteps.length,
+  ])
+
+  const currentStep = visibleSteps[stepIndex] ?? visibleSteps[0]
+  const totalCollectionSteps = visibleSteps.length - 1
+  const isReview = currentStep?.id === "review"
+  const styleStepIndex = visibleSteps.findIndex((s) => s.id === "style")
+  const hasSelectedStyleBalance = Boolean(
+    draft &&
+      !entitlementsError &&
+      (entitlementSummary[draft.entitlementType]?.available ?? 0) > 0
+  )
+
+  useEffect(() => {
+    if (variant !== "dialog" || initializing || submittedProject) return
+    const el = contentInnerRef.current
+    if (!el || typeof ResizeObserver === "undefined") return
+
+    const measure = () => {
+      const raw = Math.ceil(el.getBoundingClientRect().height)
+      if (raw < 120) return
+      const maxAllowed = Math.max(
+        340,
+        Math.floor(window.innerHeight * 0.9) - 188
+      )
+      const target = Math.min(maxAllowed, Math.max(340, raw))
+      setDialogBodyHeight((prev) => (prev === target ? prev : target))
+    }
+
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    window.addEventListener("resize", measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", measure)
+    }
+  }, [variant, initializing, submittedProject])
+
+  function scrollToTop() {
+    if (variant !== "dialog") {
+      window.scrollTo({ top: 0, behavior: "smooth" })
+    }
+  }
+
+  function patchDraft(patch: Partial<VideoProject>) {
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
+    setFieldErrors({})
+  }
+
+  async function persistCurrent(targetStepNum?: number) {
+    if (!draft) return
+    await saveProjectDraft(draft.id, {
+      ...draft,
+      currentStep: targetStepNum ?? stepIndex + 1,
+    })
+  }
+
+  function validateStep(stepId: StepId): boolean {
+    if (!draft) return false
+    const errs: Record<string, string> = {}
+
+    if (stepId === "about") {
+      if (!draft.aboutSnapshot.fullName.trim()) {
+        errs.fullName = t("请填写您的姓名。", "Please enter your full name.")
+      }
+      if (!draft.aboutSnapshot.industry) {
+        errs.industry = t("请选择您所属的行业。", "Please select your industry.")
+      }
+      if (
+        draft.aboutSnapshot.industry === "other" &&
+        !draft.aboutSnapshot.industryOther?.trim()
+      ) {
+        errs.industryOther = t(
+          "请填写具体的职业或行业。",
+          "Please specify your profession."
+        )
+      }
+    }
+
+    if (stepId === "style") {
+      if (entitlementsError) {
+        errs.style = t(
+          "请先重试加载余额后再继续。",
+          "Please retry loading your balance first."
+        )
+      } else if ((entitlementSummary[draft.entitlementType]?.available ?? 0) <= 0) {
+        errs.style = t(
+          "所选视频类型暂无可用额度，请点击「补购」或切换其他有余额的类型。",
+          "No balance available for the selected style. Buy more or pick an available type."
+        )
+      }
+    }
+
+    if (stepId === "photos") {
+      const hasFront = draft.rawMaterials.photos.some(
+        (p) => p.category === "front"
+      )
+      const hasSide = draft.rawMaterials.photos.some(
+        (p) => p.category === "side"
+      )
+      const hasHalf = draft.rawMaterials.photos.some(
+        (p) => p.category === "half"
+      )
+      if (!hasFront || !hasSide || !hasHalf) {
+        errs.photos = t(
+          "首次建档需至少上传正脸、侧脸、半身各 1 张清晰照片。",
+          "Please upload at least 1 photo for each of Front-facing, Side profile, and Half-body."
+        )
+      }
+    }
+
+    if (stepId === "voice" && !draft.rawMaterials.voice) {
+      errs.voice = t(
+        "请先录制或上传一段不超过 15 秒的本人声音样本。",
+        "Please record or upload a voice sample (up to 15s) to continue."
+      )
+    }
+
+    if (stepId === "content") {
+      if (!draft.title.trim()) {
+        errs.content = t("请填写视频项目名称。", "Please enter a video title.")
+      } else if (
+        draft.contentSpec.entryMode === "own_script" &&
+        !draft.contentSpec.scriptText.trim()
+      ) {
+        errs.content = t("请粘贴口播台词原文。", "Please paste your script.")
+      } else if (
+        draft.contentSpec.entryMode !== "own_script" &&
+        !draft.contentSpec.ideaBrief.trim()
+      ) {
+        errs.content = t(
+          "请填写主题与要点，或选择一条预设选题。",
+          "Please share talking points or pick a preset topic."
+        )
+      }
+    }
+
+    if (stepId === "review") {
+      if (
+        !consents.likenessVoice ||
+        !consents.digitalAvatar ||
+        !consents.serviceTerms
+      ) {
+        errs.review = t(
+          "请勾选全部三项必选电子授权后再提交。",
+          "Please check all three required consents before submitting."
+        )
+      }
+    }
+
+    setFieldErrors(errs)
+    const firstError = Object.values(errs)[0]
+    if (firstError) {
+      toast.error(firstError)
+      window.requestAnimationFrame(() => {
+        const container =
+          variant === "dialog" ? scrollContainerRef.current : document
+        const invalidEl = container?.querySelector<HTMLElement>(
+          '[aria-invalid="true"]'
+        )
+        invalidEl?.scrollIntoView({ behavior: "smooth", block: "center" })
+        invalidEl?.focus?.({ preventScroll: true })
+      })
+      return false
+    }
+    return true
+  }
+
+  function goToStepIndex(nextIdx: number, options?: { keepReturnFlag?: boolean }) {
+    const clamped = Math.max(0, Math.min(visibleSteps.length - 1, nextIdx))
+    setDirection(clamped >= stepIndex ? 1 : -1)
+    setStepIndex(clamped)
+    setMaxReachedStepIndex((prev) => Math.max(prev, clamped))
+    if (clamped === visibleSteps.length - 1 || !options?.keepReturnFlag) {
+      setReturnToReview(false)
+    }
+    void persistCurrent(clamped + 1)
+    scrollToTop()
+  }
+
+  async function handleNext() {
+    if (!draft || !currentStep) return
+    if (!validateStep(currentStep.id)) return
+
+    if (isReview) {
+      setSubmitting(true)
+      try {
+        await persistCurrent(visibleSteps.length)
+        const result = await submitProject({
+          projectId: draft.id,
+          signerName:
+            draft.aboutSnapshot.fullName || data.account.name || "Client",
+          consents: [
+            {
+              consentType: "likeness_voice_processing",
+              accepted: consents.likenessVoice,
+            },
+            {
+              consentType: "digital_avatar_creation",
+              accepted: consents.digitalAvatar,
+            },
+            { consentType: "service_terms", accepted: consents.serviceTerms },
+            { consentType: "future_reuse", accepted: consents.futureReuse },
+            {
+              consentType: "public_showcase",
+              accepted: consents.publicShowcase,
+            },
+          ],
+        })
+        if (!result.ok) {
+          const msg =
+            result.error === "insufficient_entitlement"
+              ? t(
+                  "该视频类型的剩余额度不足，请返回第 2 步购买后再提交。",
+                  "You don't have enough credits left for this video style. Return to Step 2 to buy more."
+                )
+              : t(
+                  "提交未能完成，请稍后重试。",
+                  "We couldn't submit your request. Please try again."
+                )
+          setFieldErrors({ review: msg })
+          toast.error(msg)
+          return
+        }
+        setSubmittedProject(result.project)
+        toast.success(
+          t("制作需求已成功提交", "Request submitted for production")
+        )
+      } finally {
+        setSubmitting(false)
+      }
+      return
+    }
+
+    goToStepIndex(stepIndex + 1)
+  }
+
+  function handleReturnToReview() {
+    if (!currentStep) return
+    if (!validateStep(currentStep.id)) return
+    goToStepIndex(visibleSteps.length - 1)
+  }
+
+  function handleBack() {
+    if (returnToReview && !isReview) {
+      goToStepIndex(visibleSteps.length - 1)
+      return
+    }
+    if (stepIndex === 0) {
+      void handleSaveAndExit()
+      return
+    }
+    goToStepIndex(stepIndex - 1)
+  }
+
+  function handleJumpToStep(stepKey: string) {
+    const idx = visibleSteps.findIndex((s) => s.id === stepKey)
+    if (idx < 0) return
+    const fromReview = isReview
+    if (fromReview) {
+      setReturnToReview(true)
+      setMaxReachedStepIndex(visibleSteps.length - 1)
+    }
+    goToStepIndex(idx, { keepReturnFlag: fromReview })
+  }
+
+  function handleStepperChange(nextStepId: string) {
+    const idx = visibleSteps.findIndex((s) => s.id === nextStepId)
+    if (idx < 0 || idx === stepIndex) return
+    if (idx > maxReachedStepIndex && idx > stepIndex + 1) return
+    if (styleStepIndex >= 0 && idx > styleStepIndex && !hasSelectedStyleBalance) {
+      toast.error(
+        t(
+          "所选视频类型暂无可用额度，请先购买或切换有余额的类型。",
+          "No balance available for this video style. Choose an available type or buy more."
+        )
+      )
+      return
+    }
+    if (idx > stepIndex && !validateStep(currentStep.id)) return
+    goToStepIndex(idx)
+  }
+
+  async function handleSaveAndExit() {
+    setSaving(true)
+    try {
+      await persistCurrent(stepIndex + 1)
+      toast.success(t("草稿已保存", "Draft saved"))
+      if (onRequestClose) {
+        onRequestClose()
+      } else {
+        void navigate(href("workspace"))
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (initializing || !draft) {
+    return (
+      <div
+        className={
+          variant === "dialog"
+            ? "flex min-h-[380px] items-center justify-center bg-background"
+            : "flex min-h-dvh items-center justify-center bg-background"
+        }
+      >
+        <Spinner className="size-6 text-primary" />
+      </div>
+    )
+  }
+
+  if (submittedProject) {
+    const isFirstTime = !submittedProject.usesExistingAvatar
+    const confirmationCard = (
+      <motion.div
+        initial={
+          prefersReducedMotion
+            ? { opacity: 0 }
+            : { opacity: 0, y: 10, scale: 0.98 }
+        }
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={v6SpringTransition}
+        className="w-full"
+      >
+        <Card className={variant === "dialog" ? "border-0 shadow-none ring-0" : ""}>
+          <CardContent className="flex flex-col items-center gap-5 p-8 text-center">
+            <div className="flex size-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
+              <CheckCircle2 className="size-6" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col items-center gap-2">
+              <Badge variant="secondary">
+                {t(
+                  "已预留 1 条对应权益 · 已进入制作队列",
+                  "1 credit reserved · Queued for studio"
+                )}
+              </Badge>
+              <h2 className="text-2xl font-semibold tracking-tight text-foreground">
+                {t("制作需求已提交", "Your request has been submitted.")}
+              </h2>
+            </div>
+            <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
+              {isFirstTime
+                ? t(
+                    V6_SUBMITTED_FIRST_TIME_NOTICE.zh,
+                    V6_SUBMITTED_FIRST_TIME_NOTICE.en
+                  )
+                : t(
+                    "系统已自动关联您的数字人资产，团队将直接开始处理您的视频需求并在关键节点通知您。",
+                    "Your confirmed avatar is attached automatically. Our team will begin processing your video and notify you at each milestone."
+                  )}
+            </p>
+            <Separator />
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {onRequestClose ? (
+                <Button onClick={onRequestClose}>
+                  {t("返回工作台", "Back to Workspace")}
+                </Button>
+              ) : (
+                <Button asChild>
+                  <Link to={href("workspace")}>
+                    {t("返回工作台", "Back to Workspace")}
+                  </Link>
+                </Button>
+              )}
+              {onCreateAnother ? (
+                <Button variant="outline" onClick={onCreateAnother}>
+                  {t("再创建一条视频", "Create Another Video")}
+                </Button>
+              ) : (
+                <Button variant="outline" asChild>
+                  <Link to={href("create")}>
+                    {t("再创建一条视频", "Create Another Video")}
+                  </Link>
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </motion.div>
+    )
+
+    if (variant === "dialog") {
+      return (
+        <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center bg-card p-4">
+          <DialogHeader className="sr-only">
+            <DialogTitle>{t("制作需求已提交", "Request submitted")}</DialogTitle>
+            <DialogDescription>
+              {t("制作需求已提交进入制作队列。", "Request submitted to production.")}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-3 right-3 z-10"
+              aria-label={t("关闭弹窗", "Close dialog")}
+            >
+              <X className="size-4" aria-hidden="true" />
+            </Button>
+          </DialogClose>
+          <div className="w-full max-w-lg">{confirmationCard}</div>
+        </div>
+      )
+    }
+
+    return (
+      <div className="flex min-h-dvh flex-col bg-background">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card/95 px-4 backdrop-blur-xs sm:px-8">
+          <Link to={href("workspace")}>
+            <BrandMark />
+          </Link>
+          <LanguageSwitch />
+        </header>
+        <main className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-4 py-12">
+          {confirmationCard}
+        </main>
+      </div>
+    )
+  }
+
+  const stepContent = (
+    <AnimatePresence
+      mode="wait"
+      initial={false}
+      custom={direction}
+      onExitComplete={() => {
+        if (variant === "dialog") {
+          scrollContainerRef.current?.scrollTo({ top: 0, behavior: "auto" })
+        }
+      }}
+    >
+      <motion.div
+        key={currentStep.id}
+        custom={direction}
+        variants={prefersReducedMotion ? undefined : v6StepSlideVariants}
+        initial={prefersReducedMotion ? { opacity: 0 } : "enter"}
+        animate={prefersReducedMotion ? { opacity: 1 } : "center"}
+        exit={prefersReducedMotion ? { opacity: 0 } : "exit"}
+        transition={
+          prefersReducedMotion
+            ? { duration: 0.1 }
+            : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }
+        }
+      >
+        {currentStep.id === "about" && (
+          <StepAboutYou
+            about={draft.aboutSnapshot}
+            onChange={(aboutSnapshot) => patchDraft({ aboutSnapshot })}
+            errors={fieldErrors}
+          />
+        )}
+
+        {currentStep.id === "style" && (
+          <StepVideoStyle
+            projectId={draft.id}
+            entitlementType={draft.entitlementType}
+            entitlementSummary={entitlementSummary}
+            entitlementsError={entitlementsError}
+            onRetryBalance={() => void refresh()}
+            onSelectType={(entitlementType, videoStyle) =>
+              patchDraft({
+                entitlementType,
+                videoStyle,
+                isTrial: entitlementType === "trial",
+              })
+            }
+            error={fieldErrors.style}
+          />
+        )}
+
+        {currentStep.id === "photos" && (
+          <StepAppearance
+            projectId={draft.id}
+            materials={draft.rawMaterials}
+            onChange={(rawMaterials) => patchDraft({ rawMaterials })}
+            error={fieldErrors.photos}
+          />
+        )}
+
+        {currentStep.id === "voice" && (
+          <StepVoice
+            projectId={draft.id}
+            materials={draft.rawMaterials}
+            onChange={(rawMaterials) => patchDraft({ rawMaterials })}
+            error={fieldErrors.voice}
+          />
+        )}
+
+        {currentStep.id === "content" && (
+          <StepVideoContent
+            projectId={draft.id}
+            entitlementType={draft.entitlementType}
+            videoStyle={draft.videoStyle}
+            entitlementSummary={entitlementSummary}
+            industry={draft.aboutSnapshot.industry}
+            title={draft.title}
+            contentSpec={draft.contentSpec}
+            onTitleChange={(title) => patchDraft({ title })}
+            onChange={(contentSpec) => patchDraft({ contentSpec })}
+            onEditStyle={() => handleJumpToStep("style")}
+            error={fieldErrors.content}
+          />
+        )}
+
+        {currentStep.id === "branding" && (
+          <StepBranding
+            projectId={draft.id}
+            branding={draft.brandingSpec}
+            onChange={(brandingSpec) => patchDraft({ brandingSpec })}
+          />
+        )}
+
+        {currentStep.id === "review" && (
+          <StepFinalReview
+            project={draft}
+            usesExistingAvatar={usesExistingAvatar}
+            entitlementSummary={entitlementSummary}
+            consents={consents}
+            onConsentsChange={setConsents}
+            onJumpToStep={handleJumpToStep}
+            error={fieldErrors.review}
+          />
+        )}
+      </motion.div>
+    </AnimatePresence>
+  )
+
+  const stepMetaLabel = isReview
+    ? t("最终确认", "Final Review")
+    : t(
+        `步骤 ${stepIndex + 1} / ${totalCollectionSteps}`,
+        `Step ${stepIndex + 1} / ${totalCollectionSteps}`
+      )
+
+  const stepperBar = (
+    <Stepper
+      value={currentStep.id}
+      onValueChange={handleStepperChange}
+      onValidate={(_target, navDir) =>
+        navDir === "prev" ? true : validateStep(currentStep.id)
+      }
+      className="gap-0"
+    >
+      <StepperList className="w-full gap-1 sm:gap-1.5">
+        {visibleSteps.map((step, idx) => {
+          const isCompleted = idx < maxReachedStepIndex && idx !== stepIndex
+          const isBlockedByBalance =
+            styleStepIndex >= 0 &&
+            idx > styleStepIndex &&
+            !hasSelectedStyleBalance
+          const isReachable =
+            !isBlockedByBalance &&
+            (idx <= maxReachedStepIndex || idx === stepIndex + 1)
+          return (
+            <StepperItem
+              key={step.id}
+              value={step.id}
+              completed={isCompleted}
+              disabled={!isReachable}
+              className="not-last:flex-1"
+            >
+              <StepperTrigger className="gap-1.5 px-1 py-0.5">
+                <StepperIndicator className="size-5 border text-[11px] font-mono">
+                  {idx + 1}
+                </StepperIndicator>
+                <StepperTitle className="hidden text-[11px] font-medium whitespace-nowrap md:inline">
+                  {zh ? step.shortZh : step.shortEn}
+                </StepperTitle>
+              </StepperTrigger>
+              {idx < visibleSteps.length - 1 && (
+                <StepperSeparator className="mx-0.5 sm:mx-1" />
+              )}
+            </StepperItem>
+          )
+        })}
+      </StepperList>
+    </Stepper>
+  )
+
+  const showLeftBackButton =
+    variant !== "dialog" || stepIndex > 0 || (returnToReview && !isReview)
+
+  const footerActions = (
+    <>
+      <div>
+        {showLeftBackButton && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleBack}
+            disabled={submitting}
+          >
+            <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+            {returnToReview && !isReview
+              ? t("取消并返回确认", "Cancel")
+              : stepIndex === 0
+                ? t("返回工作台", "Back")
+                : t("上一步", "Back")}
+          </Button>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2">
+        {returnToReview && !isReview ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleNext()}
+              disabled={
+                submitting ||
+                (currentStep.id === "style" && !hasSelectedStyleBalance)
+              }
+            >
+              {t("下一步", "Next Step")}
+            </Button>
+            <Button
+              type="button"
+              onClick={handleReturnToReview}
+              disabled={
+                submitting ||
+                (currentStep.id === "style" && !hasSelectedStyleBalance)
+              }
+            >
+              <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
+              {t("保存并返回最终确认", "Save & Back to Review")}
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            onClick={() => void handleNext()}
+            disabled={
+              submitting ||
+              ((currentStep.id === "style" || isReview) &&
+                !hasSelectedStyleBalance)
+            }
+          >
+            {submitting && <Spinner data-icon="inline-start" />}
+            {isReview
+              ? t("提交制作 · Submit for Production", "Submit for Production")
+              : t("继续", "Continue")}
+            {!isReview && (
+              <ArrowRight data-icon="inline-end" aria-hidden="true" />
+            )}
+          </Button>
+        )}
+      </div>
+    </>
+  )
+
+  if (variant === "dialog") {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        <DialogHeader className="shrink-0 gap-3 border-b border-border/80 bg-card px-6 py-3.5 text-left">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <DialogTitle className="text-base font-semibold text-foreground">
+                {zh ? currentStep.zh : currentStep.en}
+              </DialogTitle>
+              <Badge variant="secondary" className="font-mono text-[11px]">
+                {stepMetaLabel}
+              </Badge>
+              {usesExistingAvatar && (
+                <Badge variant="outline" className="text-[11px]">
+                  <UserCheck className="size-3" aria-hidden="true" />
+                  {t("已复用数字人", "Avatar Reused")}
+                </Badge>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={saving}
+                onClick={() => void handleSaveAndExit()}
+              >
+                <Save data-icon="inline-start" aria-hidden="true" />
+                {t("保存并退出", "Save & Exit")}
+              </Button>
+              <DialogClose asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("关闭弹窗", "Close dialog")}
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </Button>
+              </DialogClose>
+            </div>
+          </div>
+          {stepperBar}
+          <DialogDescription className="sr-only">
+            {t("分步引导填写视频制作需求并提交。", "Guided video creation wizard.")}
+          </DialogDescription>
+        </DialogHeader>
+
+        <motion.div
+          ref={scrollContainerRef}
+          initial={false}
+          animate={
+            prefersReducedMotion ? undefined : { height: dialogBodyHeight }
+          }
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className="min-h-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
+        >
+          <div ref={contentInnerRef} className="px-6 py-6">
+            {stepContent}
+          </div>
+        </motion.div>
+
+        <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between rounded-none border-t border-border/80 bg-card px-6 py-4 sm:justify-between">
+          {footerActions}
+        </DialogFooter>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-dvh flex-col bg-background">
+      <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur-xs">
+        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <Link to={href("workspace")} className="shrink-0">
+              <BrandMark />
+            </Link>
+            <Separator orientation="vertical" className="hidden h-4 sm:block" />
+            <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
+              <span className="font-semibold text-foreground">
+                {stepMetaLabel}
+              </span>
+              <span>·</span>
+              <span>{zh ? currentStep.zh : currentStep.en}</span>
+              {usesExistingAvatar && (
+                <Badge variant="secondary" className="text-[11px]">
+                  <UserCheck className="size-3" aria-hidden="true" />
+                  {t("已复用数字人", "Avatar Reused")}
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <LanguageSwitch />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={saving}
+              onClick={() => void handleSaveAndExit()}
+            >
+              <Save data-icon="inline-start" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {t("保存并退出", "Save & Exit")}
+              </span>
+            </Button>
+          </div>
+        </div>
+        <div className="mx-auto max-w-4xl border-t border-border/50 px-4 py-2.5 sm:px-6">
+          {stepperBar}
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-7 pb-28 sm:px-6 sm:py-10">
+        {stepContent}
+      </main>
+
+      <footer className="fixed inset-x-0 bottom-0 z-30 border-t bg-card/95 backdrop-blur-xs">
+        <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+          {footerActions}
+        </div>
+      </footer>
+    </div>
+  )
+}
+
+export function V6CreateWizardDialog({
+  open,
+  onOpenChange,
+  initialDraftId,
+  initialTopicId,
+  initialStep,
+  forceNewAvatar = false,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  initialDraftId?: string | null
+  initialTopicId?: string | null
+  initialStep?: number | null
+  forceNewAvatar?: boolean
+}) {
+  const [sessionNonce, setSessionNonce] = useState(0)
+  const [activeDraftId, setActiveDraftId] = useState<string | null | undefined>(
+    initialDraftId
+  )
+  const wizardInstanceKey = `${sessionNonce}:${initialDraftId ?? "new"}:${initialStep ?? ""}`
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={false}
+        className="flex max-h-[90dvh] w-full flex-col gap-0 overflow-hidden rounded-2xl border border-border/80 bg-card p-0 shadow-2xl ring-0 sm:max-w-3xl"
+      >
+        <V6CreateWizardBody
+          key={wizardInstanceKey}
+          variant="dialog"
+          initialDraftId={initialDraftId ?? activeDraftId}
+          initialTopicId={initialTopicId}
+          initialStep={initialStep}
+          forceNewAvatar={forceNewAvatar}
+          onDraftCreated={(id) => setActiveDraftId(id)}
+          onRequestClose={() => onOpenChange(false)}
+          onCreateAnother={() => {
+            setActiveDraftId(null)
+            setSessionNonce((n) => n + 1)
+          }}
+        />
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function V6CreateWizardPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const draftIdParam = searchParams.get("draft")
+  const topicIdParam = searchParams.get("topic")
+  const stepParam = searchParams.get("step")
+  const forceNewAvatar = searchParams.get("newAvatar") === "1"
+
+  return (
+    <V6CreateWizardBody
+      variant="page"
+      initialDraftId={draftIdParam}
+      initialTopicId={topicIdParam}
+      initialStep={stepParam ? Number(stepParam) : null}
+      forceNewAvatar={forceNewAvatar}
+      onDraftCreated={(draftId) => {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev)
+            next.set("draft", draftId)
+            return next
+          },
+          { replace: true }
+        )
+      }}
+    />
+  )
+}

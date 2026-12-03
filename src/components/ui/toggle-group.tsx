@@ -124,6 +124,7 @@ function ToggleGroupItem({
       {isSelected && context.indicatorLayoutId && (
         <motion.span
           layoutId={context.indicatorLayoutId}
+          layoutDependency={context.activeValue}
           aria-hidden="true"
           transition={
             prefersReducedMotion

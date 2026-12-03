@@ -25,20 +25,27 @@ type CatalogAddonRow = {
 }
 
 const FALLBACK_PLANS: CatalogPlanRow[] = [
-  { id: "trial", name_zh: "体验视频（单条）", name_en: "Trial Video (1 video)", video_count: 1, price_cents: 3900, renewal_price_cents: null, is_published: true, sort_order: 10 },
-  { id: "presenter-single", name_zh: "AI 标准版口播 · 单条按次", name_en: "AI Standard Presenter · Single", video_count: 1, price_cents: 6900, renewal_price_cents: null, is_published: true, sort_order: 20 },
-  { id: "presenter-4", name_zh: "AI 标准版口播 · 4 条套餐", name_en: "AI Standard Presenter · 4 Videos", video_count: 4, price_cents: 34900, renewal_price_cents: 24900, is_published: true, sort_order: 21 },
-  { id: "presenter-8", name_zh: "AI 标准版口播 · 8 条套餐", name_en: "AI Standard Presenter · 8 Videos", video_count: 8, price_cents: 56900, renewal_price_cents: 46900, is_published: true, sort_order: 22 },
-  { id: "presenter-12", name_zh: "AI 标准版口播 · 12 条套餐", name_en: "AI Standard Presenter · 12 Videos", video_count: 12, price_cents: 76900, renewal_price_cents: 66900, is_published: true, sort_order: 23 },
-  { id: "cinematic-single", name_zh: "AI 电影版口播 · 单条按次", name_en: "AI Cinematic Presenter · Single", video_count: 1, price_cents: 7900, renewal_price_cents: null, is_published: true, sort_order: 30 },
-  { id: "cinematic-4", name_zh: "AI 电影版口播 · 4 条套餐", name_en: "AI Cinematic Presenter · 4 Videos", video_count: 4, price_cents: 39900, renewal_price_cents: 29900, is_published: true, sort_order: 31 },
-  { id: "cinematic-8", name_zh: "AI 电影版口播 · 8 条套餐", name_en: "AI Cinematic Presenter · 8 Videos", video_count: 8, price_cents: 66900, renewal_price_cents: 56900, is_published: true, sort_order: 32 },
-  { id: "cinematic-12", name_zh: "AI 电影版口播 · 12 条套餐", name_en: "AI Cinematic Presenter · 12 Videos", video_count: 12, price_cents: 91900, renewal_price_cents: 81900, is_published: true, sort_order: 33 },
+  { id: "trial", name_zh: "体验视频（单条）", name_en: "Trial Video (1 video)", video_count: 1, price_cents: 5900, renewal_price_cents: null, is_published: true, sort_order: 10 },
+  { id: "presenter-single", name_zh: "AI 标准版口播 · 单条按次", name_en: "AI Standard Presenter · Single", video_count: 1, price_cents: 7500, renewal_price_cents: null, is_published: true, sort_order: 20 },
+  { id: "presenter-4", name_zh: "AI 标准版口播 · 4 条/月", name_en: "AI Standard Presenter · 4 Videos/mo", video_count: 4, price_cents: 24900, renewal_price_cents: null, is_published: true, sort_order: 21 },
+  { id: "presenter-8", name_zh: "AI 标准版口播 · 8 条/月", name_en: "AI Standard Presenter · 8 Videos/mo", video_count: 8, price_cents: 46900, renewal_price_cents: null, is_published: true, sort_order: 22 },
+  { id: "presenter-12", name_zh: "AI 标准版口播 · 12 条/月", name_en: "AI Standard Presenter · 12 Videos/mo", video_count: 12, price_cents: 66900, renewal_price_cents: null, is_published: true, sort_order: 23 },
+  { id: "presenter-4-yearly", name_zh: "AI 标准版口播 · 年付 48 条（4条/月）", name_en: "AI Standard Presenter · Yearly 48 (4/mo)", video_count: 48, price_cents: 273900, renewal_price_cents: null, is_published: true, sort_order: 24 },
+  { id: "presenter-8-yearly", name_zh: "AI 标准版口播 · 年付 96 条（8条/月）", name_en: "AI Standard Presenter · Yearly 96 (8/mo)", video_count: 96, price_cents: 515900, renewal_price_cents: null, is_published: true, sort_order: 25 },
+  { id: "presenter-12-yearly", name_zh: "AI 标准版口播 · 年付 144 条（12条/月）", name_en: "AI Standard Presenter · Yearly 144 (12/mo)", video_count: 144, price_cents: 735900, renewal_price_cents: null, is_published: true, sort_order: 26 },
+  { id: "cinematic-single", name_zh: "AI 电影版口播 · 单条按次", name_en: "AI Cinematic Presenter · Single", video_count: 1, price_cents: 8900, renewal_price_cents: null, is_published: true, sort_order: 30 },
+  { id: "cinematic-4", name_zh: "AI 电影版口播 · 4 条/月", name_en: "AI Cinematic Presenter · 4 Videos/mo", video_count: 4, price_cents: 29900, renewal_price_cents: null, is_published: true, sort_order: 31 },
+  { id: "cinematic-8", name_zh: "AI 电影版口播 · 8 条/月", name_en: "AI Cinematic Presenter · 8 Videos/mo", video_count: 8, price_cents: 56900, renewal_price_cents: null, is_published: true, sort_order: 32 },
+  { id: "cinematic-12", name_zh: "AI 电影版口播 · 12 条/月", name_en: "AI Cinematic Presenter · 12 Videos/mo", video_count: 12, price_cents: 81900, renewal_price_cents: null, is_published: true, sort_order: 33 },
+  { id: "cinematic-4-yearly", name_zh: "AI 电影版口播 · 年付 48 条（4条/月）", name_en: "AI Cinematic Presenter · Yearly 48 (4/mo)", video_count: 48, price_cents: 328900, renewal_price_cents: null, is_published: true, sort_order: 34 },
+  { id: "cinematic-8-yearly", name_zh: "AI 电影版口播 · 年付 96 条（8条/月）", name_en: "AI Cinematic Presenter · Yearly 96 (8/mo)", video_count: 96, price_cents: 625900, renewal_price_cents: null, is_published: true, sort_order: 35 },
+  { id: "cinematic-12-yearly", name_zh: "AI 电影版口播 · 年付 144 条（12条/月）", name_en: "AI Cinematic Presenter · Yearly 144 (12/mo)", video_count: 144, price_cents: 900900, renewal_price_cents: null, is_published: true, sort_order: 36 },
   { id: "mix-6-2", name_zh: "个人品牌混合套餐（6 标准 + 2 电影）", name_en: "Personal Brand Hybrid Plan (6 Standard + 2 Cinematic)", video_count: 8, price_cents: 49900, renewal_price_cents: null, is_published: true, sort_order: 40 },
 ]
 
 const FALLBACK_ADDONS: CatalogAddonRow[] = [
-  { id: "script", name_zh: "定制口播脚本撰写", name_en: "Professional scriptwriting", price_cents: 2500, is_active: true, sort_order: 10 },
+  { id: "script", name_zh: "专业口播脚本撰写", name_en: "Professional Scriptwriting", price_cents: 2500, is_active: true, sort_order: 10 },
+  { id: "creative-script", name_zh: "深度原创脚本撰写", name_en: "Creative Scriptwriting", price_cents: 5000, is_active: true, sort_order: 15 },
   { id: "duration", name_zh: "单条延长时长 (+30 秒)", name_en: "Extra runtime (+30 seconds)", price_cents: 1500, is_active: true, sort_order: 20 },
 ]
 
@@ -60,36 +67,38 @@ function buildStudioPricingPayload(plans: CatalogPlanRow[], addons: CatalogAddon
   const byId = new Map(plans.map((p) => [p.id, p]))
   const addonById = new Map(addons.map((a) => [a.id, a]))
 
-  const trial = centsToDollars(byId.get("trial")?.price_cents, 39)
-  const payAsYouGoPresenter = centsToDollars(byId.get("presenter-single")?.price_cents, 69)
-  const payAsYouGoCinematic = centsToDollars(byId.get("cinematic-single")?.price_cents, 79)
+  const trial = centsToDollars(byId.get("trial")?.price_cents, 59)
+  const payAsYouGoPresenter = centsToDollars(byId.get("presenter-single")?.price_cents, 75)
+  const payAsYouGoCinematic = centsToDollars(byId.get("cinematic-single")?.price_cents, 89)
   const hybridPrice = centsToDollars(byId.get("mix-6-2")?.price_cents, 499)
-  const scriptWriting = centsToDollars(addonById.get("script")?.price_cents, 25)
+  const professionalSingle = centsToDollars(addonById.get("script")?.price_cents, 25)
+  const creativeSingle = centsToDollars(addonById.get("creative-script")?.price_cents, 50)
   const extraTime = centsToDollars(addonById.get("duration")?.price_cents, 15)
 
-  const readMonthly = (prefix: "presenter" | "cinematic", defaults: { videos: 4 | 8 | 12; firstMonth: number; renewal: number }[]) =>
+  const readMonthly = (
+    prefix: "presenter" | "cinematic",
+    defaults: { videos: 4 | 8 | 12; monthly: number }[]
+  ) =>
     defaults.map((item) => {
       const row = byId.get(`${prefix}-${item.videos}`)
-      const firstMonth = centsToDollars(row?.price_cents, item.firstMonth)
-      const renewal = centsToDollars(row?.renewal_price_cents, item.renewal)
-      return { videos: item.videos, firstMonth, renewal }
+      // v3 uses flat monthly price (no setup fee); if DB still has legacy v2 renewal_price_cents, prefer it
+      const monthly =
+        row?.renewal_price_cents && row.renewal_price_cents > 0
+          ? centsToDollars(row.renewal_price_cents, item.monthly)
+          : centsToDollars(row?.price_cents, item.monthly)
+      return { videos: item.videos, renewal: monthly }
     })
 
   const presenterTiers = readMonthly("presenter", [
-    { videos: 4, firstMonth: 349, renewal: 249 },
-    { videos: 8, firstMonth: 569, renewal: 469 },
-    { videos: 12, firstMonth: 769, renewal: 669 },
+    { videos: 4, monthly: 249 },
+    { videos: 8, monthly: 469 },
+    { videos: 12, monthly: 669 },
   ])
   const cinematicTiers = readMonthly("cinematic", [
-    { videos: 4, firstMonth: 399, renewal: 299 },
-    { videos: 8, firstMonth: 669, renewal: 569 },
-    { videos: 12, firstMonth: 919, renewal: 819 },
+    { videos: 4, monthly: 299 },
+    { videos: 8, monthly: 569 },
+    { videos: 12, monthly: 819 },
   ])
-
-  const inferredSetupFee = Math.max(
-    0,
-    Math.round((presenterTiers[0].firstMonth - presenterTiers[0].renewal) * 100) / 100
-  )
 
   return {
     trial,
@@ -97,18 +106,24 @@ function buildStudioPricingPayload(plans: CatalogPlanRow[], addons: CatalogAddon
       presenter: payAsYouGoPresenter,
       cinematic: payAsYouGoCinematic,
     },
-    setupFee: inferredSetupFee > 0 ? inferredSetupFee : 100,
+    annual: { serviceMonths: 12, billedMonths: 11 },
     hybrid: {
       standard: 6,
       cinematic: 2,
       price: hybridPrice,
-      scriptFee: 100,
+      scriptFees: { professional: 100, creative: 200 },
     },
     scripts: {
       optimization: 0,
-      writing: scriptWriting,
-      creativeFrom: 50,
-      monthly: { 4: 80, 8: 150, 12: 200 },
+      single: {
+        professional: professionalSingle,
+        creative: creativeSingle,
+      },
+      monthly: {
+        4: { professional: 80, creative: 160 },
+        8: { professional: 150, creative: 300 },
+        12: { professional: 200, creative: 400 },
+      },
     },
     baseMinutes: 1,
     extraSeconds: 30,

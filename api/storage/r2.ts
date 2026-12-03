@@ -119,6 +119,39 @@ async function verifyDraftAttachmentAccess(params: {
   return !error && Boolean(data?.order_id)
 }
 
+async function verifyProjectAccess(params: {
+  token: string
+  projectId: string
+  env: Record<string, string | undefined>
+}): Promise<boolean> {
+  const runtimeEnv = resolveRuntimeEnv(params.env)
+  const supabaseUrl = runtimeEnv.supabaseUrl
+  const supabaseAnonKey = runtimeEnv.supabaseAnonKey
+  if (!supabaseUrl || !supabaseAnonKey) return false
+
+  const userSb = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+      },
+    },
+  })
+
+  const { data: userData, error: userError } = await userSb.auth.getUser(
+    params.token
+  )
+  if (userError || !userData.user) return false
+
+  const { data, error } = await userSb
+    .from("video_projects")
+    .select("id")
+    .eq("id", params.projectId)
+    .maybeSingle()
+
+  return !error && Boolean(data?.id)
+}
+
 export async function handleR2StorageRequest(
   req: Req,
   res: ServerResponse,
@@ -167,16 +200,70 @@ export async function handleR2StorageRequest(
   if (action === "presign_upload") {
     const orderId =
       typeof body.orderId === "string" ? body.orderId.trim() : ""
-    const folder =
-      body.folder === "videos" || body.folder === "attachments"
-        ? body.folder
-        : null
+    const projectId =
+      typeof body.projectId === "string" ? body.projectId.trim() : ""
+    const rawFolder =
+      typeof body.folder === "string" ? body.folder.trim() : ""
     const fileName =
       typeof body.fileName === "string" ? body.fileName.trim() : ""
     const sizeBytes =
       typeof body.sizeBytes === "number" && Number.isFinite(body.sizeBytes)
         ? body.sizeBytes
         : 0
+
+    // V6 structured project upload path: projects/<projectId>/<folder>/<uuid>-<file>
+    if (projectId) {
+      const allowedFolders = new Set([
+        "photos",
+        "voice",
+        "candidates",
+        "deliveries",
+        "branding",
+        "auxiliary",
+      ])
+      if (
+        !/^[A-Za-z0-9_-]{3,48}$/.test(projectId) ||
+        !allowedFolders.has(rawFolder) ||
+        !fileName
+      ) {
+        sendJson(res, 400, { error: "invalid_upload_request" })
+        return
+      }
+      const maxBytes =
+        rawFolder === "deliveries" ? MAX_VIDEO_BYTES : MAX_ATTACHMENT_BYTES
+      if (sizeBytes <= 0 || sizeBytes > maxBytes) {
+        sendJson(res, 413, { error: "file_size_out_of_range" })
+        return
+      }
+
+      const allowed = await verifyProjectAccess({
+        token,
+        projectId,
+        env,
+      })
+      if (!allowed) {
+        sendJson(res, 403, { error: "forbidden_project" })
+        return
+      }
+
+      const safeName = sanitizeR2FileName(fileName)
+      const objectKey = `projects/${projectId}/${rawFolder}/${randomUUID()}-${safeName}`
+      const uploadUrl = signR2PutUrl({
+        config: r2Config,
+        objectKey,
+        expiresSeconds: 900,
+      })
+
+      sendJson(res, 200, {
+        uploadUrl,
+        objectKey,
+        fileId: `r2:${objectKey}`,
+      })
+      return
+    }
+
+    const folder =
+      rawFolder === "videos" || rawFolder === "attachments" ? rawFolder : null
 
     if (!/^[A-Za-z0-9_-]{3,40}$/.test(orderId) || !folder || !fileName) {
       sendJson(res, 400, { error: "invalid_upload_request" })
@@ -223,11 +310,15 @@ export async function handleR2StorageRequest(
       /^orders\/([A-Za-z0-9_-]{3,40})\/(attachments|videos)\/([A-Za-z0-9._-]+)$/.exec(
         objectKey
       )
+    const projectMatch =
+      /^projects\/([A-Za-z0-9_-]{3,48})\/(photos|voice|candidates|deliveries|branding|auxiliary)\/([A-Za-z0-9._-]+)$/.exec(
+        objectKey
+      )
     const draftMatch =
       /^drafts\/([A-Za-z0-9_-]{12,64})\/(front|side|half|voice)\/([A-Za-z0-9._-]+)$/.exec(
         objectKey
       )
-    if (!orderMatch && !draftMatch) {
+    if (!orderMatch && !projectMatch && !draftMatch) {
       sendJson(res, 400, { error: "invalid_object_key" })
       return
     }
@@ -238,11 +329,17 @@ export async function handleR2StorageRequest(
           orderCode: orderMatch[1],
           env,
         })
-      : await verifyDraftAttachmentAccess({
-          token,
-          objectKey,
-          env,
-        })
+      : projectMatch
+        ? await verifyProjectAccess({
+            token,
+            projectId: projectMatch[1],
+            env,
+          })
+        : await verifyDraftAttachmentAccess({
+            token,
+            objectKey,
+            env,
+          })
     if (!allowed) {
       sendJson(res, 403, { error: "forbidden_order" })
       return

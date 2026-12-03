@@ -54,6 +54,7 @@ import {
   type CustomQuoteRecord,
   type NotificationItem,
 } from "./supabase-sync"
+import { dispatchV6OrderGrant } from "./v6-store"
 
 export type { Addon, Plan } from "./checkout-catalog"
 export type {
@@ -68,8 +69,8 @@ export type {
   NotificationItem,
 } from "./supabase-sync"
 
-export const sampleOrder = "NGA-20261108"
-const storageKey = "nextgen-avatar-demo-v2"
+export const sampleOrder = "NG-2026-001"
+const storageKey = "nextgen-avatar-demo-v6"
 const seededTestOrderIds = new Set([
   "NGA-20261125-WAIT",
   "NGA-20261125-PROD",
@@ -335,27 +336,6 @@ function order(
   }
 }
 
-const sample: Order = {
-  ...order(
-    sampleOrder,
-    "Q4 新品发布会口播",
-    "Q4 product launch video",
-    "Sarah Lin",
-    "waiting_confirm",
-    "Leo"
-  ),
-  versions: [
-    { id: "v1", code: "v1", itemIndex: 1, type: "preview", note: "Initial review version" },
-    {
-      id: "v2",
-      code: "v2",
-      itemIndex: 1,
-      type: "preview",
-      note: "Updated pacing and opening shot",
-    },
-  ],
-}
-
 type DemoState = {
   plans: Plan[]
   orders: Order[]
@@ -394,35 +374,24 @@ const defaultDemoQuotes: CustomQuoteRecord[] = [
 
 const defaultDemoNotifications: NotificationItem[] = [
   {
-    id: "demo-notif-review",
-    orderId: sampleOrder,
+    id: "demo-notif-identity",
+    orderId: "v6-proj-identity-demo",
     eventType: "draft_ready",
-    titleZh: "修订版 v2 已上传，等待审片",
-    titleEn: "Revision v2 is ready for review",
-    bodyZh: "Q4 新品发布会口播 · 请在线审片确认或提交修改意见",
-    bodyEn: "Q4 product launch video · Review and approve or request changes",
+    titleZh: "三类数字人候选图已就绪，请挑选确认",
+    titleEn: "Your 3-view digital identity options are ready",
+    bodyZh: "Q4 Market Outlook · 请在正脸、侧脸与半身三组中各选 1 张形象",
+    bodyEn: "Q4 Market Outlook · Pick one image from each of the 3 views to start production",
     isRead: false,
     createdAt: new Date(Date.now() - 25 * 60_000).toISOString(),
   },
   {
-    id: "demo-notif-assets",
-    orderId: "NGA-20261115",
-    eventType: "awaiting_assets",
-    titleZh: "请上传素材以启动制作",
-    titleEn: "Upload materials to start production",
-    bodyZh: "Black Friday 大促口播 · 发送照片、干声与台词即可开工",
-    bodyEn: "Black Friday campaign · Share photos, audio, and script in chat",
-    isRead: false,
-    createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
-  },
-  {
     id: "demo-notif-delivered",
-    orderId: "NGA-20261024",
+    orderId: "v6-proj-ready-demo",
     eventType: "final_delivered",
     titleZh: "正式无水印成片已交付",
-    titleEn: "Watermark-free final video delivered",
-    bodyZh: "创始人年度致辞 · 可在工作台随时下载 1080P 成片",
-    bodyEn: "Founder's annual message · Download your 1080P final anytime",
+    titleEn: "Your video is ready to download",
+    bodyZh: "Client Welcome & Brand Story · 可在订单与审片页随时播放和下载原文件",
+    bodyEn: "Client Welcome & Brand Story · Watch online or download the 1080P master anytime",
     isRead: true,
     createdAt: new Date(Date.now() - 24 * 3600_000).toISOString(),
   },
@@ -431,59 +400,47 @@ const defaultDemoNotifications: NotificationItem[] = [
 const initialDemo: DemoState = {
   plans: defaultPlans,
   orders: [
-    sample,
     {
       ...order(
-        "NGA-20261115",
-        "Black Friday 大促口播",
-        "Black Friday campaign",
+        "NG-2026-001",
+        "AI 标准口播 · 4 条套餐",
+        "AI Presenter · 4 Videos",
         "Sarah Lin",
-        "waiting_assets",
-        ""
+        "completed",
+        "Producer Lin"
       ),
-      plan: "cinematic-4",
+      plan: "presenter-4",
       count: 4,
-      total: 459,
+      total: 249,
+      versions: [],
     },
     {
       ...order(
-        "NGA-20261024",
-        "创始人年度致辞",
-        "Founder’s annual message",
+        "NG-2026-002",
+        "AI 电影口播 · 4 条套餐",
+        "AI Cinematic · 4 Videos",
         "Sarah Lin",
         "completed",
-        "Mia"
+        "Producer Lin"
+      ),
+      plan: "cinematic-4",
+      count: 4,
+      total: 299,
+      versions: [],
+    },
+    {
+      ...order(
+        "NG-2026-003",
+        "新用户尝鲜体验（1 条）",
+        "First-Time Trial (1 Video)",
+        "Sarah Lin",
+        "completed",
+        "Producer Lin"
       ),
       plan: "trial",
       count: 1,
       total: 59,
-      versions: [{ id: "final", type: "final", note: "Final delivery" }],
-    },
-    {
-      ...order(
-        "NGA-20261105",
-        "企业品牌介绍",
-        "Company introduction",
-        "Michael Ross",
-        "revision",
-        "Mia"
-      ),
-      plan: "presenter-10",
-      count: 10,
-      total: 759,
-    },
-    {
-      ...order(
-        "NGA-20261112",
-        "产品功能介绍",
-        "Product walkthrough",
-        "Emily Clark",
-        "producing",
-        "Leo"
-      ),
-      plan: "cinematic-6",
-      count: 6,
-      total: 599,
+      versions: [],
     },
   ],
   role: "admin",
@@ -858,8 +815,10 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     promise: Promise<void>
   } | null>(null)
   const transitionDismissTimerRef = useRef<number | undefined>(undefined)
+  const transitionStepTimerRef = useRef<number | undefined>(undefined)
 
   const clearAuthTransition = useCallback(() => {
+    window.clearTimeout(transitionStepTimerRef.current)
     window.clearTimeout(transitionDismissTimerRef.current)
     setAuthTransition((current) =>
       current.active ? { ...current, active: false } : current
@@ -873,6 +832,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       captionZh?: string
       captionEn?: string
     }) => {
+      window.clearTimeout(transitionStepTimerRef.current)
       window.clearTimeout(transitionDismissTimerRef.current)
       setAuthTransition({
         active: true,
@@ -890,6 +850,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       portal: "client" | "team" = "client",
       caption?: { zh?: string; en?: string }
     ) => {
+      window.clearTimeout(transitionStepTimerRef.current)
       window.clearTimeout(transitionDismissTimerRef.current)
       setAuthTransition({
         active: true,
@@ -900,9 +861,43 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       })
       transitionDismissTimerRef.current = window.setTimeout(() => {
         setAuthTransition((current) => ({ ...current, active: false }))
-      }, 320)
+      }, 360)
     },
     []
+  )
+
+  const playDemoAuthTransition = useCallback(
+    (portal: "client" | "team") => {
+      window.clearTimeout(transitionStepTimerRef.current)
+      window.clearTimeout(transitionDismissTimerRef.current)
+      setAuthTransition({
+        active: true,
+        portal,
+        step: 0,
+        captionZh:
+          portal === "team" ? "正在进入制作团队管理后台" : "正在进入客户工作台",
+        captionEn:
+          portal === "team" ? "Entering Studio Console" : "Entering Workspace",
+      })
+      transitionStepTimerRef.current = window.setTimeout(() => {
+        setAuthTransition((current) =>
+          current.active ? { ...current, step: 1 } : current
+        )
+        transitionStepTimerRef.current = window.setTimeout(() => {
+          finishAuthTransition(portal, {
+            zh:
+              portal === "team"
+                ? "制作工作台已就绪"
+                : "工作台已就绪",
+            en:
+              portal === "team"
+                ? "Studio Console ready"
+                : "Workspace ready",
+          })
+        }, 260)
+      }, 200)
+    },
+    [finishAuthTransition]
   )
 
   function isDemoOrder(orderId: string): boolean {
@@ -1381,8 +1376,22 @@ export function DemoProvider({ children }: { children: ReactNode }) {
             })
           }
           await loadSnapshotForUser(live.user)
+          dispatchV6OrderGrant({
+            orderId: persistedOrderId,
+            userId: live.user.id,
+            planId: plan.id,
+            addonIds: options?.addonIds ?? [],
+            videoCount: plan.count ?? 1,
+          })
         })
         .catch(() => undefined)
+    } else {
+      dispatchV6OrderGrant({
+        orderId: id,
+        planId: plan.id,
+        addonIds: options?.addonIds ?? [],
+        videoCount: plan.count ?? 1,
+      })
     }
 
     return id
@@ -1542,6 +1551,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   }
 
   function signInDemoClient(email?: string, name?: string) {
+    playDemoAuthTransition("client")
     const resolvedEmail = email?.trim() || demoClientEmail
     const resolvedName = name?.trim() || initialDemo.account.name
     const demoUser: AuthUser = {
@@ -1572,6 +1582,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         : defaultTeamMembers
     const target = pool.find((item) => item.id === memberId && item.active)
     if (!target) return false
+    playDemoAuthTransition("team")
     setData((current) => {
       const members =
         current.teamMembers.length > 0
@@ -2381,6 +2392,8 @@ export function useTeamAuth() {
     update,
     isLiveSupabase,
     authLoading,
+    setPortalTransition,
+    finishPortalTransition,
     signInTeamWithPassword,
     signInDemoTeam,
     signOutAll,
@@ -2406,6 +2419,26 @@ export function useTeamAuth() {
       (item) => item.id === memberId && item.active
     )
     if (!target) return false
+    setPortalTransition({
+      portal: "team",
+      step: 0,
+      captionZh: "正在进入制作团队管理后台",
+      captionEn: "Entering Studio Console",
+    })
+    window.setTimeout(() => {
+      setPortalTransition({
+        portal: "team",
+        step: 1,
+        captionZh: "同步制作队列与权限",
+        captionEn: "Syncing studio queue",
+      })
+      window.setTimeout(() => {
+        finishPortalTransition("team", {
+          zh: "制作工作台已就绪",
+          en: "Studio Console ready",
+        })
+      }, 240)
+    }, 180)
     update((current) => ({
       ...current,
       teamSession: target.id,

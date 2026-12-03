@@ -1,0 +1,421 @@
+export type EntitlementType =
+  | "presenter"
+  | "cinematic"
+  | "trial"
+  | "script_professional"
+  | "script_creative"
+
+export type EntitlementLedgerEvent =
+  | "grant"
+  | "reserve"
+  | "consume"
+  | "release"
+  | "revoke"
+  | "expire"
+  | "admin_adjust"
+  | "rollover"
+
+export type AvatarStatus =
+  | "draft"
+  | "preparing_candidates"
+  | "awaiting_selection"
+  | "ready"
+  | "archived"
+
+export type CandidateCategory = "front" | "side" | "half"
+
+export type VideoProjectStatus =
+  | "draft"
+  | "payment_required"
+  | "submitted"
+  | "action_required_info"
+  | "preparing_avatar"
+  | "awaiting_identity"
+  | "awaiting_script"
+  | "in_production"
+  | "ready_to_download"
+  | "revision_in_progress"
+  | "cancelled"
+
+export type ProjectActionType =
+  | "missing_info"
+  | "identity_selection"
+  | "script_approval"
+  | "addon_payment"
+
+export type ProjectActionStatus = "open" | "resolved" | "cancelled"
+
+export type EntitlementGrantSpec = {
+  type: EntitlementType
+  quantity: number
+  note?: string
+  effectiveAt?: string
+  expiresAt?: string | null
+  idempotencyKey?: string
+  metadata?: Record<string, unknown>
+}
+
+export type EntitlementBucket = {
+  id: string
+  userId: string
+  sourceOrderId?: string | null
+  entitlementType: EntitlementType
+  grantedQty: number
+  reservedQty: number
+  usedQty: number
+  revokedQty: number
+  availableQty: number
+  effectiveAt: string
+  expiresAt?: string | null
+  isRollover?: boolean
+  idempotencyKey?: string | null
+  createdAt: string
+}
+
+export type EntitlementLedgerEntry = {
+  id: string
+  userId: string
+  bucketId?: string | null
+  sourceOrderId?: string | null
+  projectId?: string | null
+  entitlementType: EntitlementType
+  eventType: EntitlementLedgerEvent
+  delta: number
+  note: string
+  actorUserId?: string | null
+  createdAt: string
+}
+
+export type EntitlementTypeSummary = {
+  granted: number
+  available: number
+  reserved: number
+  used: number
+  revoked: number
+  upcoming: number
+}
+
+export type EntitlementSummaryMap = Record<EntitlementType, EntitlementTypeSummary>
+
+export type UploadedMediaRef = {
+  fileId: string
+  name: string
+  contentType: string
+  size: number
+  category?: CandidateCategory
+  durationSec?: number
+  scriptLocale?: "zh-CN" | "en" | "es"
+  uploadedAt?: string
+}
+
+export type ConfirmedAvatarImage = {
+  candidateId: string
+  fileId: string
+  fileName: string
+  confirmedAt: string
+}
+
+export type AvatarProfile = {
+  id: string
+  userId: string
+  versionNumber: number
+  displayName: string
+  status: AvatarStatus
+  sourcePhotos: UploadedMediaRef[]
+  voiceSample?: UploadedMediaRef | null
+  appearancePreferences: string
+  confirmedImages: Partial<Record<CandidateCategory, ConfirmedAvatarImage>>
+  confirmedAt?: string | null
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export type AvatarCandidateImage = {
+  id: string
+  slotIndex: number
+  fileId: string
+  fileName: string
+  uploadedAt: string
+}
+
+export type AvatarCandidateSet = {
+  id: string
+  projectId: string
+  avatarProfileId?: string | null
+  clientId: string
+  roundNumber: number
+  category: CandidateCategory
+  images: AvatarCandidateImage[]
+  selectedImageId?: string | null
+  replacementRequested: boolean
+  replacementNote: string
+  isPublished: boolean
+  publishedAt?: string | null
+  confirmedAt?: string | null
+}
+
+export type BrandProfile = {
+  id: string
+  userId: string
+  label: string
+  includeEndingCard: boolean
+  displayName: string
+  titleOrRole: string
+  company: string
+  phone: string
+  publicEmail: string
+  website: string
+  includeLogo: boolean
+  logoFileId?: string | null
+  logoFileName?: string | null
+  includeSubtitles: boolean
+  isDefault: boolean
+  updatedAt: string
+}
+
+export type ProjectAboutSnapshot = {
+  fullName: string
+  industry: string
+  industryOther?: string
+  company: string
+  businessSummary: string
+}
+
+export type ProjectRawMaterials = {
+  photos: UploadedMediaRef[]
+  voice?: UploadedMediaRef | null
+  appearancePreferences?: string
+}
+
+export type ProjectContentSpec = {
+  entryMode: "own_script" | "help_write" | "find_topic"
+  scriptOption: "supplied" | "professional" | "creative"
+  optimizeFree: boolean
+  scriptText: string
+  ideaBrief: string
+  topicId?: string
+  topicTitle?: string
+  spokenLanguage: string
+  durationSeconds: number
+  extraRuntimeBlocks: number
+  aspectRatio: "9:16" | "16:9" | "1:1"
+  auxiliaryFiles: UploadedMediaRef[]
+  targetPublishDate?: string
+  additionalNotes: string
+}
+
+export type ProjectBrandingSpec = {
+  includeEndingCard: boolean
+  displayName: string
+  titleOrRole: string
+  company: string
+  phone: string
+  publicEmail: string
+  website: string
+  includeLogo: boolean
+  logoFileId?: string | null
+  logoFileName?: string | null
+  includeSubtitles: boolean
+  teamNote: string
+  saveAsBrandProfile: boolean
+}
+
+export type ProjectDeliveryVersion = {
+  id: string
+  versionCode: string
+  fileId: string
+  fileName: string
+  aspectRatio: string
+  resolution: string
+  notes: string
+  uploadedBy: string
+  createdAt: string
+  isRevision: boolean
+}
+
+export type VideoProject = {
+  id: string
+  clientId: string
+  clientName?: string
+  sourceOrderId?: string | null
+  entitlementBucketId?: string | null
+  scriptBucketId?: string | null
+  entitlementType: "presenter" | "cinematic" | "trial"
+  videoStyle: "presenter" | "cinematic"
+  isTrial: boolean
+  avatarProfileId?: string | null
+  usesExistingAvatar: boolean
+  brandProfileId?: string | null
+  assignedMemberId?: string | null
+  assignedMemberName?: string
+  teamId?: string | null
+  status: VideoProjectStatus
+  currentStep: number
+  title: string
+  aboutSnapshot: ProjectAboutSnapshot
+  rawMaterials: ProjectRawMaterials
+  contentSpec: ProjectContentSpec
+  brandingSpec: ProjectBrandingSpec
+  approvedScriptText?: string | null
+  scriptApprovedAt?: string | null
+  estimatedDeliveryDate?: string | null
+  addonDueCents: number
+  addonPaymentSessionId?: string | null
+  deliveries: ProjectDeliveryVersion[]
+  entitlementReservedAt?: string | null
+  entitlementConsumedAt?: string | null
+  submittedAt?: string | null
+  deliveredAt?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type ProjectActionItem = {
+  id: string
+  projectId: string
+  clientId: string
+  actionType: ProjectActionType
+  status: ProjectActionStatus
+  titleZh: string
+  titleEn: string
+  instructionsZh: string
+  instructionsEn: string
+  payload: Record<string, unknown>
+  response: Record<string, unknown>
+  createdAt: string
+  resolvedAt?: string | null
+}
+
+export type ProjectNote = {
+  id: string
+  projectId: string
+  authorUserId?: string | null
+  authorSide: "client" | "studio"
+  authorName: string
+  stage: "brief" | "identity" | "production" | "revision" | "delivery" | "general"
+  timecode?: string | null
+  body: string
+  attachments: UploadedMediaRef[]
+  createdAt: string
+}
+
+export type ConsentRecord = {
+  id: string
+  userId: string
+  projectId?: string | null
+  avatarProfileId?: string | null
+  consentType:
+    | "likeness_voice_processing"
+    | "digital_avatar_creation"
+    | "service_terms"
+    | "future_reuse"
+    | "public_showcase"
+  termsVersion: string
+  signerName: string
+  assetRefs: string[]
+  accepted: boolean
+  acceptedAt: string
+  revokedAt?: string | null
+}
+
+export const V6_TERMS_VERSION = "2026-11-24-review"
+
+/** Verbatim V6 voice reading scripts (MUST keep original text intact) */
+export const V6_VOICE_READING_SCRIPTS = {
+  "zh-CN": {
+    label: "中文",
+    text: "早上，我骑车去附近的咖啡馆吃早餐，点了三片葡萄干面包和一杯热牛奶。窗外绿树成荫，心情真好！",
+  },
+  en: {
+    label: "English",
+    text: "Good morning! I usually enjoy breakfast at this cozy café. They serve hot coffee, fresh bread, and peach jam for three dollars. How about joining me?",
+  },
+  es: {
+    label: "Español",
+    text: "Hoy desayuné en mi cafetería favorita. Pedí churros, café y jugo de naranja por cinco dólares. ¡Qué rico! ¿Vamos juntos mañana?",
+  },
+} as const
+
+export const V6_PHOTO_QUALITY_REMINDER = {
+  titleEn: "Great photos make great videos.",
+  titleZh: "优质照片是优质视频的基础。",
+  bodyEn:
+    "Your digital avatar videos are created using your reference photos. The clarity, lighting, and accuracy of these images directly affect how closely your avatar resembles you and how natural your finished videos look. Please make sure your uploaded photos clearly and accurately represent your appearance.",
+  bodyZh:
+    "数字人视频基于您提供的参考照片制作。照片的清晰度、光线及人物特征的准确性，会直接影响数字人的相似度、真实感及最终视频效果。请确保上传的照片能够清晰、真实地呈现您的形象。",
+} as const
+
+export const V6_IDENTITY_CONFIRM_REMINDER = {
+  en: "Your selected images will become the visual foundation of your future videos. Please make sure you're happy with your appearance before confirming.",
+  zh: "您选中的这三张人物图将作为后续所有视频的数字人形象基础，请在最终确认前仔细核对每一视角的效果。",
+} as const
+
+export const V6_SUBMITTED_FIRST_TIME_NOTICE = {
+  en: "Your request has been submitted. Our team will prepare six image options for each of three views: front-facing close-up, side profile, and half-body. We'll notify you when they're ready for you to choose from.",
+  zh: "您的制作需求已提交。我们的团队将为您制作正脸特写、侧脸与半身三类各 6 张人物候选图，准备完成后将第一时间通过站内和邮件通知您挑选确认。",
+} as const
+
+export const V6_STATUS_META: Record<
+  VideoProjectStatus,
+  { zh: string; en: string; owner: "client" | "studio" | "none" }
+> = {
+  draft: { zh: "草稿", en: "Draft", owner: "client" },
+  payment_required: { zh: "待付款", en: "Payment required", owner: "client" },
+  submitted: { zh: "已提交", en: "Request submitted", owner: "studio" },
+  action_required_info: {
+    zh: "待补充资料",
+    en: "Action required: More information needed",
+    owner: "client",
+  },
+  preparing_avatar: {
+    zh: "准备三类人物候选图",
+    en: "Preparing your avatar",
+    owner: "studio",
+  },
+  awaiting_identity: {
+    zh: "待三类人物确认",
+    en: "Choose your digital identity",
+    owner: "client",
+  },
+  awaiting_script: {
+    zh: "待台词确认",
+    en: "Review your script",
+    owner: "client",
+  },
+  in_production: { zh: "正式制作中", en: "In production", owner: "studio" },
+  ready_to_download: {
+    zh: "已交付 · 可下载",
+    en: "Ready to download",
+    owner: "client",
+  },
+  revision_in_progress: {
+    zh: "修改制作中",
+    en: "Revision in progress",
+    owner: "studio",
+  },
+  cancelled: { zh: "已取消", en: "Cancelled", owner: "none" },
+}
+
+/** Unified V6 spring physics — reuse across ALL tabs, radio cards, step transitions, and modals */
+export const v6SpringTransition = {
+  type: "spring" as const,
+  stiffness: 420,
+  damping: 34,
+  mass: 0.88,
+}
+
+export const v6StepSlideVariants = {
+  enter: (direction: number) => ({
+    opacity: 0,
+    x: direction >= 0 ? 20 : -20,
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+  },
+  exit: (direction: number) => ({
+    opacity: 0,
+    x: direction >= 0 ? -20 : 20,
+  }),
+}

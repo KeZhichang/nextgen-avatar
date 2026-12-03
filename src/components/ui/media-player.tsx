@@ -1449,10 +1449,18 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
   const mediaCurrentTime = useMediaSelector(
     (state) => state.mediaCurrentTime ?? 0
   )
-  const [seekableStart = 0, seekableEnd = 0] = useMediaSelector(
+  const [seekableStart = 0, rawSeekableEnd = 0] = useMediaSelector(
     (state) => state.mediaSeekable ?? [0, 0]
   )
+  const mediaDuration = useMediaSelector((state) => state.mediaDuration ?? 0)
+  const seekableEnd =
+    rawSeekableEnd > 0
+      ? rawSeekableEnd
+      : Number.isFinite(mediaDuration) && mediaDuration > 0
+        ? mediaDuration
+        : 0
   const mediaBuffered = useMediaSelector((state) => state.mediaBuffered ?? [])
+  const mediaPaused = useMediaSelector((state) => state.mediaPaused ?? true)
   const mediaEnded = useMediaSelector((state) => state.mediaEnded ?? false)
 
   const chapterCues = useMediaSelector((state) => state.mediaChaptersCues ?? [])
@@ -1493,6 +1501,24 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
   const verticalMovementRef = React.useRef<number>(0)
   const lastSeekCommitTimeRef = React.useRef<number>(0)
 
+  const [smoothTime, setSmoothTime] = React.useState<number | null>(null)
+
+  React.useEffect(() => {
+    if (mediaPaused || mediaEnded) return
+    let frameId = 0
+    const tick = () => {
+      const el = context.mediaRef.current
+      if (el && !el.paused && !el.ended) {
+        setSmoothTime(el.currentTime)
+        frameId = requestAnimationFrame(tick)
+      }
+    }
+    frameId = requestAnimationFrame(tick)
+    return () => {
+      cancelAnimationFrame(frameId)
+    }
+  }, [mediaPaused, mediaEnded, context.mediaRef])
+
   if (
     seekState.pendingSeekTime !== null &&
     Math.abs(mediaCurrentTime - seekState.pendingSeekTime) < 0.5
@@ -1500,7 +1526,11 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
     setSeekState((prev) => ({ ...prev, pendingSeekTime: null }))
   }
 
-  const displayValue = seekState.pendingSeekTime ?? mediaCurrentTime
+  const liveCurrentTime =
+    !mediaPaused && !mediaEnded && smoothTime !== null
+      ? smoothTime
+      : mediaCurrentTime
+  const displayValue = seekState.pendingSeekTime ?? liveCurrentTime
 
   const isDisabled = disabled || context.disabled
   const menuOpen = useStore((state) => state.menuOpen)
@@ -2036,7 +2066,7 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
         ref={seekRef}
         min={seekableStart}
         max={seekableEnd}
-        step={0.01}
+        step={0.001}
         className={cn(
           "relative flex w-full touch-none items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50",
           className

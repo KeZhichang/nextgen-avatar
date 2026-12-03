@@ -268,13 +268,17 @@ export function StripePreviewPayment({
   const [session, setSession] = useState<Session>()
   const [failedCode, setFailedCode] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const { script, duration } = extras
+  const { script, creativeScript, duration } = extras
   const requestBody = JSON.stringify({
     planId,
     planName,
     planPrice,
     videoCount,
-    extras: { script, duration },
+    extras: {
+      script,
+      creativeScript: Boolean(creativeScript),
+      duration,
+    },
     addons: addons?.length ? addons : undefined,
     addonIds: addonIds?.length ? addonIds : undefined,
     clientId: clientId || undefined,

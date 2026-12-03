@@ -7,6 +7,7 @@ import {
   readDraftManifestFromR2,
 } from "../_lib/draft.js"
 import { sendTransactionalEmail } from "../_lib/email.js"
+import { resolveOrderEntitlementGrants } from "../_lib/entitlements.js"
 import { resolveRuntimeEnv } from "../_lib/env.js"
 
 export const config = {
@@ -231,6 +232,26 @@ export default async function handler(
     reason: "purchase",
     note: `Stripe session ${session.id}`,
   })
+
+  // V6: Grant typed entitlements idempotently (gracefully no-ops if V6 migration not yet applied)
+  try {
+    const grants = resolveOrderEntitlementGrants({
+      orderId,
+      planId: meta.planId || persistedPlanId,
+      addonIds,
+      videoCount: videoCreditsTotal,
+    })
+    if (grants.length > 0) {
+      await sb.rpc("grant_order_entitlements", {
+        p_user_id: clientId,
+        p_order_id: orderId,
+        p_grants: grants,
+        p_actor_id: null,
+      })
+    }
+  } catch (entErr) {
+    console.warn("[api/stripe/webhook] V6 entitlement grant skipped:", entErr)
+  }
 
   const draftId = meta.draftId?.trim() || ""
   if (draftId) {

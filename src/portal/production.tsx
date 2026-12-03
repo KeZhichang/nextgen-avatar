@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
-import { useLocation, useNavigate, useSearchParams } from "react-router"
+import { useEffect, useState, type FormEvent } from "react"
+import { useNavigate, useSearchParams } from "react-router"
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react"
 import {
   AlertTriangle,
@@ -39,14 +39,6 @@ import { Badge } from "@/components/ui/badge"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -77,10 +69,7 @@ import { Input } from "@/components/ui/input"
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupInput,
-  InputGroupText,
-  InputGroupTextarea,
 } from "@/components/ui/input-group"
 import { Message, MessageAvatar, MessageContent } from "@/components/ui/message"
 import {
@@ -103,7 +92,7 @@ import {
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Tooltip,
   TooltipContent,
@@ -120,7 +109,6 @@ import {
   getOrderDeliverableSlots,
   getVersionCode,
   getVersionItemIndex,
-  getVersionsForItem,
   sampleMaterials,
   sampleOrder,
   sampleVideo,
@@ -149,6 +137,13 @@ import {
   StatusBadge,
 } from "./layout"
 import { TeamConsoleLayout } from "./team-console"
+import { V6CreateWizardDialog } from "./v6-create"
+import {
+  V6ProjectDetailPanel,
+  V6ProjectStatusBadge,
+} from "./v6-project-detail"
+import { useV6Studio } from "./v6-store"
+import type { VideoProject } from "./v6-types"
 import { PortalVideo } from "./video"
 
 export function EditableOrderTitle({ order }: { order: Order }) {
@@ -207,14 +202,6 @@ export function EditableOrderTitle({ order }: { order: Order }) {
       </Tooltip>
     </Editable>
   )
-}
-
-function useOrder() {
-  const [query] = useSearchParams()
-  const { data } = useDemo()
-  const id = query.get("order")
-  if (!id) return data.orders[0]
-  return data.orders.find((value) => value.id === id)
 }
 
 function MissingOrder({ team = false }: { team?: boolean }) {
@@ -875,895 +862,111 @@ function ChatPanel({
   )
 }
 
-function VideoPlayer({
-  version,
-  label,
-  active,
-}: {
-  version: Version
-  label: string
-  active: boolean
-}) {
-  const [resolvedSrc, setResolvedSrc] = useState("")
-  const player = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!active) player.current?.querySelector("video")?.pause()
-  }, [active])
-  useEffect(() => {
-    if (!version.fileId) return
-    let mounted = true
-    let revokeFn: (() => void) | undefined
-    resolveFileSource(version.fileId)
-      .then((res) => {
-        if (!mounted) {
-          res?.revoke?.()
-          return
-        }
-        if (res) {
-          revokeFn = res.revoke
-          setResolvedSrc(res.url)
-        }
-      })
-      .catch(() => undefined)
-    return () => {
-      mounted = false
-      revokeFn?.()
-    }
-  }, [version.fileId])
-  return (
-    <div
-      ref={player}
-      className="relative overflow-hidden rounded-xl border border-border bg-brand-navy shadow-xs"
-    >
-      <PortalVideo
-        poster={coverImage}
-        src={version.fileId ? resolvedSrc || undefined : sampleVideo}
-        label={label}
-      />
-      <Badge
-        variant="outline"
-        className="pointer-events-none absolute top-3 left-3 border-white/15 bg-brand-navy/80 font-mono text-[11px] text-white backdrop-blur-xs"
-      >
-        {label}
-      </Badge>
-    </div>
-  )
-}
+function ClientOrderHubPage() {
+  const [searchParams] = useSearchParams()
+  const { projects } = useV6Studio()
+  const { t, href, zh } = usePortal()
+  const navigate = useNavigate()
+  const prefersReducedMotion = useReducedMotion()
+  const [listFilter, setListFilter] = useState<"all" | "action">("all")
+  const [search, setSearch] = useState("")
+  const [createOpen, setCreateOpen] = useState(false)
+  const springTransition = prefersReducedMotion
+    ? { duration: 0 }
+    : { type: "spring" as const, stiffness: 420, damping: 34, mass: 0.88 }
 
-function ReviewPanel({
-  order,
-  selectedVersionId,
-  onSelectVersion,
-  onOpenChat,
-}: {
-  order: Order
-  selectedVersionId: string
-  onSelectVersion: (id: string) => void
-  onOpenChat: () => void
-}) {
-  const { t } = usePortal()
-  const { submitOrderReview, completeOrder } = useDemo()
-  const [revision, setRevision] = useState("")
-  const [manualSlot, setManualSlot] = useState<number | null>(null)
-  const [completing, setCompleting] = useState(false)
-
-  const slots = getOrderDeliverableSlots(order)
-  const isMultiVideo = slots.length > 1
-  const deliveredCount = countDeliveredVideos(order)
-  const hasAnyFinal = order.versions.some((item) => item.type === "final")
-  const canClientComplete = order.status !== "completed" && hasAnyFinal
-
-  const requestedVersion = selectedVersionId
-    ? order.versions.find((item) => item.id === selectedVersionId)
-    : undefined
-  const latestOverall = order.versions.at(-1)
-  const defaultItemIndex = requestedVersion
-    ? getVersionItemIndex(requestedVersion)
-    : latestOverall
-      ? getVersionItemIndex(latestOverall)
-      : 1
-  const activeItemIndex = manualSlot ?? defaultItemIndex
-
-  const itemVersions = getVersionsForItem(order, activeItemIndex)
-  const latestInItem = itemVersions.at(-1)
-  const itemHasFinal = itemVersions.some((item) => item.type === "final")
-  const selected =
-    itemVersions.find((item) => item.id === selectedVersionId) ?? latestInItem
-  const activeSlotMeta = slots.find((slot) => slot.index === activeItemIndex)
-
-  const isLatestPreviewInItem = Boolean(
-    selected &&
-    latestInItem?.id === selected.id &&
-    selected.type === "preview" &&
-    !itemHasFinal
-  )
-  const canApprove = Boolean(
-    isLatestPreviewInItem &&
-    (order.status === "waiting_confirm" || order.status === "revision")
-  )
-  const canRequestRevision = Boolean(
-    isLatestPreviewInItem && order.status !== "completed"
-  )
-
-  function selectSlot(slotIndex: number) {
-    setManualSlot(slotIndex)
-    const versionsInSlot = getVersionsForItem(order, slotIndex)
-    const target = versionsInSlot.at(-1)
-    onSelectVersion(target?.id ?? "")
-  }
-
-  function approve() {
-    if (!canApprove) return
-    const prefixZh = isMultiVideo ? `第 ${activeItemIndex} 条视频：` : ""
-    const prefixEn = isMultiVideo ? `Video #${activeItemIndex}: ` : ""
-    void submitOrderReview(
-      order.id,
-      "approve",
-      t(
-        `${prefixZh}已确认当前版本，请交付正式成片。`,
-        `${prefixEn}I approved the current version. Please deliver the final video.`
-      )
-    ).then((ok) => {
-      if (ok) {
-        toast.success(
-          t(
-            "审核通过，已通知制作团队准备正式交付。",
-            "Approved. The production team has been notified."
-          )
-        )
-      } else {
-        toast.error(
-          t("确认操作失败，请稍后重试。", "Could not submit approval.")
-        )
-      }
-    })
-  }
-
-  function requestRevision(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const clean = revision.trim()
-    if (!clean || !canRequestRevision) return
-    const tagged = isMultiVideo
-      ? t(`[第 ${activeItemIndex} 条] ${clean}`, `[Video #${activeItemIndex}] ${clean}`)
-      : clean
-    setRevision("")
-    void submitOrderReview(order.id, "revision", tagged, tagged).then((ok) => {
-      if (ok) {
-        toast.success(
-          t("修改意见已发送至制作团队。", "Revision notes sent to the team.")
-        )
-      } else {
-        setRevision(clean)
-        toast.error(
-          t("修改意见提交失败，请重试。", "Could not submit revision notes.")
-        )
-      }
-    })
-  }
-
-  async function handleClientComplete() {
-    if (completing || !canClientComplete) return
-    setCompleting(true)
-    const ok = await completeOrder(
-      order.id,
-      "client",
-      t(
-        "我已确认收到正式成片，订单已办结。",
-        "I have received the final video(s) and marked this order as completed."
-      )
+  const v6Projects = [...projects]
+    .filter((p) => p.status !== "draft")
+    .sort(
+      (a, b) =>
+        (Date.parse(b.updatedAt || b.createdAt) || 0) -
+        (Date.parse(a.updatedAt || a.createdAt) || 0)
     )
-    setCompleting(false)
-    if (ok) {
-      toast.success(
-        t("订单已办结，您仍可随时在聊天中联系我们。", "Order completed. Chat remains open anytime.")
-      )
-    } else {
-      toast.error(t("办结失败，请稍后重试。", "Could not complete order. Please try again."))
-    }
-  }
 
-  async function download() {
-    if (!selected) return
-    try {
-      await downloadOrderFile(
-        selected.fileId,
-        sampleVideo,
-        selected.file ??
-          (isMultiVideo
-            ? `${order.id}-video-${activeItemIndex}-final.mp4`
-            : `${order.id}-final.mp4`)
-      )
-      toast.success(t("开始下载无水印成片", "Downloading final video"))
-    } catch {
-      toast.error(
-        t(
-          "当前视频暂不可下载，请稍后重试或联系制作团队。",
-          "This video is temporarily unavailable. Please try again later."
-        )
-      )
-    }
-  }
+  const needsClientAction = (project: VideoProject) =>
+    project.status === "awaiting_identity" ||
+    project.status === "awaiting_script" ||
+    project.status === "action_required_info" ||
+    project.status === "payment_required"
 
-  if (order.versions.length === 0) {
+  if (v6Projects.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
+      <PageWidth className="flex min-h-[70dvh] items-center justify-center">
         <Empty className="max-w-md border bg-card">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <Film aria-hidden="true" />
             </EmptyMedia>
             <EmptyTitle>
-              {t(
-                "等待制作团队上传初稿",
-                "Waiting for the production team to upload a draft"
-              )}
+              {t("暂无已提交的视频项目", "No submitted videos yet")}
             </EmptyTitle>
             <EmptyDescription>
               {t(
-                "请先在「沟通与素材」中上传制作素材；团队上传初稿后，您将在这里在线审片、确认通过或提交修改意见。",
-                "Upload your materials in Chat & Materials first. Once a draft is uploaded, you can review and approve it here."
+                "点击下方按钮开始创建您的第一条专属数字人视频，提交后将在此实时查看进度与成片。",
+                "Start your first video project below to track progress, identity selection, and deliveries here."
               )}
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button onClick={onOpenChat}>
-              <MessageSquare data-icon="inline-start" aria-hidden="true" />
-              {t("切换到沟通与素材", "Go to chat & materials")}
+            <Button onClick={() => setCreateOpen(true)}>
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              {t("开始制作新视频", "Start a New Video")}
             </Button>
           </EmptyContent>
         </Empty>
-      </div>
+        <V6CreateWizardDialog open={createOpen} onOpenChange={setCreateOpen} />
+      </PageWidth>
     )
   }
 
-  return (
-    <ScrollArea className="min-h-0 flex-1">
-      <div className="flex flex-col gap-5 p-3.5 sm:p-6">
-        {isMultiVideo && (
-          <LayoutGroup id={`review-video-slots-${order.id}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border/80 bg-card px-4 py-2.5 shadow-2xs">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {slots.map((slot) => {
-                  const isActive = slot.index === activeItemIndex
-                  return (
-                    <button
-                      key={slot.index}
-                      type="button"
-                      onClick={() => selectSlot(slot.index)}
-                      className={cn(
-                        "relative inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors duration-200",
-                        isActive
-                          ? "z-10 border-transparent font-semibold text-foreground"
-                          : "z-0 border-border/80 bg-muted/25 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                      )}
-                    >
-                      {isActive && (
-                        <motion.span
-                          layoutId={`review-video-slot-pill-${order.id}`}
-                          aria-hidden="true"
-                          transition={{
-                            type: "spring",
-                            stiffness: 420,
-                            damping: 34,
-                            mass: 0.88,
-                          }}
-                          className="pointer-events-none absolute inset-0 z-0 rounded-lg border border-primary bg-primary/8 shadow-2xs"
-                        />
-                      )}
-                      <span
-                        className={cn(
-                          "relative z-10 size-1.5 shrink-0 rounded-full",
-                          slot.hasFinal ? "bg-emerald-500" : "bg-primary"
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span className="relative z-10 font-mono">
-                        #{slot.index}
-                      </span>
-                      {slot.title && (
-                        <span className="relative z-10 max-w-32 truncate">
-                          {slot.title}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </div>
-              {activeSlotMeta?.title && (
-                <span className="text-xs text-muted-foreground">
-                  {activeSlotMeta.title}
-                </span>
-              )}
-            </div>
-          </LayoutGroup>
-        )}
+  const requestedProjectId = searchParams.get("project")
+  const selectedProject: VideoProject =
+    (requestedProjectId
+      ? v6Projects.find((p) => p.id === requestedProjectId)
+      : undefined) ??
+    v6Projects.find(needsClientAction) ??
+    v6Projects[0]
 
-        <div className="grid items-start gap-6 lg:grid-cols-12">
-          {selected ? (
-            <Tabs
-              value={selected.id}
-              onValueChange={(nextId) => {
-                setManualSlot(activeItemIndex)
-                onSelectVersion(nextId)
-              }}
-              className="min-w-0 gap-4 lg:col-span-8"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <TabsList
-                  aria-label={t("视频版本", "Video versions")}
-                  className="max-w-full overflow-x-auto"
-                >
-                  {itemVersions.map((item) => (
-                    <TabsTrigger key={item.id} value={item.id}>
-                      {formatVersionLabel(item.id, item.type, t)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-                <Badge variant="secondary" className="font-mono text-xs">
-                  {isMultiVideo ? `#${activeItemIndex} · ` : ""}1080P · 60fps
-                </Badge>
-              </div>
-              {itemVersions.map((version) => {
-                const code = getVersionCode(version).toUpperCase()
-                return (
-                  <TabsContent
-                    key={order.id + version.id}
-                    value={version.id}
-                    className="flex min-w-0 flex-col gap-4"
-                  >
-                    <VideoPlayer
-                      version={version}
-                      active={version.id === selected.id}
-                      label={
-                        version.type === "final"
-                          ? isMultiVideo
-                            ? `#${activeItemIndex} FINAL`
-                            : "FINAL"
-                          : isMultiVideo
-                            ? `#${activeItemIndex} PREVIEW ${code}`
-                            : `PREVIEW ${code}`
-                      }
-                    />
-                    <Card className="shadow-xs">
-                      <CardHeader>
-                        <CardTitle className="text-sm">
-                          <h2>{t("制作备注", "Production notes")}</h2>
-                        </CardTitle>
-                      </CardHeader>
-                      <CardContent>
-                        <p className="text-sm text-muted-foreground">
-                          {version.note ||
-                            t(
-                              "此版本暂无备注。",
-                              "There are no notes for this version."
-                            )}
-                        </p>
-                      </CardContent>
-                    </Card>
-                  </TabsContent>
-                )
-              })}
-            </Tabs>
-          ) : (
-            <div className="lg:col-span-8">
-              <Empty className="border bg-card py-14">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <Film aria-hidden="true" />
-                  </EmptyMedia>
-                  <EmptyTitle>
-                    {t(
-                      `第 ${activeItemIndex} 条视频尚未上传初稿`,
-                      `Video #${activeItemIndex} draft not uploaded yet`
-                    )}
-                  </EmptyTitle>
-                  <EmptyDescription>
-                    {t(
-                      "制作团队上传该条视频的预览版后，即可在这里在线审片与提出修改意见。",
-                      "Once the studio uploads a draft for this video slot, you can review and approve it here."
-                    )}
-                  </EmptyDescription>
-                </EmptyHeader>
-                <EmptyContent>
-                  <Button variant="outline" onClick={onOpenChat}>
-                    <MessageSquare data-icon="inline-start" aria-hidden="true" />
-                    {t("在聊天中沟通该条需求", "Discuss this video in chat")}
-                  </Button>
-                </EmptyContent>
-              </Empty>
-            </div>
-          )}
-
-          <Card className="gap-0 overflow-hidden shadow-xs lg:sticky lg:top-6 lg:col-span-4">
-            <CardHeader className="border-b px-5 pt-4 pb-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="text-[15px] font-semibold tracking-tight">
-                  <h2>
-                    {isMultiVideo
-                      ? t(
-                          `第 ${activeItemIndex} 条 · 审核与交付`,
-                          `Video #${activeItemIndex} · Review`
-                        )
-                      : t("审核与交付", "Review & delivery")}
-                  </h2>
-                </CardTitle>
-                <StatusBadge status={order.status} />
-              </div>
-              <CardDescription className="text-xs leading-relaxed">
-                {t(
-                  "支持多轮修改反馈，确认定稿后将交付 1080P 无水印正式成片。",
-                  "Request revisions as needed; approve to unlock your 1080P watermark-free final."
-                )}
-              </CardDescription>
-            </CardHeader>
-
-            <CardContent className="flex flex-col gap-4 px-5 py-4">
-              {!selected ? (
-                <Alert>
-                  <AlertDescription className="text-xs leading-relaxed">
-                    {t(
-                      `第 ${activeItemIndex} 条暂未上传初稿，可切换至其他已上传条数审片，或前往沟通页补充脚本要求。`,
-                      `Video #${activeItemIndex} has no draft yet. Switch to another video slot or share your script in chat.`
-                    )}
-                  </AlertDescription>
-                </Alert>
-              ) : selected.type === "final" ? (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-3.5 text-emerald-950">
-                    <CheckCircle2
-                      aria-hidden="true"
-                      className="mt-0.5 size-4 shrink-0 text-emerald-600"
-                    />
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-xs font-semibold">
-                        {isMultiVideo
-                          ? t(
-                              `第 ${activeItemIndex} 条正式成片已交付`,
-                              `Video #${activeItemIndex} final delivered`
-                            )
-                          : t("正式成片已交付", "Final video delivered")}
-                      </span>
-                      <p className="text-xs leading-relaxed text-emerald-900/80">
-                        {t(
-                          "当前为无水印正式交付版本，可随时在线播放或下载保存。",
-                          "This is your watermark-free final video. Download it anytime."
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    size="default"
-                    className="w-full"
-                    onClick={() => void download()}
-                  >
-                    <Download data-icon="inline-start" aria-hidden="true" />
-                    {t("下载无水印成片", "Download final video")}
-                  </Button>
-                </div>
-              ) : !isLatestPreviewInItem ? (
-                <Alert>
-                  <AlertDescription className="text-xs leading-relaxed">
-                    {itemHasFinal
-                      ? t(
-                          "该条视频已有正式交付版本，请切换到「正式交付版」下载。",
-                          "This video already has a final delivery. Switch to the Final tab to download."
-                        )
-                      : t(
-                          "当前正在查看历史版本，请切换至最新版本进行审核或提出修改。",
-                          "You are viewing an older draft. Switch to the latest version to approve or request changes."
-                        )}
-                  </AlertDescription>
-                </Alert>
-              ) : (
-                <>
-                  {order.status === "approved" && (
-                    <div className="flex items-start gap-2.5 rounded-xl border border-sky-200/80 bg-sky-50/70 p-3.5 text-sky-950">
-                      <CheckCircle2
-                        aria-hidden="true"
-                        className="mt-0.5 size-4 shrink-0 text-sky-600"
-                      />
-                      <div className="flex flex-col gap-0.5">
-                        <span className="text-xs font-semibold">
-                          {t("您已确认定稿", "Version approved")}
-                        </span>
-                        <p className="text-xs leading-relaxed text-sky-900/85">
-                          {t(
-                            "制作团队正在导出无水印正式成片。如仍有临时修改，可在下方补充意见。",
-                            "Your team is rendering the watermark-free final video. You can still add notes below if needed."
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {order.status === "revision" && (
-                    <div className="flex items-start gap-2.5 rounded-xl border border-brand-gold/40 bg-brand-gold/10 p-3.5 text-amber-950">
-                      <AlertTriangle
-                        aria-hidden="true"
-                        className="mt-0.5 size-4 shrink-0 text-amber-700"
-                      />
-                      <div className="flex flex-col gap-0.5">
-                        <span className="text-xs font-semibold">
-                          {t("制作团队正在根据意见修改", "Revisions in progress")}
-                        </span>
-                        <p className="text-xs leading-relaxed text-amber-900/85">
-                          {t(
-                            "已收到上一轮修改要求，您仍可继续补充细节，或直接确认当前版本。",
-                            "Your previous notes were sent. You can add further revisions below or approve this draft."
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  {canApprove && (
-                    <div className="flex flex-col gap-2.5 rounded-xl border border-primary/15 bg-primary/[0.03] p-3.5">
-                      <div className="flex flex-col gap-0.5">
-                        <span className="text-xs font-semibold text-foreground">
-                          {t("满意当前版本？", "Happy with this cut?")}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {t(
-                            "确认后团队将立即导出无水印正式成片。",
-                            "Approving notifies our studio to render your clean final."
-                          )}
-                        </span>
-                      </div>
-                      <AlertDialog>
-                        <AlertDialogTrigger asChild>
-                          <Button size="default" className="w-full shadow-2xs">
-                            <CheckCircle2
-                              data-icon="inline-start"
-                              aria-hidden="true"
-                            />
-                            {t("确认通过并定稿", "Approve & finalize")}
-                          </Button>
-                        </AlertDialogTrigger>
-                        <AlertDialogContent>
-                          <AlertDialogHeader>
-                            <AlertDialogMedia className="bg-primary/10 text-primary">
-                              <CheckCircle2 aria-hidden="true" />
-                            </AlertDialogMedia>
-                            <AlertDialogTitle>
-                              {isMultiVideo
-                                ? t(
-                                    `确认通过第 ${activeItemIndex} 条初稿？`,
-                                    `Approve Video #${activeItemIndex} draft?`
-                                  )
-                                : t(
-                                    "确认通过当前初稿？",
-                                    "Approve this draft version?"
-                                  )}
-                            </AlertDialogTitle>
-                            <AlertDialogDescription>
-                              {t(
-                                "确认后将通知制作团队导出无水印正式成片；如有紧急调整可随时补充修改意见。",
-                                "Approving notifies the team to render the watermark-free final video."
-                              )}
-                            </AlertDialogDescription>
-                          </AlertDialogHeader>
-                          <AlertDialogFooter>
-                            <AlertDialogCancel>
-                              {t("取消", "Cancel")}
-                            </AlertDialogCancel>
-                            <AlertDialogAction onClick={approve}>
-                              {t("确认通过", "Approve")}
-                            </AlertDialogAction>
-                          </AlertDialogFooter>
-                        </AlertDialogContent>
-                      </AlertDialog>
-                    </div>
-                  )}
-
-                  {canRequestRevision && (
-                    <form
-                      onSubmit={requestRevision}
-                      className="flex flex-col gap-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="revision-note"
-                          className="text-xs font-semibold text-foreground"
-                        >
-                          {order.status === "revision" ||
-                          order.status === "approved"
-                            ? t("补充修改意见", "Add revision notes")
-                            : t("需要调整？填写修改意见", "Request revisions")}
-                        </label>
-                        <span className="text-[11px] text-muted-foreground">
-                          {t("支持多条时间点", "Multi-point notes")}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          {
-                            label: t("+ 时间点", "+ Timecode"),
-                            snippet: "00:00 ",
-                          },
-                          {
-                            label: t("+ 语速/口型", "+ Pacing"),
-                            snippet: t("00:00 语速/口型：", "00:00 Pacing: "),
-                          },
-                          {
-                            label: t("+ 字幕/画面", "+ Visuals"),
-                            snippet: t("00:00 字幕/画面：", "00:00 Visuals: "),
-                          },
-                        ].map((chip) => (
-                          <button
-                            key={chip.label}
-                            type="button"
-                            onClick={() => {
-                              setRevision((curr) => {
-                                const clean = curr.trimEnd()
-                                return clean
-                                  ? `${clean}\n${chip.snippet}`
-                                  : chip.snippet
-                              })
-                              requestAnimationFrame(() =>
-                                document.getElementById("revision-note")?.focus()
-                              )
-                            }}
-                            className="inline-flex items-center rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground"
-                          >
-                            {chip.label}
-                          </button>
-                        ))}
-                      </div>
-
-                      <InputGroup className="overflow-hidden rounded-xl border-border/90 bg-background shadow-2xs">
-                        <ScrollArea className="max-h-64 w-full">
-                          <InputGroupTextarea
-                            id="revision-note"
-                            rows={6}
-                            placeholder={t(
-                              "按时间点逐条写下调整建议，例如：\n00:12 开场语速可以稍微放缓一点\n00:36 字幕颜色换成浅金色更清晰…",
-                              "List changes by timecode, e.g.:\n00:12 Slow down the opening pacing slightly\n00:36 Make the lower-third caption higher contrast…"
-                            )}
-                            value={revision}
-                            onChange={(event) => setRevision(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (
-                                (event.metaKey || event.ctrlKey) &&
-                                event.key === "Enter" &&
-                                revision.trim()
-                              ) {
-                                event.preventDefault()
-                                event.currentTarget.form?.requestSubmit()
-                              }
-                            }}
-                            className="min-h-40 w-full overflow-hidden px-3.5 pt-3 pb-2 text-sm leading-relaxed"
-                          />
-                        </ScrollArea>
-                        <InputGroupAddon
-                          align="block-end"
-                          className="justify-between border-t border-border/60 bg-muted/25 px-3 py-2"
-                        >
-                          <InputGroupText className="text-[11px] text-muted-foreground">
-                            {revision.trim().length > 0
-                              ? t(
-                                  `已输入 ${revision.trim().length} 字`,
-                                  `${revision.trim().length} chars`
-                                )
-                              : t("Ctrl + Enter 快速提交", "Ctrl + Enter to send")}
-                          </InputGroupText>
-                          <InputGroupButton
-                            type="submit"
-                            size="sm"
-                            variant={revision.trim() ? "default" : "secondary"}
-                            disabled={!revision.trim()}
-                            className="h-7 px-3 text-xs font-medium"
-                          >
-                            <Send
-                              data-icon="inline-start"
-                              aria-hidden="true"
-                              className="size-3.5"
-                            />
-                            {t("提交修改意见", "Send notes")}
-                          </InputGroupButton>
-                        </InputGroupAddon>
-                      </InputGroup>
-                    </form>
-                  )}
-                </>
-              )}
-
-              {canClientComplete && (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3.5 py-3">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-xs font-semibold text-emerald-950">
-                      {t("全部成片满意？", "Satisfied with delivery?")}
-                    </span>
-                    <span className="text-[11px] text-emerald-900/75">
-                      {t(
-                        `已交付 ${deliveredCount} / ${order.count} 条 · 办结后仍可沟通`,
-                        `Delivered ${deliveredCount}/${order.count} · Chat stays open`
-                      )}
-                    </span>
-                  </div>
-                  <AlertDialog>
-                    <AlertDialogTrigger asChild>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={completing}
-                        className="shrink-0 border-emerald-300 bg-background text-emerald-800 hover:bg-emerald-50"
-                      >
-                        <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
-                        {t("办结订单", "Complete order")}
-                      </Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogMedia className="bg-emerald-100 text-emerald-700">
-                          <CheckCircle2 aria-hidden="true" />
-                        </AlertDialogMedia>
-                        <AlertDialogTitle>
-                          {t("确认办结此订单？", "Mark this order as completed?")}
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                          {t(
-                            `当前已交付 ${deliveredCount} / ${order.count} 条正式成片。办结后订单将归档为「已交付」，但聊天沟通与成片下载依然随时开放。`,
-                            `${deliveredCount} of ${order.count} final video(s) delivered. Completing archives the order, while chat and downloads stay available anytime.`
-                          )}
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>{t("取消", "Cancel")}</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => void handleClientComplete()}>
-                          {t("确认办结", "Confirm completion")}
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                </div>
-              )}
-
-              {order.status === "completed" && (
-                <div className="rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                  {t(
-                    "订单已办结归档；如后续有售后疑问，仍可随时在聊天窗口中联系制作团队。",
-                    "Order is completed. Chat remains open if you ever need follow-up support."
-                  )}
-                </div>
-              )}
-            </CardContent>
-
-            <CardFooter className="justify-between gap-2 border-t bg-muted/25 px-5 py-3">
-              <span className="text-xs text-muted-foreground">
-                {t("需要补传素材或实时讨论？", "Need to share files or chat?")}
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="shrink-0 bg-background"
-                onClick={onOpenChat}
-              >
-                <MessageSquare data-icon="inline-start" aria-hidden="true" />
-                {t("前往沟通", "Open chat")}
-              </Button>
-            </CardFooter>
-          </Card>
-        </div>
-      </div>
-    </ScrollArea>
-  )
-}
-
-function ClientOrderHubPage({
-  initialView,
-}: {
-  initialView: "chat" | "review"
-}) {
-  const current = useOrder()
-  const { data, authUser } = useDemo()
-  const { t, href, zh } = usePortal()
-  const navigate = useNavigate()
-  const prefersReducedMotion = useReducedMotion()
-  const [listFilter, setListFilter] = useState<"all" | "review">("all")
-  const [search, setSearch] = useState("")
-  const [selectedVersionId, setSelectedVersionId] = useState("")
-  const springTransition = prefersReducedMotion
-    ? { duration: 0 }
-    : { type: "spring" as const, stiffness: 420, damping: 34, mass: 0.88 }
-
-  const isOwnOrder = (value: Order) =>
-    authUser && !authUser.isDemo && value.clientId
-      ? value.clientId === authUser.id
-      : value.client === data.account.name
-  const threads = data.orders.filter(isOwnOrder)
-  const order = current && isOwnOrder(current) ? current : threads[0]
-
-  if (!order) return <MissingOrder />
-
-  const pendingReviewCount = threads.filter(
-    (item) => item.status === "waiting_confirm"
-  ).length
+  const pendingActionCount = v6Projects.filter(needsClientAction).length
   const keyword = search.trim().toLowerCase()
-  const filteredThreads = threads.filter((item) => {
-    if (listFilter === "review" && item.status !== "waiting_confirm") {
-      return false
-    }
+  const filteredProjects = v6Projects.filter((proj) => {
+    if (listFilter === "action" && !needsClientAction(proj)) return false
     if (!keyword) return true
     return (
-      item.id.toLowerCase().includes(keyword) ||
-      item.zh.toLowerCase().includes(keyword) ||
-      item.en.toLowerCase().includes(keyword)
+      proj.title.toLowerCase().includes(keyword) ||
+      proj.id.toLowerCase().includes(keyword)
     )
   })
 
-  function switchOrder(orderId: string) {
-    setSelectedVersionId("")
-    void navigate(
-      href(initialView === "review" ? "video-review" : "order-chat", {
-        order: orderId,
-      }),
-      { replace: true }
-    )
-  }
-
-  function switchView(nextView: "chat" | "review", versionId?: string) {
-    if (versionId !== undefined) setSelectedVersionId(versionId)
-    void navigate(
-      href(nextView === "review" ? "video-review" : "order-chat", {
-        order: order.id,
-      }),
-      { replace: true }
-    )
+  function selectProject(proj: VideoProject) {
+    void navigate(href("video-review", { project: proj.id }), {
+      replace: true,
+    })
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-[1440px] min-h-0 flex-1 gap-4 px-3 py-3.5 sm:px-6 sm:py-5 xl:h-[calc(100dvh-3.5rem)] xl:max-h-[calc(100dvh-3.5rem)] xl:flex-none xl:grid-cols-[288px_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden xl:px-8">
-      {/* Left: Persistent Client Order Queue Card */}
-      <aside className="flex max-h-56 min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs xl:max-h-full">
+    <div className="mx-auto grid w-full max-w-[1440px] min-h-0 flex-1 gap-4 px-3 py-3.5 sm:px-6 sm:py-5 xl:h-[calc(100dvh-3.5rem)] xl:max-h-[calc(100dvh-3.5rem)] xl:flex-none xl:grid-cols-[300px_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden xl:px-8">
+      {/* Left: Pure V6 Video Projects Queue */}
+      <aside className="flex max-h-60 min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs xl:max-h-full">
         <div className="flex flex-col gap-2.5 border-b p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
-              {t("我的订单", "My orders")}
+              {t("我的视频项目", "My videos")}
             </span>
-            <LayoutGroup id="client-queue-filter-group">
-              <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5 text-xs">
-                {(
-                  [
-                    {
-                      id: "all" as const,
-                      label: `${t("全部", "All")} (${threads.length})`,
-                    },
-                    {
-                      id: "review" as const,
-                      label: `${t("待确认", "To review")}${pendingReviewCount > 0 ? ` (${pendingReviewCount})` : ""}`,
-                    },
-                  ] as const
-                ).map((item) => {
-                  const active = listFilter === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setListFilter(item.id)}
-                      className={cn(
-                        "relative rounded px-2 py-0.5 font-medium transition-colors duration-200",
-                        active
-                          ? "text-foreground"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      {active && (
-                        <motion.span
-                          layoutId="client-queue-filter-pill"
-                          aria-hidden="true"
-                          transition={springTransition}
-                          className="pointer-events-none absolute inset-0 z-0 rounded bg-card shadow-2xs"
-                        />
-                      )}
-                      <span className="relative z-10">{item.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </LayoutGroup>
+            <Tabs
+              value={listFilter}
+              onValueChange={(v) => setListFilter(v as "all" | "action")}
+            >
+              <TabsList className="h-7 p-0.5">
+                <TabsTrigger value="all" className="h-6 px-2 text-[11px]">
+                  {t("全部", "All")} ({v6Projects.length})
+                </TabsTrigger>
+                <TabsTrigger value="action" className="h-6 px-2 text-[11px]">
+                  {t("待处理", "Action")}
+                  {pendingActionCount > 0 ? ` (${pendingActionCount})` : ""}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
           <InputGroup className="h-8 bg-muted/40">
             <InputGroupAddon>
@@ -1772,8 +975,8 @@ function ClientOrderHubPage({
             <InputGroupInput
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={t("筛选项目或订单号…", "Filter projects…")}
-              aria-label={t("筛选我的订单", "Filter my orders")}
+              placeholder={t("筛选视频项目名称…", "Filter videos…")}
+              aria-label={t("筛选我的视频项目", "Filter my videos")}
               className="text-xs"
             />
           </InputGroup>
@@ -1782,14 +985,19 @@ function ClientOrderHubPage({
         <ScrollArea className="min-h-0 flex-1">
           <LayoutGroup id="client-order-threads-group">
             <div className="flex flex-col divide-y">
-              {filteredThreads.map((item) => {
-                const isSelected = item.id === order.id
+              {filteredProjects.map((proj) => {
+                const isSelected = proj.id === selectedProject.id
+                const styleText = proj.isTrial
+                  ? t("尝鲜体验", "Trial")
+                  : proj.videoStyle === "cinematic"
+                    ? "AI Cinematic"
+                    : "AI Presenter"
                 return (
                   <button
-                    key={item.id}
+                    key={proj.id}
                     type="button"
                     aria-current={isSelected ? "page" : undefined}
-                    onClick={() => switchOrder(item.id)}
+                    onClick={() => selectProject(proj)}
                     className={cn(
                       "relative flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors duration-200",
                       !isSelected && "hover:bg-muted/50"
@@ -1806,33 +1014,29 @@ function ClientOrderHubPage({
                       </motion.span>
                     )}
                     <div className="relative z-10 flex items-center justify-between gap-2">
-                      <OrderIdLabel
-                        id={item.id}
-                        className="text-xs text-muted-foreground"
-                      />
-                      <StatusBadge status={item.status} />
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        {styleText} · {proj.contentSpec.durationSeconds}s
+                      </span>
+                      <V6ProjectStatusBadge status={proj.status} zh={zh} />
                     </div>
                     <div className="relative z-10 flex items-center justify-between gap-2">
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                        {zh ? item.zh : item.en}
+                        {proj.title || t("未命名视频项目", "Untitled Video")}
                       </span>
-                      {item.versions.length > 0 && (
+                      {proj.deliveries.length > 0 && (
                         <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                          {t(
-                            `${item.versions.length} 版`,
-                            `v${item.versions.length}`
-                          )}
+                          {proj.deliveries[proj.deliveries.length - 1]?.versionCode}
                         </span>
                       )}
                     </div>
                   </button>
                 )
               })}
-              {filteredThreads.length === 0 && (
+              {filteredProjects.length === 0 && (
                 <p className="p-6 text-center text-xs text-muted-foreground">
-                  {listFilter === "review"
-                    ? t("当前没有待确认的视频", "No videos awaiting review")
-                    : t("没有匹配的订单", "No matching orders")}
+                  {listFilter === "action"
+                    ? t("当前没有待您处理的项目", "No items requiring action")
+                    : t("没有匹配的视频项目", "No matching videos")}
                 </p>
               )}
             </div>
@@ -1840,110 +1044,10 @@ function ClientOrderHubPage({
         </ScrollArea>
       </aside>
 
-      {/* Right: Unified Order Context Header + Switchable Chat / Review Panel Card */}
-      <main
-        className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs",
-          initialView === "chat" &&
-            "h-[calc(100dvh-10rem)] min-h-[460px] xl:h-auto xl:min-h-0"
-        )}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-3.5 py-3 sm:px-5">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <EditableOrderTitle key={order.id} order={order} />
-            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <OrderIdLabel id={order.id} />
-              <span>·</span>
-              <span>
-                {t(`${order.count} 条配额`, `${order.count} credit(s)`)}
-              </span>
-              {order.owner && (
-                <>
-                  <span>·</span>
-                  <span>
-                    {t(`制作师 ${order.owner}`, `Producer ${order.owner}`)}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          <LayoutGroup id="client-hub-view-group">
-            <div
-              role="tablist"
-              aria-label={t("订单工作区视图", "Order workspace view")}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-muted/50 p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={initialView === "chat"}
-                onClick={() => switchView("chat")}
-                className={cn(
-                  "relative inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors duration-200",
-                  initialView === "chat"
-                    ? "text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {initialView === "chat" && (
-                  <motion.span
-                    layoutId="client-hub-view-pill"
-                    aria-hidden="true"
-                    transition={springTransition}
-                    className="pointer-events-none absolute inset-0 z-0 rounded-md bg-card shadow-2xs"
-                  />
-                )}
-                <MessageSquare
-                  aria-hidden="true"
-                  className="relative z-10 size-3.5"
-                />
-                <span className="relative z-10">
-                  {t("沟通与素材", "Chat & materials")}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={initialView === "review"}
-                onClick={() => switchView("review")}
-                className={cn(
-                  "relative inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors duration-200",
-                  initialView === "review"
-                    ? "text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                {initialView === "review" && (
-                  <motion.span
-                    layoutId="client-hub-view-pill"
-                    aria-hidden="true"
-                    transition={springTransition}
-                    className="pointer-events-none absolute inset-0 z-0 rounded-md bg-card shadow-2xs"
-                  />
-                )}
-                <Film aria-hidden="true" className="relative z-10 size-3.5" />
-                <span className="relative z-10">
-                  {t("视频审片", "Video review")}
-                </span>
-                {order.status === "waiting_confirm" ? (
-                  <span className="relative z-10 rounded-full bg-brand-gold px-1.5 py-0 text-[10px] font-semibold text-amber-950">
-                    {t("待确认", "Review")}
-                  </span>
-                ) : (
-                  order.versions.length > 0 && (
-                    <span className="relative z-10 font-mono text-[11px] text-muted-foreground">
-                      {order.versions.length}
-                    </span>
-                  )
-                )}
-              </button>
-            </div>
-          </LayoutGroup>
-        </div>
-
+      {/* Right: Structured V6 Project Detail */}
+      <main className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs">
         <motion.div
-          key={`${order.id}:${initialView}`}
+          key={selectedProject.id}
           initial={prefersReducedMotion ? false : { opacity: 0, y: 5 }}
           animate={{ opacity: 1, y: 0 }}
           transition={
@@ -1953,43 +1057,28 @@ function ClientOrderHubPage({
           }
           className="flex min-h-0 flex-1 flex-col"
         >
-          {initialView === "chat" ? (
-            <ChatPanel
-              key={order.id}
-              order={order}
-              side="client"
-              compactHeader
-              onOpenReview={(versionId) => switchView("review", versionId)}
-            />
-          ) : (
-            <ReviewPanel
-              key={order.id}
-              order={order}
-              selectedVersionId={selectedVersionId}
-              onSelectVersion={setSelectedVersionId}
-              onOpenChat={() => switchView("chat")}
-            />
-          )}
+          <V6ProjectDetailPanel
+            project={selectedProject}
+            onCreateAnother={() => setCreateOpen(true)}
+          />
         </motion.div>
       </main>
+
+      <V6CreateWizardDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
   )
 }
 
 export function ClientOrderHubRoute() {
-  const { pathname } = useLocation()
-  const view: "chat" | "review" = pathname.includes("/video-review")
-    ? "review"
-    : "chat"
-  return <ClientOrderHubPage initialView={view} />
+  return <ClientOrderHubPage />
 }
 
 export function OrderChatPage() {
-  return <ClientOrderHubPage initialView="chat" />
+  return <ClientOrderHubPage />
 }
 
 export function VideoReviewPage() {
-  return <ClientOrderHubPage initialView="review" />
+  return <ClientOrderHubPage />
 }
 
 function StudioVersionHistoryItem({

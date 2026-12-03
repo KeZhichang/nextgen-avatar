@@ -2,8 +2,10 @@ import {
   BadgeDollarSign,
   Bell,
   BellRing,
+  BookOpen,
   Camera,
   Check,
+  CircleAlert,
   CircleCheck,
   CirclePlay,
   Clapperboard,
@@ -11,23 +13,30 @@ import {
   ContactRound,
   CreditCard,
   Eye,
+  FilePenLine,
   FileText,
   Film,
   Focus,
+  GraduationCap,
   House,
   IdCard,
+  ImagePlus,
   Inbox,
   Layers,
   LayoutGrid,
+  Lightbulb,
   Lock,
-  MessageSquare,
+  Mic,
   PenLine,
   ReceiptText,
   Send,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   Tag,
+  Ticket,
   Upload,
+  UserCheck,
   UserRound,
   Users,
   Video,
@@ -42,6 +51,7 @@ import {
 import { cn } from "cn"
 
 import type { Status } from "./demo"
+import type { VideoProjectStatus } from "./v6-types"
 
 export type MorphIconPair = {
   idle: IconInput
@@ -53,11 +63,12 @@ export const navMorphSpring: MorphOptions = { stiffness: 210, damping: 18 }
 export const statusMorphSpring: MorphOptions = { stiffness: 190, damping: 20 }
 
 export const clientNavMorphIcons: Record<
-  "overview" | "hub" | "billing" | "profile",
+  "overview" | "hub" | "academy" | "billing" | "profile",
   MorphIconPair
 > = {
   overview: { idle: House, active: LayoutGrid },
-  hub: { idle: MessageSquare, active: Clapperboard },
+  hub: { idle: Film, active: Clapperboard },
+  academy: { idle: BookOpen, active: GraduationCap },
   billing: { idle: CreditCard, active: ReceiptText },
   profile: { idle: UserRound, active: IdCard },
 }
@@ -67,7 +78,7 @@ export const teamNavMorphIcons: Record<
   MorphIconPair
 > = {
   orders: { idle: Inbox, active: ClipboardCheck },
-  production: { idle: MessageSquare, active: Clapperboard },
+  production: { idle: Film, active: Clapperboard },
   pricing: { idle: Tag, active: BadgeDollarSign },
   quote: { idle: FileText, active: Send },
   clients: { idle: Users, active: ContactRound },
@@ -97,6 +108,53 @@ export const checkoutPlanMorphIcons: Record<
   cinematic: { idle: Film, active: Clapperboard },
   other: { idle: Layers, active: SlidersHorizontal },
   trial: { idle: Camera, active: Focus },
+}
+
+export const v6ProjectStatusMorphIcons: Record<VideoProjectStatus, IconInput> = {
+  draft: FilePenLine,
+  payment_required: CreditCard,
+  submitted: Send,
+  action_required_info: CircleAlert,
+  preparing_avatar: Camera,
+  awaiting_identity: Eye,
+  awaiting_script: FileText,
+  in_production: Clapperboard,
+  ready_to_download: CircleCheck,
+  revision_in_progress: PenLine,
+  cancelled: X,
+}
+
+export const v6BalancePoolMorphIcons: Record<
+  "presenter" | "cinematic" | "trial",
+  MorphIconPair
+> = {
+  presenter: { idle: Video, active: CirclePlay },
+  cinematic: { idle: Film, active: Clapperboard },
+  trial: { idle: Ticket, active: Focus },
+}
+
+export const v6AvatarReadyMorphIcons: MorphIconPair = {
+  idle: Clapperboard,
+  active: UserCheck,
+}
+
+export const v6PhotoSlotMorphIcons: MorphIconPair = {
+  idle: ImagePlus,
+  active: CircleCheck,
+}
+
+export const v6VoiceRecordMorphIcons: MorphIconPair = {
+  idle: Mic,
+  active: Square,
+}
+
+export const v6ContentModeMorphIcons: Record<
+  "own_script" | "help_write" | "find_topic",
+  MorphIconPair
+> = {
+  own_script: { idle: PenLine, active: FilePenLine },
+  help_write: { idle: FileText, active: ClipboardCheck },
+  find_topic: { idle: Lightbulb, active: Layers },
 }
 
 export function AppMorphIcon({

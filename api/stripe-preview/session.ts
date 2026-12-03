@@ -5,22 +5,32 @@ import { verifyCheckoutEligibility } from "../_lib/checkout-eligibility.js"
 import { resolveRuntimeEnv } from "../_lib/env.js"
 
 const purpose = "nextgen_avatar_checkout_preview"
-const defaultAddons = { script: 25, duration: 15 }
+const defaultAddons = { script: 25, creativeScript: 50, duration: 15 }
 const defaultPlans = [
-  { id: "trial", zh: "体验视频（单条）", en: "Trial Video (1 video)", price: 39, count: 1 },
-  { id: "presenter-single", zh: "AI 标准版口播 · 单条按次", en: "AI Standard Presenter · Single", price: 69, count: 1 },
-  { id: "presenter-4", zh: "AI 标准版口播 · 4 条套餐", en: "AI Standard Presenter · 4 Videos", price: 349, count: 4 },
-  { id: "presenter-8", zh: "AI 标准版口播 · 8 条套餐", en: "AI Standard Presenter · 8 Videos", price: 569, count: 8 },
-  { id: "presenter-12", zh: "AI 标准版口播 · 12 条套餐", en: "AI Standard Presenter · 12 Videos", price: 769, count: 12 },
-  { id: "cinematic-single", zh: "AI 电影版口播 · 单条按次", en: "AI Cinematic Presenter · Single", price: 79, count: 1 },
-  { id: "cinematic-4", zh: "AI 电影版口播 · 4 条套餐", en: "AI Cinematic Presenter · 4 Videos", price: 399, count: 4 },
-  { id: "cinematic-8", zh: "AI 电影版口播 · 8 条套餐", en: "AI Cinematic Presenter · 8 Videos", price: 669, count: 8 },
-  { id: "cinematic-12", zh: "AI 电影版口播 · 12 条套餐", en: "AI Cinematic Presenter · 12 Videos", price: 919, count: 12 },
+  { id: "trial", zh: "体验视频（单条）", en: "Trial Video (1 video)", price: 59, count: 1 },
+  { id: "presenter-single", zh: "AI 标准版口播 · 单条按次", en: "AI Standard Presenter · Single", price: 75, count: 1 },
+  { id: "presenter-4", zh: "AI 标准版口播 · 4 条/月", en: "AI Standard Presenter · 4 Videos/mo", price: 249, count: 4 },
+  { id: "presenter-8", zh: "AI 标准版口播 · 8 条/月", en: "AI Standard Presenter · 8 Videos/mo", price: 469, count: 8 },
+  { id: "presenter-12", zh: "AI 标准版口播 · 12 条/月", en: "AI Standard Presenter · 12 Videos/mo", price: 669, count: 12 },
+  { id: "presenter-4-yearly", zh: "AI 标准版口播 · 年付 48 条（4条/月）", en: "AI Standard Presenter · Yearly 48 (4/mo)", price: 2739, count: 48 },
+  { id: "presenter-8-yearly", zh: "AI 标准版口播 · 年付 96 条（8条/月）", en: "AI Standard Presenter · Yearly 96 (8/mo)", price: 5159, count: 96 },
+  { id: "presenter-12-yearly", zh: "AI 标准版口播 · 年付 144 条（12条/月）", en: "AI Standard Presenter · Yearly 144 (12/mo)", price: 7359, count: 144 },
+  { id: "cinematic-single", zh: "AI 电影版口播 · 单条按次", en: "AI Cinematic Presenter · Single", price: 89, count: 1 },
+  { id: "cinematic-4", zh: "AI 电影版口播 · 4 条/月", en: "AI Cinematic Presenter · 4 Videos/mo", price: 299, count: 4 },
+  { id: "cinematic-8", zh: "AI 电影版口播 · 8 条/月", en: "AI Cinematic Presenter · 8 Videos/mo", price: 569, count: 8 },
+  { id: "cinematic-12", zh: "AI 电影版口播 · 12 条/月", en: "AI Cinematic Presenter · 12 Videos/mo", price: 819, count: 12 },
+  { id: "cinematic-4-yearly", zh: "AI 电影版口播 · 年付 48 条（4条/月）", en: "AI Cinematic Presenter · Yearly 48 (4/mo)", price: 3289, count: 48 },
+  { id: "cinematic-8-yearly", zh: "AI 电影版口播 · 年付 96 条（8条/月）", en: "AI Cinematic Presenter · Yearly 96 (8/mo)", price: 6259, count: 96 },
+  { id: "cinematic-12-yearly", zh: "AI 电影版口播 · 年付 144 条（12条/月）", en: "AI Cinematic Presenter · Yearly 144 (12/mo)", price: 9009, count: 144 },
   { id: "mix-6-2", zh: "个人品牌混合套餐（6 标准 + 2 电影）", en: "Personal Brand Hybrid Plan (6 Standard + 2 Cinematic)", price: 499, count: 8 },
   { id: "quote", zh: "定制报价单", en: "Custom quote", price: 1250, count: 10 },
 ]
 
-type CheckoutExtras = { script: boolean; duration: boolean }
+type CheckoutExtras = {
+  script: boolean
+  creativeScript?: boolean
+  duration: boolean
+}
 type StripePreviewReceipt = {
   id: string
   planId: string
@@ -64,7 +74,11 @@ function extrasFrom(input: unknown): CheckoutExtras | undefined {
     typeof record.duration !== "boolean"
   )
     return
-  return { script: record.script, duration: record.duration }
+  return {
+    script: record.script,
+    creativeScript: record.creativeScript === true,
+    duration: record.duration,
+  }
 }
 
 function resolveOrigin(req: IncomingMessage) {
@@ -188,9 +202,14 @@ export default async function handler(req: Req, res: ServerResponse) {
           })
         }
       } else {
-        if (extras.script) {
+        if (extras.creativeScript) {
           lineItems.push({
-            name: zh ? "定制口播脚本撰写" : "Custom script copywriting",
+            name: zh ? "深度原创脚本撰写" : "Creative Scriptwriting",
+            price: defaultAddons.creativeScript,
+          })
+        } else if (extras.script) {
+          lineItems.push({
+            name: zh ? "专业口播脚本撰写" : "Professional Scriptwriting",
             price: defaultAddons.script,
           })
         }
@@ -208,6 +227,7 @@ export default async function handler(req: Req, res: ServerResponse) {
       )
       const returnQuery = new URLSearchParams({ plan: planId })
       if (extras.script) returnQuery.set("script", "1")
+      if (extras.creativeScript) returnQuery.set("creative", "1")
       if (extras.duration) returnQuery.set("duration", "1")
 
       const customQuoteId =
@@ -278,6 +298,7 @@ export default async function handler(req: Req, res: ServerResponse) {
           planId,
           locale,
           script: extras.script ? "1" : "0",
+          creative: extras.creativeScript ? "1" : "0",
           duration: extras.duration ? "1" : "0",
           ...(clientId ? { clientId } : {}),
           ...(customQuoteId ? { customQuoteId } : {}),
@@ -320,8 +341,9 @@ export default async function handler(req: Req, res: ServerResponse) {
       })
       const metadata = session.metadata
       const planId = metadata?.planId ?? ""
-      const extras = {
+      const extras: CheckoutExtras = {
         script: metadata?.script === "1",
+        creativeScript: metadata?.creative === "1",
         duration: metadata?.duration === "1",
       }
       if (

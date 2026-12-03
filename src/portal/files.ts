@@ -220,6 +220,124 @@ export async function getFile(id: string) {
   })
 }
 
+export type ProjectUploadFolder =
+  | "photos"
+  | "voice"
+  | "candidates"
+  | "deliveries"
+  | "branding"
+  | "auxiliary"
+
+export async function uploadProjectFiles(
+  projectId: string,
+  folder: ProjectUploadFolder,
+  files: File[],
+  options?: {
+    localOnly?: boolean
+    maxBytes?: number
+    onProgress?: (percent: number, done: number, total: number) => void
+  }
+): Promise<UploadedFileRecord[]> {
+  if (!files.length) return []
+  const kind = folder === "deliveries" ? "video" : "attachment"
+  for (const file of files) {
+    if (options?.maxBytes && file.size > options.maxBytes) {
+      throw new Error(
+        `File exceeds ${Math.round(options.maxBytes / (1024 * 1024))}MB limit`
+      )
+    }
+    const check = validateOrderFile(file, kind)
+    if (!check.ok) {
+      throw new Error(
+        check.reason === "too_large"
+          ? `File exceeds ${check.maxMb}MB limit`
+          : "Empty file"
+      )
+    }
+  }
+  options?.onProgress?.(8, 0, files.length)
+  const sb = options?.localOnly ? null : getSupabaseClient()
+  if (!sb) {
+    const ids = await saveFiles(files)
+    options?.onProgress?.(100, files.length, files.length)
+    return files.map((file, index) => ({
+      fileId: ids[index],
+      storageKey: `local:${ids[index]}`,
+      name: file.name,
+      type: file.type,
+      size: file.size,
+    }))
+  }
+
+  const useR2 = await checkR2Available()
+  const results: UploadedFileRecord[] = []
+  for (let idx = 0; idx < files.length; idx += 1) {
+    const file = files[idx]
+    if (useR2) {
+      const signed = await requestR2Presign<{
+        uploadUrl: string
+        objectKey: string
+        fileId: string
+      }>({
+        action: "presign_upload",
+        projectId,
+        folder,
+        fileName: file.name,
+        contentType: file.type || "application/octet-stream",
+        sizeBytes: file.size,
+      })
+      if (signed?.uploadUrl && signed.fileId) {
+        await uploadFileToPresignedUrl(signed.uploadUrl, file, (fraction) => {
+          const overall = Math.round(((idx + fraction) / files.length) * 100)
+          options?.onProgress?.(
+            Math.max(5, Math.min(99, overall)),
+            idx,
+            files.length
+          )
+        })
+        results.push({
+          fileId: signed.fileId,
+          storageKey: signed.fileId,
+          name: file.name,
+          type: file.type,
+          size: file.size,
+        })
+        options?.onProgress?.(
+          Math.round(((idx + 1) / files.length) * 100),
+          idx + 1,
+          files.length
+        )
+        continue
+      }
+    }
+
+    const safeName = sanitizeStorageFileName(file.name)
+    const objectPath = `projects/${projectId}/${folder}/${crypto.randomUUID()}-${safeName}`
+    const { error } = await sb.storage
+      .from(STORAGE_BUCKET)
+      .upload(objectPath, file, {
+        cacheControl: "3600",
+        contentType: file.type || "application/octet-stream",
+        upsert: false,
+      })
+    if (error) throw error
+    const fileId = `${CLOUD_FILE_PREFIX}${objectPath}`
+    results.push({
+      fileId,
+      storageKey: fileId,
+      name: file.name,
+      type: file.type,
+      size: file.size,
+    })
+    options?.onProgress?.(
+      Math.round(((idx + 1) / files.length) * 100),
+      idx + 1,
+      files.length
+    )
+  }
+  return results
+}
+
 export async function uploadOrderFiles(
   orderId: string,
   folder: "attachments" | "videos",

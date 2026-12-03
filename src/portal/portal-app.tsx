@@ -25,6 +25,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty"
 import { DemoProvider, useDemo, usePortal, useTeamAuth } from "./demo"
+import { V6StudioProvider } from "./v6-store"
 import { defaultLocale, isLocale, setDocumentLocale } from "./i18n"
 import { ActionLink, PageWidth } from "./layout"
 
@@ -49,14 +50,24 @@ const WorkspacePage = lazy(() =>
     default: WorkspacePage,
   }))
 )
+const V6CreateWizardPage = lazy(() =>
+  import("./v6-create").then(({ V6CreateWizardPage }) => ({
+    default: V6CreateWizardPage,
+  }))
+)
+const V6ContentAcademyPage = lazy(() =>
+  import("./v6-academy").then(({ V6ContentAcademyPage }) => ({
+    default: V6ContentAcademyPage,
+  }))
+)
 const ClientOrderHubRoute = lazy(() =>
   import("./production").then(({ ClientOrderHubRoute }) => ({
     default: ClientOrderHubRoute,
   }))
 )
 const StudioWorkspacePage = lazy(() =>
-  import("./production").then(({ StudioWorkspacePage }) => ({
-    default: StudioWorkspacePage,
+  import("./v6-team-studio").then(({ V6StudioWorkbench }) => ({
+    default: V6StudioWorkbench,
   }))
 )
 const AdminLoginPage = lazy(() =>
@@ -75,8 +86,8 @@ const RequireTeamAuth = lazy(() =>
   }))
 )
 const AdminOrdersPage = lazy(() =>
-  import("./admin").then(({ AdminOrdersPage }) => ({
-    default: AdminOrdersPage,
+  import("./v6-team-studio").then(({ V6AdminProjectsPage }) => ({
+    default: V6AdminProjectsPage,
   }))
 )
 const AdminSettingsPage = lazy(() =>
@@ -370,7 +381,8 @@ export function PortalApp() {
     <BrowserRouter>
       <TooltipProvider delayDuration={300}>
         <DemoProvider>
-          <AuthTransitionOverlay />
+          <V6StudioProvider>
+            <AuthTransitionOverlay />
           <PortalErrorBoundary>
             <Routes>
               <Route index element={<RootRedirect />} />
@@ -389,8 +401,10 @@ export function PortalApp() {
                 <Route path="auth" element={<AuthPage />} />
                 <Route element={<RequireClientAuth />}>
                   <Route path="checkout" element={<CheckoutPage />} />
+                  <Route path="create" element={<V6CreateWizardPage />} />
                   <Route element={<ClientConsoleShell />}>
                     <Route path="workspace" element={<WorkspacePage />} />
+                    <Route path="academy" element={<V6ContentAcademyPage />} />
                     <Route path="order-chat" element={<ClientOrderHubRoute />} />
                     <Route
                       path="video-review"
@@ -417,6 +431,7 @@ export function PortalApp() {
             </Routes>
           </PortalErrorBoundary>
           <Toaster />
+          </V6StudioProvider>
         </DemoProvider>
       </TooltipProvider>
     </BrowserRouter>

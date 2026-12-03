@@ -45,12 +45,20 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CheckoutPayment } from "./checkout-payment"
 import {
+  annualBillingConfig,
+  defaultAddons,
   defaultQuote,
+  getAnnualSavingForPlan,
+  getMonthlyCounterpartId,
   getScriptAddonPriceForPlan,
+  getYearlyCounterpartId,
   hybridOrderId,
+  isYearlyPlanId,
   parseRequestedPlanParam,
   resolveDynamicMixPlan,
   stripePreviewPlans,
+  type BillingPeriod,
+  type ScriptOption,
   type StripePreviewReceipt,
 } from "./checkout-catalog"
 import {
@@ -98,6 +106,8 @@ export function AuthPage() {
     signInWithGoogle,
     signInDemoClient,
     sendPasswordReset,
+    setPortalTransition,
+    finishPortalTransition,
   } = useDemo()
   const [mode, setMode] = useState<AuthMode>(() => {
     const raw = query.get("mode")?.trim().toLowerCase()
@@ -160,6 +170,26 @@ export function AuthPage() {
   }
 
   function finishDemo(address: string, displayName?: string) {
+    setPortalTransition({
+      portal: "client",
+      step: 0,
+      captionZh: "正在进入客户工作台",
+      captionEn: "Entering Workspace",
+    })
+    window.setTimeout(() => {
+      setPortalTransition({
+        portal: "client",
+        step: 1,
+        captionZh: "同步视频项目与余额",
+        captionEn: "Syncing projects & balance",
+      })
+      window.setTimeout(() => {
+        finishPortalTransition("client", {
+          zh: "工作台已就绪",
+          en: "Workspace ready",
+        })
+      }, 240)
+    }, 180)
     update((current) => ({
       ...current,
       account: {
@@ -703,9 +733,50 @@ export function CheckoutPage() {
         }
       : undefined
   const rawRequestedPlanParam = query.get("plan")?.trim() || ""
-  const { basePlanId: requestedPlanId, withScripts: requestedWithScripts } =
-    parseRequestedPlanParam(rawRequestedPlanParam)
-  const activePlans = data.plans.filter((item) => item.active !== false)
+  const rawReturnTo = query.get("returnTo")?.trim() || ""
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    if (rawReturnTo && rawReturnTo.startsWith(`/${locale}/`)) {
+      window.sessionStorage.setItem("nextgen_checkout_return_to", rawReturnTo)
+    }
+  }, [rawReturnTo, locale])
+  const {
+    basePlanId: requestedPlanId,
+    scriptOption: requestedScriptOption,
+    billing: requestedBilling,
+  } = parseRequestedPlanParam(rawRequestedPlanParam)
+  const rawActivePlans = data.plans.filter((item) => item.active !== false)
+  // Synthesize missing *-yearly plans dynamically if DB hasn't run v3 migration yet
+  const synthesizedYearlyPlans: Plan[] = []
+  for (const item of rawActivePlans) {
+    const yearlyId = getYearlyCounterpartId(item.id)
+    if (
+      yearlyId &&
+      !rawActivePlans.some((existing) => existing.id === yearlyId)
+    ) {
+      const monthlyBase =
+        item.renewal && item.renewal > 0 && item.renewal < item.price
+          ? item.renewal
+          : item.price
+      const presetYearly = stripePreviewPlans.find((p) => p.id === yearlyId)
+      synthesizedYearlyPlans.push({
+        id: yearlyId,
+        zh: presetYearly?.zh ?? `${item.zh}（年付）`,
+        en: presetYearly?.en ?? `${item.en} (Yearly)`,
+        tagZh: "送 1 个月",
+        tagEn: "1 month free",
+        count: item.count * annualBillingConfig.serviceMonths,
+        price:
+          Math.round(monthlyBase * annualBillingConfig.billedMonths * 100) /
+          100,
+        regular:
+          Math.round(monthlyBase * annualBillingConfig.serviceMonths * 100) /
+          100,
+        active: true,
+      })
+    }
+  }
+  const activePlans = [...rawActivePlans, ...synthesizedYearlyPlans]
   const fallbackRequestedPlan =
     requestedPlanId &&
     !activePlans.some((item) => item.id === requestedPlanId)
@@ -732,12 +803,22 @@ export function CheckoutPage() {
   const isRenewalApplied = (item: Plan) =>
     isRepeatCustomer &&
     item.id !== "quote" &&
+    !isYearlyPlanId(item.id) &&
     Boolean(item.renewal && item.renewal > 0 && item.renewal < item.price)
   const getEffectivePlanPrice = (item: Plan) =>
     isRenewalApplied(item) && item.renewal ? item.renewal : item.price
 
   const selectablePlans = plans.filter((item) => !isTrialLocked(item))
   const activeAddons = data.addons.filter((item) => item.active)
+  const professionalScriptAddon = activeAddons.find((a) => a.id === "script")
+  const creativeScriptAddon = activeAddons.find(
+    (a) => a.id === "creative-script"
+  )
+  const extraNonScriptAddons = activeAddons.filter(
+    (a) => a.id !== "script" && a.id !== "creative-script"
+  )
+
+  const [billing, setBilling] = useState<BillingPeriod>(requestedBilling)
   const [choice, setChoice] = useState(() => {
     if (quotedPlan) return "quote"
     if (
@@ -746,18 +827,33 @@ export function CheckoutPage() {
     ) {
       return requestedPlanId
     }
-    return selectablePlans[0]?.id ?? plans[0]?.id ?? "presenter-4"
+    return (
+      selectablePlans.find(
+        (item) =>
+          item.id === "presenter-4" ||
+          (!item.id.endsWith("-single") && !isYearlyPlanId(item.id))
+      )?.id ??
+      selectablePlans[0]?.id ??
+      plans[0]?.id ??
+      "presenter-4"
+    )
   })
   const requestedTrialWhileRepeat =
     requestedPlanId === "trial" && isRepeatCustomer && !quotedPlan
   const stripeSession = stripePreviewConfigured
     ? query.get("stripe_session")
     : null
+  const [scriptOption, setScriptOption] = useState<ScriptOption>(() => {
+    if (Boolean(stripeSession) && query.get("creative") === "1") {
+      return "creative"
+    }
+    if (Boolean(stripeSession) && query.get("script") === "1") {
+      return "professional"
+    }
+    return requestedScriptOption
+  })
   const [selectedAddons, setSelectedAddons] = useState<Record<string, boolean>>(
     () => ({
-      script:
-        requestedWithScripts ||
-        (Boolean(stripeSession) && query.get("script") === "1"),
       duration: Boolean(stripeSession) && query.get("duration") === "1",
     })
   )
@@ -786,12 +882,30 @@ export function CheckoutPage() {
     if (!created) return
     if (redirectedOrderRef.current === created) return
     redirectedOrderRef.current = created
-    const targetPath = `/${locale}/order-chat?order=${encodeURIComponent(created)}`
+    const storedReturnTo =
+      typeof window !== "undefined"
+        ? window.sessionStorage.getItem("nextgen_checkout_return_to")
+        : null
+    const safeReturnTo =
+      rawReturnTo && rawReturnTo.startsWith(`/${locale}/`)
+        ? rawReturnTo
+        : storedReturnTo && storedReturnTo.startsWith(`/${locale}/`)
+          ? storedReturnTo
+          : null
+    if (safeReturnTo && typeof window !== "undefined") {
+      window.sessionStorage.removeItem("nextgen_checkout_return_to")
+    }
+    const targetPath =
+      safeReturnTo || `/${locale}/order-chat?order=${encodeURIComponent(created)}`
     setPortalTransition({
       portal: "client",
       step: 1,
-      captionZh: "付款成功，正在进入订单工作台…",
-      captionEn: "Payment confirmed · Opening your order workspace…",
+      captionZh: safeReturnTo
+        ? "付款成功，正在返回视频创建步骤…"
+        : "付款成功，正在进入订单工作台…",
+      captionEn: safeReturnTo
+        ? "Payment confirmed · Returning to your video draft…"
+        : "Payment confirmed · Opening your order workspace…",
     })
     void Promise.all([
       import("./production").catch(() => undefined),
@@ -799,11 +913,11 @@ export function CheckoutPage() {
     ]).then(() => {
       void navigate(targetPath, { replace: true })
       finishPortalTransition("client", {
-        zh: "订单已就绪",
-        en: "Order workspace ready",
+        zh: safeReturnTo ? "权益已入账" : "订单已就绪",
+        en: safeReturnTo ? "Credits added" : "Order workspace ready",
       })
     })
-  }, [created, locale, navigate, setPortalTransition, finishPortalTransition])
+  }, [created, locale, rawReturnTo, navigate, setPortalTransition, finishPortalTransition])
   const locked = Boolean(created || stripeSession) || busy
   const chosenPlan = plans.find((item) => item.id === choice)
   const selected =
@@ -814,18 +928,32 @@ export function CheckoutPage() {
     plans.find((item) => item.id === receipt?.planId) ??
     stripePreviewPlans.find((item) => item.id === receipt?.planId) ??
     selected
-  const getEffectiveAddonPrice = (addon: { id: string; price: number }) =>
-    addon.id === "script"
-      ? getScriptAddonPriceForPlan(plan, addon.price)
-      : addon.price
-  const selectedAddonList = activeAddons.filter(
+  const professionalScriptFee = getScriptAddonPriceForPlan(
+    plan,
+    "professional",
+    professionalScriptAddon?.price ?? defaultAddons.script
+  )
+  const creativeScriptFee = getScriptAddonPriceForPlan(
+    plan,
+    "creative",
+    creativeScriptAddon?.price ?? defaultAddons.creativeScript
+  )
+  const activeScriptFee =
+    scriptOption === "creative"
+      ? creativeScriptFee
+      : scriptOption === "professional"
+        ? professionalScriptFee
+        : 0
+  const selectedExtraAddonList = extraNonScriptAddons.filter(
     (item) => selectedAddons[item.id]
   )
-  const addonsTotal = selectedAddonList.reduce(
-    (sum, item) => sum + getEffectiveAddonPrice(item),
+  const extraAddonsTotal = selectedExtraAddonList.reduce(
+    (sum, item) => sum + item.price,
     0
   )
+  const addonsTotal = activeScriptFee + extraAddonsTotal
   const effectivePlanPrice = getEffectivePlanPrice(plan)
+  const annualSaving = getAnnualSavingForPlan(plan)
   const renewalDiscount =
     isRenewalApplied(plan) &&
     (!receipt || receipt.total < plan.price + addonsTotal)
@@ -833,13 +961,43 @@ export function CheckoutPage() {
       : 0
   const total = receipt?.total ?? effectivePlanPrice + addonsTotal
   const stripeExtras = {
-    script: Boolean(selectedAddons.script),
+    script: scriptOption === "professional",
+    creativeScript: scriptOption === "creative",
     duration: Boolean(selectedAddons.duration),
   }
-  const stripeAddonPayload = selectedAddonList.map((item) => ({
-    name: zh ? item.zh : item.en,
-    price: getEffectiveAddonPrice(item),
-  }))
+  const activeAddonIds = [
+    ...(scriptOption === "professional"
+      ? ["script"]
+      : scriptOption === "creative"
+        ? ["creative-script"]
+        : []),
+    ...selectedExtraAddonList.map((item) => item.id),
+  ]
+  const stripeAddonPayload = [
+    ...(scriptOption === "professional"
+      ? [
+          {
+            name: zh
+              ? (professionalScriptAddon?.zh ?? "专业口播脚本撰写")
+              : (professionalScriptAddon?.en ?? "Professional Scriptwriting"),
+            price: professionalScriptFee,
+          },
+        ]
+      : scriptOption === "creative"
+        ? [
+            {
+              name: zh
+                ? (creativeScriptAddon?.zh ?? "深度原创脚本撰写")
+                : (creativeScriptAddon?.en ?? "Creative Scriptwriting"),
+              price: creativeScriptFee,
+            },
+          ]
+        : []),
+    ...selectedExtraAddonList.map((item) => ({
+      name: zh ? item.zh : item.en,
+      price: item.price,
+    })),
+  ]
   const useStripe = stripePreviewConfigured && total > 0
 
   function recordPayment(paid: StripePreviewReceipt) {
@@ -849,7 +1007,23 @@ export function CheckoutPage() {
       plan
     setReceipt(paid)
     setChoice(paidPlan.id)
-    setSelectedAddons(paid.extras)
+    setBilling(isYearlyPlanId(paidPlan.id) ? "yearly" : "monthly")
+    setScriptOption(
+      paid.extras.creativeScript
+        ? "creative"
+        : paid.extras.script
+          ? "professional"
+          : "supplied"
+    )
+    setSelectedAddons({ duration: Boolean(paid.extras.duration) })
+    const paidAddonIds = [
+      ...(paid.extras.creativeScript
+        ? ["creative-script"]
+        : paid.extras.script
+          ? ["script"]
+          : []),
+      ...(paid.extras.duration ? ["duration"] : []),
+    ]
     setCreated(
       createOrder(paidPlan, paid.total, paid.method, {
         paymentSession: paid.id,
@@ -857,7 +1031,7 @@ export function CheckoutPage() {
           paidPlan.id === "quote"
             ? resolvedQuoteName
             : queryProject || activeDraftPayload?.topicTitle || undefined,
-        addonIds: selectedAddonList.map((item) => item.id),
+        addonIds: paidAddonIds.length ? paidAddonIds : activeAddonIds,
         customQuoteId: paidPlan.id === "quote" && quote ? quote : undefined,
         receiptUrl: paid.receiptUrl,
         draftId: draftId || undefined,
@@ -989,9 +1163,35 @@ export function CheckoutPage() {
     const target = families.find((f) => f.id === familyId)
     if (target && target.items.length > 0) {
       const preferredTier =
+        target.items.find(
+          (item) =>
+            !item.id.endsWith("-single") &&
+            (familyId === "other" ||
+              (billing === "yearly"
+                ? isYearlyPlanId(item.id)
+                : !isYearlyPlanId(item.id)))
+        ) ??
         target.items.find((item) => !item.id.endsWith("-single")) ??
         target.items[0]
       setChoice(preferredTier.id)
+    }
+  }
+
+  function selectBilling(nextBilling: BillingPeriod) {
+    if (locked || nextBilling === billing) return
+    setBilling(nextBilling)
+    if (
+      plan.id.startsWith("presenter-") ||
+      plan.id.startsWith("cinematic-")
+    ) {
+      if (plan.id.endsWith("-single")) return
+      const nextId =
+        nextBilling === "yearly"
+          ? getYearlyCounterpartId(plan.id)
+          : getMonthlyCounterpartId(plan.id)
+      if (nextId && plans.some((item) => item.id === nextId)) {
+        setChoice(nextId)
+      }
     }
   }
 
@@ -1399,27 +1599,14 @@ export function CheckoutPage() {
                   </CardTitle>
                   <CardDescription className="text-xs">
                     {t(
-                      "按需单次结算，无强制自动续费 · 成片均为 1080P 高清交付",
-                      "One-time purchase, no auto-renewal · All videos delivered in 1080P"
+                      "无建档费 · 含专属数字人形象 · 成片均为 1080P 高清交付",
+                      "No setup fee · Custom avatar included · All videos delivered in 1080P"
                     )}
                   </CardDescription>
                 </div>
-                {isRepeatCustomer ? (
-                  <Badge
-                    variant="outline"
-                    className="gap-1.5 border-emerald-200 bg-emerald-50/80 text-emerald-800"
-                  >
-                    <span
-                      className="size-1.5 rounded-full bg-emerald-500"
-                      aria-hidden="true"
-                    />
-                    {t("老客续费价已生效", "Renewal pricing active")}
-                  </Badge>
-                ) : (
-                  <Badge variant="secondary">
-                    {t("新客首单", "First-time order")}
-                  </Badge>
-                )}
+                <Badge variant="secondary" className="font-medium">
+                  {t("无自动扣费", "No auto-renewal")}
+                </Badge>
               </CardHeader>
 
               <CardContent className="flex flex-col gap-6 pt-5">
@@ -1540,294 +1727,470 @@ export function CheckoutPage() {
                   </div>
                 )}
 
-                {/* Step 2: Video Quantity Tier Grid (Monthly Pack Grid + Dedicated Pay-As-You-Go Bar) */}
-                {activeFamily && activeFamily.items.length > 0 && (() => {
-                  const singleItem = activeFamily.items.find((item) =>
-                    item.id.endsWith("-single")
-                  )
-                  const bundleItems = activeFamily.items.filter(
-                    (item) => !item.id.endsWith("-single")
-                  )
-                  const hasMonthlyBundles = bundleItems.some(
-                    (item) => Boolean(item.renewal && item.renewal < item.price)
-                  )
-                  return (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold tracking-wide text-muted-foreground uppercase">
-                          {activeFamily.id === "other"
-                            ? t("2. 选择混合套餐方案", "2. Hybrid & mixed packages")
-                            : t("2. 选择视频条数", "2. Video quantity")}
-                        </span>
-                        {hasMonthlyBundles && (
-                          <span className="text-muted-foreground">
-                            {isRepeatCustomer
-                              ? t("以下均为老客续费实付价", "Returning-customer renewal rates shown")
-                              : t("次月续购自动直降 $100", "Save $100 automatically on renewals")}
+                {/* Step 2: Plan Selection (In-place Tier Cards with soft-border layoutId spring slide) */}
+                <div className="flex flex-col gap-3">
+                  {activeFamily && activeFamily.items.length > 0 && (() => {
+                    const singleItem = activeFamily.items.find((item) =>
+                      item.id.endsWith("-single")
+                    )
+                    const monthlyBundleItems = activeFamily.items.filter(
+                      (item) =>
+                        !item.id.endsWith("-single") && !isYearlyPlanId(item.id)
+                    )
+                    const yearlyBundleItems = activeFamily.items.filter(
+                      (item) =>
+                        !item.id.endsWith("-single") && isYearlyPlanId(item.id)
+                    )
+                    const supportsYearly =
+                      activeFamily.id !== "other" && yearlyBundleItems.length > 0
+                    const bundleItems =
+                      supportsYearly && billing === "yearly"
+                        ? yearlyBundleItems
+                        : monthlyBundleItems
+                    return (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold tracking-wide text-muted-foreground uppercase">
+                            {activeFamily.id === "other"
+                              ? t("2. 选择混合套餐方案", "2. Hybrid & mixed packages")
+                              : t("2. 选择计费周期与条数", "2. Billing & quantity")}
                           </span>
-                        )}
-                      </div>
-
-                      {bundleItems.length > 0 && (
-                        <LayoutGroup id={`checkout-tier-grid-${activeFamily.id}`}>
-                          <div
-                            className={cn(
-                              "grid grid-cols-1 gap-3",
-                              bundleItems.length === 1
-                                ? "sm:grid-cols-1"
-                                : bundleItems.length === 2
-                                  ? "sm:grid-cols-2"
-                                  : "sm:grid-cols-3"
-                            )}
-                          >
-                            {bundleItems.map((item) => {
-                              const isSelected = plan.id === item.id
-                              const renewalActive = isRenewalApplied(item)
-                              const displayPrice = getEffectivePlanPrice(item)
-                              const strikePrice = renewalActive
-                                ? item.price
-                                : item.regular && item.regular > item.price
-                                  ? item.regular
-                                  : undefined
-                              const perVideo = displayPrice / item.count
-                              const isHybridSpecial = item.id === hybridOrderId
-                              const isCustomMix =
-                                item.id.startsWith("mix-") && !isHybridSpecial
-                              const showPopularBadge =
-                                item.id === "presenter-8" ||
-                                item.id === "cinematic-8" ||
-                                isHybridSpecial
-                              const tierHeading = isHybridSpecial
-                                ? t("个人品牌混合套餐 · 8 条", "Personal Brand Hybrid · 8 videos")
-                                : isCustomMix
-                                  ? zh
-                                    ? item.zh
-                                    : item.en
-                                  : t(`${item.count} 条视频`, `${item.count} videos`)
-                              return (
+                          {supportsYearly && (
+                            <LayoutGroup id="checkout-billing-toggle">
+                              <div
+                                role="radiogroup"
+                                aria-label={t("计费周期", "Billing period")}
+                                className="inline-flex items-center gap-0.5 rounded-lg border border-border/80 bg-muted/60 p-0.5"
+                              >
                                 <button
-                                  key={item.id}
                                   type="button"
+                                  role="radio"
+                                  aria-checked={billing === "monthly"}
                                   disabled={locked}
-                                  onClick={() => setChoice(item.id)}
+                                  onClick={() => selectBilling("monthly")}
                                   className={cn(
-                                    "relative flex min-w-0 flex-col justify-between gap-3 rounded-xl border p-4 text-left transition-colors duration-200",
-                                    isSelected
-                                      ? "z-10 border-transparent bg-card"
-                                      : "z-0 border-border bg-card hover:border-primary/40 hover:bg-accent/35",
+                                    "relative rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-200",
+                                    billing === "monthly"
+                                      ? "text-foreground"
+                                      : "text-muted-foreground hover:text-foreground",
                                     locked && "cursor-not-allowed opacity-70"
                                   )}
                                 >
-                                  {isSelected && (
+                                  {billing === "monthly" && (
                                     <motion.span
-                                      layoutId={`checkout-tier-active-${activeFamily.id}`}
+                                      layoutId="checkout-billing-active-pill"
                                       aria-hidden="true"
                                       transition={springTransition}
-                                      className="pointer-events-none absolute inset-0 z-0 rounded-xl border-2 border-primary bg-accent/60"
+                                      className="pointer-events-none absolute inset-0 z-0 rounded-md bg-card shadow-xs"
                                     />
                                   )}
-                                  <div className="relative z-10 flex items-center justify-between gap-2">
-                                    <span className="truncate text-sm font-semibold text-foreground">
-                                      {tierHeading}
-                                    </span>
-                                    {showPopularBadge && (
-                                      <Badge
-                                        variant="outline"
-                                        className="shrink-0 border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[10px] text-amber-900"
-                                      >
-                                        {isHybridSpecial
-                                          ? t("特惠", "Special")
-                                          : t("推荐", "Popular")}
-                                      </Badge>
-                                    )}
-                                  </div>
-                                  <div className="relative z-10 flex items-baseline gap-1.5 tabular-nums">
-                                    <span className="text-2xl font-bold tracking-tight text-foreground">
-                                      {formatDollars(displayPrice)}
-                                    </span>
-                                    {strikePrice && (
-                                      <span className="text-xs text-muted-foreground line-through">
-                                        {formatDollars(strikePrice)}
-                                      </span>
-                                    )}
-                                    {isHybridSpecial && (
-                                      <span className="text-xs text-muted-foreground">
-                                        {t("一口价 · 无建档费", "Flat fee · No setup fee")}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="relative z-10 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground tabular-nums">
-                                    <span className="truncate">
-                                      {isHybridSpecial
-                                        ? t("6 标准 + 2 电影", "6 Standard + 2 Cinematic")
-                                        : t("折合单条", "Per video")}
-                                    </span>
-                                    <span className="shrink-0 whitespace-nowrap font-medium text-foreground tabular-nums">
-                                      {formatDollars(
-                                        Math.round(perVideo * 10) / 10
-                                      )}
-                                      {isHybridSpecial ? t("/条", "/vid") : ""}
-                                    </span>
-                                  </div>
+                                  <span className="relative z-10">
+                                    {t("按月购买", "Monthly")}
+                                  </span>
                                 </button>
-                              )
-                            })}
-                          </div>
-                        </LayoutGroup>
-                      )}
-
-                      {/* Pay-As-You-Go Single Video Option (Full-width clean row, no grid squishing) */}
-                      {singleItem && (() => {
-                        const isSelected = plan.id === singleItem.id
-                        return (
-                          <button
-                            key={singleItem.id}
-                            type="button"
-                            disabled={locked}
-                            onClick={() => setChoice(singleItem.id)}
-                            className={cn(
-                              "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-200",
-                              isSelected
-                                ? "border-primary bg-accent/60 ring-1 ring-primary"
-                                : "border-border bg-card hover:border-primary/40 hover:bg-accent/35",
-                              locked && "cursor-not-allowed opacity-70"
-                            )}
-                          >
-                            <div className="flex min-w-0 flex-col gap-0.5">
-                              <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
-                                <span>
-                                  {t("单条按次购买（1 条）", "Pay as you go · 1 video")}
-                                </span>
-                                <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-medium">
-                                  {t("无建档费", "No setup fee")}
-                                </Badge>
-                              </span>
-                              <span className="text-xs text-muted-foreground">
-                                {t(
-                                  "按需购买单条成片，随时下单，无需绑定月度套餐",
-                                  "Order a single video on demand with no monthly commitment"
-                                )}
-                              </span>
-                            </div>
-                            <span className="shrink-0 whitespace-nowrap text-lg font-bold tracking-tight text-foreground tabular-nums">
-                              {formatDollars(singleItem.price)}
-                            </span>
-                          </button>
-                        )
-                      })()}
-                    </div>
-                  )
-                })()}
-
-                {/* First-time Customer Trial Banner (hidden for returning customers to eliminate clutter) */}
-                {trialPlan && !isRepeatCustomer && (
-                  <button
-                    type="button"
-                    disabled={locked}
-                    onClick={() => setChoice(trialPlan.id)}
-                    className={cn(
-                      "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all duration-200",
-                      plan.id === trialPlan.id
-                        ? "border-primary bg-accent/60 ring-1 ring-primary"
-                        : "border-dashed border-border bg-muted/25 hover:border-primary/40 hover:bg-accent/30",
-                      locked && "cursor-not-allowed opacity-70"
-                    )}
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className={cn(
-                          "flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-200",
-                          plan.id === trialPlan.id
-                            ? "border-primary/30 bg-primary text-primary-foreground"
-                            : "border-border bg-card text-primary"
-                        )}
-                      >
-                        <AppMorphIcon
-                          icon={
-                            plan.id === trialPlan.id
-                              ? checkoutPlanMorphIcons.trial.active
-                              : checkoutPlanMorphIcons.trial.idle
-                          }
-                          size={16}
-                          aria-hidden="true"
-                        />
-                      </span>
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
-                          <span>{zh ? trialPlan.zh : trialPlan.en}</span>
-                          <Badge
-                            variant="outline"
-                            className="border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[10px] text-amber-900"
-                          >
-                            {t("新客首单专享", "New customers")}
-                          </Badge>
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                          {t(
-                            "先用 1 条成片验证数字人形象与配音效果，后续首购月度套餐直享续费价",
-                            "Test your digital presenter with 1 video first, then unlock renewal pricing on your first monthly pack"
+                                <button
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={billing === "yearly"}
+                                  disabled={locked}
+                                  onClick={() => selectBilling("yearly")}
+                                  className={cn(
+                                    "relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors duration-200",
+                                    billing === "yearly"
+                                      ? "text-foreground"
+                                      : "text-muted-foreground hover:text-foreground",
+                                    locked && "cursor-not-allowed opacity-70"
+                                  )}
+                                >
+                                  {billing === "yearly" && (
+                                    <motion.span
+                                      layoutId="checkout-billing-active-pill"
+                                      aria-hidden="true"
+                                      transition={springTransition}
+                                      className="pointer-events-none absolute inset-0 z-0 rounded-md bg-card shadow-xs"
+                                    />
+                                  )}
+                                  <span className="relative z-10">
+                                    {t("年付套餐", "Yearly")}
+                                  </span>
+                                  <span className="relative z-10 rounded bg-brand-gold/25 px-1.5 py-0.2 text-[10px] font-semibold text-accent-foreground">
+                                    {t("送 1 个月", "1 mo free")}
+                                  </span>
+                                </button>
+                              </div>
+                            </LayoutGroup>
                           )}
-                        </span>
-                      </div>
-                    </div>
-                    <span className="text-lg font-bold tracking-tight text-foreground tabular-nums">
-                      {formatDollars(trialPlan.price)}
-                    </span>
-                  </button>
-                )}
+                        </div>
 
-                {/* Step 3: Optional Add-ons (Compact 2-col Grid inside same visual flow) */}
-                {activeAddons.length > 0 && (
-                  <>
-                    <Separator />
-                    <div className="flex flex-col gap-2.5">
-                      <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                        {t("3. 可选加项服务", "3. Optional add-ons")}
-                      </span>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        {activeAddons.map((addon) => (
-                          <Label
-                            key={addon.id}
-                            className={cn(
-                              "flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-3 transition-colors hover:border-primary/40 hover:bg-accent/35 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent/55",
-                              locked && "cursor-not-allowed opacity-70"
-                            )}
-                          >
-                            <span className="flex min-w-0 items-start gap-2.5">
-                              <Checkbox
-                                className="mt-0.5 shrink-0"
-                                disabled={locked}
-                                checked={Boolean(selectedAddons[addon.id])}
-                                onCheckedChange={(checked) =>
-                                  setSelectedAddons((value) => ({
-                                    ...value,
-                                    [addon.id]: checked === true,
-                                  }))
-                                }
-                              />
-                              <span className="flex min-w-0 flex-col gap-0.5">
-                                <span className="truncate text-sm font-medium leading-snug text-foreground">
-                                  {zh ? addon.zh : addon.en}
-                                </span>
-                                {addon.id === "script" && plan.count > 1 && (
-                                  <span className="text-[11px] font-normal text-muted-foreground">
+                        {bundleItems.length > 0 && (
+                          <LayoutGroup id={`checkout-tier-${activeFamily.id}`}>
+                            <div
+                              className={cn(
+                                "grid grid-cols-1 gap-3",
+                                bundleItems.length === 1
+                                  ? "sm:grid-cols-1"
+                                  : bundleItems.length === 2
+                                    ? "sm:grid-cols-2"
+                                    : "sm:grid-cols-3"
+                              )}
+                            >
+                              {bundleItems.map((item) => {
+                                const isSelected = plan.id === item.id
+                                const isYearly = isYearlyPlanId(item.id)
+                                const displayPrice = getEffectivePlanPrice(item)
+                                const itemSaving = getAnnualSavingForPlan(item)
+                                const strikePrice =
+                                  item.regular && item.regular > displayPrice
+                                    ? item.regular
+                                    : undefined
+                                const perVideo = displayPrice / item.count
+                                const monthlyCount = isYearly
+                                  ? Math.round(
+                                      item.count /
+                                        annualBillingConfig.serviceMonths
+                                    )
+                                  : item.count
+                                const isHybridSpecial =
+                                  item.id === hybridOrderId
+                                const isCustomMix =
+                                  item.id.startsWith("mix-") && !isHybridSpecial
+                                const showPopularBadge =
+                                  item.id === "presenter-8" ||
+                                  item.id === "cinematic-8" ||
+                                  item.id === "presenter-8-yearly" ||
+                                  item.id === "cinematic-8-yearly" ||
+                                  isHybridSpecial
+                                const tierHeading = isHybridSpecial
+                                  ? t(
+                                      "个人品牌混合套餐 · 8 条",
+                                      "Personal Brand Hybrid · 8 videos"
+                                    )
+                                  : isCustomMix
+                                    ? zh
+                                      ? item.zh
+                                      : item.en
+                                    : isYearly
+                                      ? t(
+                                          `${item.count} 条 / 年（${monthlyCount}条/月）`,
+                                          `${item.count} videos/yr (${monthlyCount}/mo)`
+                                        )
+                                      : t(
+                                          `${item.count} 条 / 月`,
+                                          `${item.count} videos/mo`
+                                        )
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    disabled={locked}
+                                    onClick={() => setChoice(item.id)}
+                                    className={cn(
+                                      "relative flex min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border p-4 text-left transition-colors duration-200",
+                                      isSelected
+                                        ? "z-10 border-transparent bg-card"
+                                        : "z-0 border-border bg-card hover:border-foreground/25 hover:bg-accent/25",
+                                      locked && "cursor-not-allowed opacity-70"
+                                    )}
+                                  >
+                                    {isSelected && (
+                                      <motion.span
+                                        layoutId={`checkout-tier-active-${activeFamily.id}`}
+                                        aria-hidden="true"
+                                        transition={springTransition}
+                                        className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
+                                      />
+                                    )}
+                                    <div className="relative z-10 flex items-center justify-between gap-2">
+                                      <span className="truncate text-sm font-semibold text-foreground">
+                                        {tierHeading}
+                                      </span>
+                                      {showPopularBadge && (
+                                        <Badge
+                                          variant="outline"
+                                          className="shrink-0 border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[10px] text-amber-900"
+                                        >
+                                          {isHybridSpecial
+                                            ? t("特惠", "Special")
+                                            : t("推荐", "Popular")}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <div className="relative z-10 flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                                      <span className="text-2xl font-bold tracking-tight text-foreground">
+                                        {formatDollars(displayPrice)}
+                                      </span>
+                                      {strikePrice && (
+                                        <span className="text-xs text-muted-foreground line-through">
+                                          {formatDollars(strikePrice)}
+                                        </span>
+                                      )}
+                                      {isHybridSpecial && (
+                                        <span className="text-xs text-muted-foreground">
+                                          {t("一口价", "Flat fee")}
+                                        </span>
+                                      )}
+                                      {isYearly && itemSaving > 0 && (
+                                        <span className="text-[11px] font-medium text-emerald-700">
+                                          {t(
+                                            `省 ${formatDollars(itemSaving)}`,
+                                            `Save ${formatDollars(itemSaving)}`
+                                          )}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="relative z-10 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground tabular-nums">
+                                      <span className="truncate">
+                                        {isHybridSpecial
+                                          ? t(
+                                              "6 标准 + 2 电影",
+                                              "6 Standard + 2 Cinematic"
+                                            )
+                                          : t("折合单条", "Per video")}
+                                      </span>
+                                      <span className="shrink-0 whitespace-nowrap font-medium text-foreground tabular-nums">
+                                        {formatDollars(
+                                          Math.round(perVideo * 100) / 100
+                                        )}
+                                        {t("/条", "/vid")}
+                                      </span>
+                                    </div>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </LayoutGroup>
+                        )}
+
+                        {/* Pay-As-You-Go Single Video Option */}
+                        {singleItem && (() => {
+                          const isSelected = plan.id === singleItem.id
+                          return (
+                            <button
+                              key={singleItem.id}
+                              type="button"
+                              disabled={locked}
+                              onClick={() => setChoice(singleItem.id)}
+                              className={cn(
+                                "relative flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-200",
+                                isSelected
+                                  ? "border-foreground/30 bg-accent/55 shadow-xs"
+                                  : "border-border bg-card hover:border-foreground/25 hover:bg-accent/25",
+                                locked && "cursor-not-allowed opacity-70"
+                              )}
+                            >
+                              <div className="flex min-w-0 flex-col gap-0.5">
+                                <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
+                                  <span>
                                     {t(
-                                      `含整包 ${plan.count} 条脚本撰写`,
-                                      `Covers all ${plan.count} videos in pack`
+                                      "单条按次购买（1 条）",
+                                      "Pay as you go · 1 video"
                                     )}
                                   </span>
-                                )}
+                                  <Badge
+                                    variant="secondary"
+                                    className="px-1.5 py-0 text-[10px] font-medium"
+                                  >
+                                    {t("无建档费", "No setup fee")}
+                                  </Badge>
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                  {t(
+                                    "按需购买单条成片，随时下单，无需绑定月度套餐",
+                                    "Order a single video on demand with no monthly commitment"
+                                  )}
+                                </span>
+                              </div>
+                              <span className="shrink-0 whitespace-nowrap text-lg font-bold tracking-tight text-foreground tabular-nums">
+                                {formatDollars(singleItem.price)}
                               </span>
+                            </button>
+                          )
+                        })()}
+
+                        {/* First-time Customer Trial Banner */}
+                        {trialPlan && !isRepeatCustomer && (() => {
+                          const isSelected = plan.id === trialPlan.id
+                          return (
+                            <button
+                              type="button"
+                              disabled={locked}
+                              onClick={() => setChoice(trialPlan.id)}
+                              className={cn(
+                                "relative flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-200",
+                                isSelected
+                                  ? "border-foreground/30 bg-accent/55 shadow-xs"
+                                  : "border-dashed border-border bg-muted/25 hover:border-foreground/25 hover:bg-accent/25",
+                                locked && "cursor-not-allowed opacity-70"
+                              )}
+                            >
+                              <div className="flex min-w-0 items-center gap-3">
+                                <span
+                                  className={cn(
+                                    "flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-200",
+                                    isSelected
+                                      ? "border-primary/30 bg-primary text-primary-foreground"
+                                      : "border-border bg-card text-primary"
+                                  )}
+                                >
+                                  <AppMorphIcon
+                                    icon={
+                                      isSelected
+                                        ? checkoutPlanMorphIcons.trial.active
+                                        : checkoutPlanMorphIcons.trial.idle
+                                    }
+                                    size={16}
+                                    aria-hidden="true"
+                                  />
+                                </span>
+                                <div className="flex min-w-0 flex-col gap-0.5">
+                                  <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
+                                    <span>
+                                      {zh ? trialPlan.zh : trialPlan.en}
+                                    </span>
+                                    <Badge
+                                      variant="outline"
+                                      className="border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[10px] text-amber-900"
+                                    >
+                                      {t("新客首单专享", "New customers")}
+                                    </Badge>
+                                  </span>
+                                  <span className="text-xs text-muted-foreground">
+                                    {t(
+                                      "新客限购 1 次 · 先用 1 条成片验证数字人形象、口型与配音质感",
+                                      "Limit 1 per account · Validate your digital presenter look and voice quality with 1 video"
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                              <span className="text-lg font-bold tracking-tight text-foreground tabular-nums">
+                                {formatDollars(trialPlan.price)}
+                              </span>
+                            </button>
+                          )
+                        })()}
+                      </>
+                    )
+                  })()}
+                </div>
+
+                {/* Step 3: Script Service (3-way layoutId spring slide) + Optional Extra Add-ons */}
+                <Separator />
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold tracking-wide text-muted-foreground uppercase">
+                      {t("3. 脚本服务方案", "3. Script options")}
+                    </span>
+                    {plan.count > 1 && (
+                      <span className="text-muted-foreground">
+                        {t(
+                          `价格涵盖整包全部 ${plan.count} 条视频脚本`,
+                          `Covers all ${plan.count} videos in this package`
+                        )}
+                      </span>
+                    )}
+                  </div>
+                  <LayoutGroup id="checkout-script-options">
+                    <div
+                      role="radiogroup"
+                      aria-label={t("脚本服务方案", "Script options")}
+                      className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+                    >
+                      {[
+                        {
+                          id: "supplied" as const,
+                          title: t("自带脚本", "Use my script"),
+                          desc: t("免费口播润色优化", "Free pacing polish"),
+                          priceText: t("免费", "Free"),
+                        },
+                        {
+                          id: "professional" as const,
+                          title: t("专业脚本撰写", "Professional"),
+                          desc: t("提供主题与要点代写", "From your key points"),
+                          priceText: `+${formatDollars(professionalScriptFee)}`,
+                        },
+                        {
+                          id: "creative" as const,
+                          title: t("深度原创脚本", "Creative"),
+                          desc: t("行业调研与策略创意", "Strategy & storytelling"),
+                          priceText: `+${formatDollars(creativeScriptFee)}`,
+                        },
+                      ].map((opt) => {
+                        const active = scriptOption === opt.id
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={locked}
+                            onClick={() => setScriptOption(opt.id)}
+                            className={cn(
+                              "relative flex min-w-0 cursor-pointer flex-col justify-between gap-2 rounded-xl border p-3.5 text-left transition-colors duration-200",
+                              active
+                                ? "z-10 border-transparent bg-card"
+                                : "z-0 border-border bg-card hover:border-foreground/25 hover:bg-accent/25",
+                              locked && "cursor-not-allowed opacity-70"
+                            )}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId="checkout-script-active"
+                                aria-hidden="true"
+                                transition={springTransition}
+                                className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
+                              />
+                            )}
+                            <span className="relative z-10 text-sm font-semibold text-foreground">
+                              {opt.title}
                             </span>
-                            <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground tabular-nums">
-                              +{formatDollars(getEffectiveAddonPrice(addon))}
-                            </span>
-                          </Label>
-                        ))}
-                      </div>
+                            <div className="relative z-10 flex items-baseline justify-between gap-2">
+                              <span className="text-[11px] leading-snug text-muted-foreground">
+                                {opt.desc}
+                              </span>
+                              <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground tabular-nums">
+                                {opt.priceText}
+                              </span>
+                            </div>
+                          </button>
+                        )
+                      })}
                     </div>
-                  </>
-                )}
+                  </LayoutGroup>
+
+                  {extraNonScriptAddons.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2.5 pt-1">
+                      {extraNonScriptAddons.map((addon) => (
+                        <Label
+                          key={addon.id}
+                          className={cn(
+                            "flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-3 transition-colors duration-200 hover:border-foreground/25 hover:bg-accent/35 has-[[data-state=checked]]:border-foreground/30 has-[[data-state=checked]]:bg-accent/55",
+                            locked && "cursor-not-allowed opacity-70"
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Checkbox
+                              className="shrink-0"
+                              disabled={locked}
+                              checked={Boolean(selectedAddons[addon.id])}
+                              onCheckedChange={(checked) =>
+                                setSelectedAddons((value) => ({
+                                  ...value,
+                                  [addon.id]: checked === true,
+                                }))
+                              }
+                            />
+                            <span className="truncate text-sm font-medium leading-snug text-foreground">
+                              {zh ? addon.zh : addon.en}
+                            </span>
+                          </span>
+                          <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground tabular-nums">
+                            +{formatDollars(addon.price)}
+                          </span>
+                        </Label>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </CardContent>
             </Card>
           )}
@@ -1873,7 +2236,14 @@ export function CheckoutPage() {
                   )}
                 </span>
               </div>
-              {renewalDiscount > 0 ? (
+              {annualSaving > 0 ? (
+                <div className="flex items-center justify-between text-xs text-emerald-700">
+                  <span>{t("年付立省 1 个月", "Annual saving (1 month free)")}</span>
+                  <span className="font-medium tabular-nums">
+                    −{formatDollars(annualSaving)}
+                  </span>
+                </div>
+              ) : renewalDiscount > 0 ? (
                 <div className="flex items-center justify-between text-xs text-emerald-700">
                   <span>{t("老客续费优惠", "Returning-customer renewal")}</span>
                   <span className="font-medium tabular-nums">
@@ -1891,14 +2261,26 @@ export function CheckoutPage() {
                   </div>
                 )
               )}
-              {selectedAddonList.map((addon) => (
+              {scriptOption !== "supplied" && (
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>
+                    {scriptOption === "creative"
+                      ? t("深度原创脚本撰写", "Creative Scriptwriting")
+                      : t("专业口播脚本撰写", "Professional Scriptwriting")}
+                  </span>
+                  <span className="tabular-nums">
+                    +{formatDollars(activeScriptFee)}
+                  </span>
+                </div>
+              )}
+              {selectedExtraAddonList.map((addon) => (
                 <div
                   key={addon.id}
                   className="flex items-center justify-between text-xs text-muted-foreground"
                 >
                   <span>{zh ? addon.zh : addon.en}</span>
                   <span className="tabular-nums">
-                    +{formatDollars(getEffectiveAddonPrice(addon))}
+                    +{formatDollars(addon.price)}
                   </span>
                 </div>
               ))}
@@ -2013,7 +2395,7 @@ export function CheckoutPage() {
                 videoCount={plan.count}
                 extras={stripeExtras}
                 addons={stripeAddonPayload}
-                addonIds={selectedAddonList.map((item) => item.id)}
+                addonIds={activeAddonIds}
                 clientId={authUser && !authUser.isDemo ? authUser.id : undefined}
                 customerEmail={authUser?.email || data.account.email || undefined}
                 customQuoteId={plan.id === "quote" && quote ? quote : undefined}
@@ -2054,9 +2436,7 @@ export function CheckoutPage() {
                       createOrder(plan, total, method, {
                         projectName:
                           queryProject || activeDraftPayload?.topicTitle || undefined,
-                        addonIds: activeAddons
-                          .filter((item) => selectedAddons[item.id])
-                          .map((item) => item.id),
+                        addonIds: activeAddonIds,
                         draftId: draftId || undefined,
                         draftPayload: activeDraftPayload,
                       })

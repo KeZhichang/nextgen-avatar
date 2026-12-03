@@ -1,0 +1,4420 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Link } from "react-router"
+import { AnimatePresence, LayoutGroup, motion } from "motion/react"
+import {
+  AlertCircle,
+  Briefcase,
+  Building2,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  FileAudio,
+  Film,
+  Globe,
+  ImagePlus,
+  Mail,
+  Mic,
+  Phone,
+  RefreshCw,
+  ScanFace,
+  ShieldCheck,
+  Sun,
+  Ticket,
+  Trash2,
+  Upload,
+  User,
+  X,
+} from "lucide-react"
+import { cn } from "cn"
+import { toast } from "sonner"
+
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Calendar } from "@/components/ui/calendar"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field"
+import {
+  FileUpload,
+  FileUploadDropzone,
+  FileUploadItem,
+  FileUploadItemDelete,
+  FileUploadItemMetadata,
+  FileUploadItemPreview,
+  FileUploadItemProgress,
+  FileUploadList,
+  FileUploadTrigger,
+} from "@/components/ui/file-upload"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  InputGroupText,
+  InputGroupTextarea,
+} from "@/components/ui/input-group"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemTitle,
+} from "@/components/ui/item"
+import {
+  MediaPlayer,
+  MediaPlayerAudio,
+  MediaPlayerControls,
+  MediaPlayerLoading,
+  MediaPlayerPlay,
+  MediaPlayerSeek,
+  MediaPlayerTime,
+  MediaPlayerVideo,
+  MediaPlayerVolume,
+} from "@/components/ui/media-player"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import { Progress } from "@/components/ui/progress"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { usePortal } from "./demo"
+import { downloadFile, resolveFileSource, uploadProjectFiles } from "./files"
+import { SmoothHeight } from "./layout"
+import {
+  AppMorphIcon,
+  checkoutPlanMorphIcons,
+  navMorphSpring,
+  statusMorphSpring,
+  v6ContentModeMorphIcons,
+  v6PhotoSlotMorphIcons,
+  v6VoiceRecordMorphIcons,
+} from "./morph-icons"
+import {
+  V6_ACADEMY_PRESETS,
+  V6_CINEMATIC_PREVIEW_VIDEO,
+  V6_INDUSTRIES,
+  V6_PRESENTER_PREVIEW_VIDEO,
+} from "./v6-academy"
+import { computeExtraRuntimeBlocks } from "./v6-entitlements"
+import {
+  V6_PHOTO_QUALITY_REMINDER,
+  V6_VOICE_READING_SCRIPTS,
+  v6SpringTransition,
+  type CandidateCategory,
+  type EntitlementSummaryMap,
+  type ProjectAboutSnapshot,
+  type ProjectBrandingSpec,
+  type ProjectContentSpec,
+  type ProjectRawMaterials,
+  type UploadedMediaRef,
+  type VideoProject,
+} from "./v6-types"
+
+const PHOTO_MAX_BYTES = 15 * 1024 * 1024
+const VOICE_MAX_BYTES = 20 * 1024 * 1024
+const VOICE_MAX_SECONDS = 15
+
+export type WizardConsentState = {
+  likenessVoice: boolean
+  digitalAvatar: boolean
+  serviceTerms: boolean
+  futureReuse: boolean
+  publicShowcase: boolean
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ""))
+    reader.onerror = () => reject(new Error("read_failed"))
+    reader.readAsDataURL(file)
+  })
+}
+
+function probeAudioDuration(file: Blob): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const audio = new Audio()
+    audio.preload = "metadata"
+    audio.onloadedmetadata = () => {
+      const dur = Number.isFinite(audio.duration) ? audio.duration : null
+      URL.revokeObjectURL(url)
+      resolve(dur)
+    }
+    audio.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(null)
+    }
+    audio.src = url
+  })
+}
+
+// ============================================================================
+// Step 1 — About You
+// ============================================================================
+export function StepAboutYou({
+  about,
+  onChange,
+  errors,
+}: {
+  about: ProjectAboutSnapshot
+  onChange: (next: ProjectAboutSnapshot) => void
+  errors: Record<string, string>
+}) {
+  const { t, zh } = usePortal()
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("先认识一下您和您的业务。", "Let's get to know you.")}
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "这些信息将帮助制作团队呈现更贴合您身份的专业形象，不影响历史已提交项目。",
+            "Help us create a video that represents you and your business."
+          )}
+        </p>
+      </div>
+
+      <Card>
+        <CardContent>
+          <FieldGroup>
+            <Field data-invalid={Boolean(errors.fullName) || undefined}>
+              <FieldLabel htmlFor="v6-full-name">
+                {t("姓名", "Full name")} *
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupAddon>
+                  <User aria-hidden="true" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  id="v6-full-name"
+                  value={about.fullName}
+                  onChange={(e) =>
+                    onChange({ ...about, fullName: e.target.value })
+                  }
+                  placeholder={t("例如：Alex Rivera", "e.g. Alex Rivera")}
+                  aria-invalid={Boolean(errors.fullName)}
+                />
+              </InputGroup>
+              {errors.fullName && <FieldError>{errors.fullName}</FieldError>}
+            </Field>
+
+            <Field data-invalid={Boolean(errors.industry) || undefined}>
+              <FieldLabel htmlFor="v6-industry">
+                {t("所属行业 / 职业", "Industry / Profession")} *
+              </FieldLabel>
+              <Select
+                value={about.industry || undefined}
+                onValueChange={(value) => onChange({ ...about, industry: value })}
+              >
+                <SelectTrigger
+                  id="v6-industry"
+                  className="w-full"
+                  aria-invalid={Boolean(errors.industry)}
+                >
+                  <SelectValue
+                    placeholder={t(
+                      "请选择您的行业或职业…",
+                      "Select your industry or profession…"
+                    )}
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {V6_INDUSTRIES.map((ind) => (
+                      <SelectItem key={ind.id} value={ind.id}>
+                        {zh ? ind.zh : ind.en}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              {errors.industry && <FieldError>{errors.industry}</FieldError>}
+            </Field>
+
+            <Collapsible open={about.industry === "other"}>
+              <CollapsibleContent className="-mx-1">
+                <div className="px-1 pt-1 pb-1.5">
+                  <Field
+                    data-invalid={Boolean(errors.industryOther) || undefined}
+                  >
+                    <FieldLabel htmlFor="v6-industry-other">
+                      {t("请填写具体职业", "Specify your profession")} *
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>
+                        <Briefcase aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        id="v6-industry-other"
+                        value={about.industryOther || ""}
+                        onChange={(e) =>
+                          onChange({ ...about, industryOther: e.target.value })
+                        }
+                        aria-invalid={Boolean(errors.industryOther)}
+                        placeholder={t(
+                          "例如：建筑设计师 / 税务顾问",
+                          "e.g. Architect / Tax Advisor"
+                        )}
+                      />
+                    </InputGroup>
+                    {errors.industryOther && (
+                      <FieldError>{errors.industryOther}</FieldError>
+                    )}
+                  </Field>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+
+            <Field>
+              <FieldLabel htmlFor="v6-company">
+                {t("公司 / 机构名称（选填）", "Company name (Optional)")}
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupAddon>
+                  <Building2 aria-hidden="true" />
+                </InputGroupAddon>
+                <InputGroupInput
+                  id="v6-company"
+                  value={about.company}
+                  onChange={(e) =>
+                    onChange({ ...about, company: e.target.value })
+                  }
+                  placeholder={t(
+                    "例如：Northstar Advisory",
+                    "e.g. Northstar Advisory"
+                  )}
+                />
+              </InputGroup>
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="v6-biz-summary">
+                {t("主营业务与受众（选填）", "Tell us about your business (Optional)")}
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupTextarea
+                  id="v6-biz-summary"
+                  rows={3}
+                  value={about.businessSummary}
+                  onChange={(e) =>
+                    onChange({ ...about, businessSummary: e.target.value })
+                  }
+                  placeholder={t(
+                    "简单介绍您的核心服务与目标客户群…",
+                    "Briefly share what you do and who you serve…"
+                  )}
+                />
+                <InputGroupAddon
+                  align="block-end"
+                  className="justify-between border-t border-border/50 py-1.5"
+                >
+                  <InputGroupText className="font-mono text-[11px]">
+                    {t(
+                      `${about.businessSummary.length} 字`,
+                      `${about.businessSummary.length} chars`
+                    )}
+                  </InputGroupText>
+                  {about.businessSummary.length > 0 && (
+                    <InputGroupButton
+                      onClick={() =>
+                        onChange({ ...about, businessSummary: "" })
+                      }
+                    >
+                      <X aria-hidden="true" />
+                      {t("清空", "Clear")}
+                    </InputGroupButton>
+                  )}
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>
+          </FieldGroup>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+// ============================================================================
+// Step 2 — Video Style & Balance
+// ============================================================================
+export function StepVideoStyle({
+  projectId,
+  entitlementType,
+  entitlementSummary,
+  entitlementsError,
+  onRetryBalance,
+  onSelectType,
+}: {
+  projectId: string
+  entitlementType: "presenter" | "cinematic" | "trial"
+  entitlementSummary: EntitlementSummaryMap
+  entitlementsError: string | null
+  onRetryBalance: () => void
+  onSelectType: (
+    nextType: "presenter" | "cinematic" | "trial",
+    style: "presenter" | "cinematic"
+  ) => void
+  error?: string
+}) {
+  const { t, href } = usePortal()
+
+  const presenterAvail = entitlementSummary.presenter.available
+  const cinematicAvail = entitlementSummary.cinematic.available
+  const trialAvail = entitlementSummary.trial.available
+  const presenterEverPurchased = entitlementSummary.presenter.granted > 0
+  const cinematicEverPurchased = entitlementSummary.cinematic.granted > 0
+
+  const returnTo = href("workspace", {
+    create: "1",
+    draft: projectId,
+    step: "2",
+  })
+  const buyPresenterUrl = href("checkout", { plan: "presenter-4", returnTo })
+  const buyCinematicUrl = href("checkout", { plan: "cinematic-4", returnTo })
+  const buyTrialUrl = href("checkout", { plan: "trial", returnTo })
+
+  const allZero = presenterAvail === 0 && cinematicAvail === 0 && trialAvail === 0
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("选择本次视频的制作风格。", "Choose your video style.")}
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "选择本次视频风格，确认提交时才会使用 1 条对应额度。",
+            "Select a style for your next video. Your credit is only used when you submit."
+          )}
+        </p>
+      </div>
+
+      {entitlementsError && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>{t("余额加载失败", "Unable to load balance")}</AlertTitle>
+          <AlertDescription>
+            {t(
+              "暂时无法读取您的剩余额度，请点击重试刷新。",
+              "We couldn't load your current balance right now. Please retry."
+            )}
+          </AlertDescription>
+          <AlertAction>
+            <Button size="sm" variant="outline" onClick={onRetryBalance}>
+              <RefreshCw data-icon="inline-start" aria-hidden="true" />
+              {t("重试", "Retry")}
+            </Button>
+          </AlertAction>
+        </Alert>
+      )}
+
+      {allZero && !entitlementsError && (
+        <Alert>
+          <Ticket aria-hidden="true" />
+          <AlertTitle>
+            {t("当前尚未拥有可用视频额度", "Choose a plan to get started")}
+          </AlertTitle>
+          <AlertDescription>
+            {t(
+              "补购单条、套餐或尝鲜体验后，会自动返回本步骤并保留您的草稿。",
+              "Purchase a plan, single video, or trial — you'll return right here with your draft saved."
+            )}
+          </AlertDescription>
+          <AlertAction>
+            <div className="flex items-center gap-2">
+              <Button size="xs" variant="outline" asChild>
+                <Link to={buyTrialUrl}>{t("尝鲜 $59", "Trial $59")}</Link>
+              </Button>
+              <Button size="xs" asChild>
+                <Link to={buyPresenterUrl}>{t("去选购", "Choose plan")}</Link>
+              </Button>
+            </div>
+          </AlertAction>
+        </Alert>
+      )}
+
+      <LayoutGroup id="v6-style-selection">
+        <div
+          role="radiogroup"
+          aria-label={t("视频制作风格", "Video style")}
+          className="flex flex-col gap-4"
+        >
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div
+              role="radio"
+              tabIndex={presenterAvail > 0 ? 0 : -1}
+              aria-checked={entitlementType === "presenter" && presenterAvail > 0}
+              aria-disabled={presenterAvail <= 0}
+              onClick={() => {
+                if (presenterAvail > 0) onSelectType("presenter", "presenter")
+              }}
+              onKeyDown={(e) => {
+                if (
+                  presenterAvail > 0 &&
+                  (e.key === "Enter" || e.key === " ")
+                ) {
+                  e.preventDefault()
+                  onSelectType("presenter", "presenter")
+                }
+              }}
+              className={cn(
+                "relative flex min-w-0 flex-col rounded-xl border text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                entitlementType === "presenter" && presenterAvail > 0
+                  ? "z-10 cursor-pointer border-transparent bg-card"
+                  : presenterAvail > 0
+                    ? "z-0 cursor-pointer border-border bg-card hover:border-foreground/25 hover:bg-accent/25"
+                    : "z-0 cursor-not-allowed border-border/80 bg-muted/30 opacity-75"
+              )}
+            >
+              {entitlementType === "presenter" && presenterAvail > 0 && (
+                <motion.span
+                  layoutId="v6-style-active-ring"
+                  layoutDependency={entitlementType}
+                  aria-hidden="true"
+                  transition={v6SpringTransition}
+                  className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
+                />
+              )}
+              <Card className="relative z-10 h-full bg-transparent pt-0 shadow-none ring-0">
+                <div
+                  className="relative overflow-hidden rounded-t-xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <MediaPlayer
+                    label="AI Presenter Preview"
+                    className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
+                  >
+                    <MediaPlayerVideo
+                      src={V6_PRESENTER_PREVIEW_VIDEO}
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                      className="size-full object-cover"
+                    />
+                    <MediaPlayerLoading />
+                    <MediaPlayerControls className="absolute inset-x-0 bottom-0 flex flex-col items-stretch gap-1 bg-gradient-to-t from-black/85 to-transparent p-2 pt-5 text-white">
+                      <MediaPlayerSeek />
+                      <div className="flex min-w-0 items-center gap-1">
+                        <MediaPlayerPlay
+                          aria-label={t("播放或暂停", "Play or pause")}
+                        />
+                        <MediaPlayerVolume />
+                        <MediaPlayerTime className="shrink-0 font-mono text-[11px]" />
+                      </div>
+                    </MediaPlayerControls>
+                  </MediaPlayer>
+                  <Badge
+                    variant="secondary"
+                    className="pointer-events-none absolute top-3 left-3 z-20 bg-background/90 backdrop-blur-xs"
+                  >
+                    <AppMorphIcon
+                      icon={
+                        entitlementType === "presenter" && presenterAvail > 0
+                          ? checkoutPlanMorphIcons.presenter.active
+                          : checkoutPlanMorphIcons.presenter.idle
+                      }
+                      spring={navMorphSpring}
+                      size={13}
+                      className="size-3"
+                    />
+                    AI Presenter
+                  </Badge>
+                </div>
+                <CardHeader>
+                  <CardTitle>{t("AI 标准口播", "AI Presenter")}</CardTitle>
+                  <CardDescription className="text-xs">
+                    {t(
+                      "单一视角、自然口播、基础后期字幕及特效，适合日常专业内容。",
+                      "Single-angle natural speaking delivery with clean subtitles and light motion."
+                    )}
+                  </CardDescription>
+                </CardHeader>
+                <CardFooter className="mt-auto justify-between gap-2 bg-transparent">
+                  <div className="flex flex-col">
+                    <span className="text-[11px] text-muted-foreground">
+                      {t("可用额度", "Balance")}
+                    </span>
+                    <span className="font-mono text-sm font-semibold">
+                      {presenterAvail > 0
+                        ? t(`${presenterAvail} 条可用`, `${presenterAvail} remaining`)
+                        : presenterEverPurchased
+                          ? t("0 条剩余", "0 videos remaining")
+                          : t("尚未购买", "Not purchased")}
+                    </span>
+                  </div>
+                  {presenterAvail > 0 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={
+                        entitlementType === "presenter" ? "default" : "outline"
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSelectType("presenter", "presenter")
+                      }}
+                    >
+                      {entitlementType === "presenter" && (
+                        <CheckCircle2
+                          data-icon="inline-start"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {entitlementType === "presenter"
+                        ? t("已选 · 使用 1 条", "Selected · 1 video")
+                        : t("使用 1 条视频", "Use 1 video")}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      asChild
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Link to={buyPresenterUrl}>
+                        {t("购买更多视频", "Buy more videos")}
+                      </Link>
+                    </Button>
+                  )}
+                </CardFooter>
+              </Card>
+            </div>
+
+            <div
+              role="radio"
+              tabIndex={cinematicAvail > 0 ? 0 : -1}
+              aria-checked={entitlementType === "cinematic" && cinematicAvail > 0}
+              aria-disabled={cinematicAvail <= 0}
+              onClick={() => {
+                if (cinematicAvail > 0) onSelectType("cinematic", "cinematic")
+              }}
+              onKeyDown={(e) => {
+                if (
+                  cinematicAvail > 0 &&
+                  (e.key === "Enter" || e.key === " ")
+                ) {
+                  e.preventDefault()
+                  onSelectType("cinematic", "cinematic")
+                }
+              }}
+              className={cn(
+                "relative flex min-w-0 flex-col rounded-xl border text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                entitlementType === "cinematic" && cinematicAvail > 0
+                  ? "z-10 cursor-pointer border-transparent bg-card"
+                  : cinematicAvail > 0
+                    ? "z-0 cursor-pointer border-border bg-card hover:border-foreground/25 hover:bg-accent/25"
+                    : "z-0 cursor-not-allowed border-border/80 bg-muted/30 opacity-75"
+              )}
+            >
+              {entitlementType === "cinematic" && cinematicAvail > 0 && (
+                <motion.span
+                  layoutId="v6-style-active-ring"
+                  layoutDependency={entitlementType}
+                  aria-hidden="true"
+                  transition={v6SpringTransition}
+                  className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
+                />
+              )}
+              <Card className="relative z-10 h-full bg-transparent pt-0 shadow-none ring-0">
+                <div
+                  className="relative overflow-hidden rounded-t-xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <MediaPlayer
+                    label="AI Cinematic Preview"
+                    className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
+                  >
+                    <MediaPlayerVideo
+                      src={V6_CINEMATIC_PREVIEW_VIDEO}
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                      className="size-full object-cover"
+                    />
+                    <MediaPlayerLoading />
+                    <MediaPlayerControls className="absolute inset-x-0 bottom-0 flex flex-col items-stretch gap-1 bg-gradient-to-t from-black/85 to-transparent p-2 pt-5 text-white">
+                      <MediaPlayerSeek />
+                      <div className="flex min-w-0 items-center gap-1">
+                        <MediaPlayerPlay
+                          aria-label={t("播放或暂停", "Play or pause")}
+                        />
+                        <MediaPlayerVolume />
+                        <MediaPlayerTime className="shrink-0 font-mono text-[11px]" />
+                      </div>
+                    </MediaPlayerControls>
+                  </MediaPlayer>
+                  <Badge className="pointer-events-none absolute top-3 left-3 z-20">
+                    <AppMorphIcon
+                      icon={
+                        entitlementType === "cinematic" && cinematicAvail > 0
+                          ? checkoutPlanMorphIcons.cinematic.active
+                          : checkoutPlanMorphIcons.cinematic.idle
+                      }
+                      spring={navMorphSpring}
+                      size={13}
+                      className="size-3"
+                    />
+                    AI Cinematic
+                  </Badge>
+                </div>
+                <CardHeader>
+                  <CardTitle>{t("AI 电影口播", "AI Cinematic")}</CardTitle>
+                  <CardDescription className="text-xs">
+                    {t(
+                      "多场景、多角度、丰富镜头语言及轻量运镜、精细剪辑与特效。",
+                      "Multi-scene, multi-angle storytelling with camera motion and cinematic polish."
+                    )}
+                  </CardDescription>
+                </CardHeader>
+                <CardFooter className="mt-auto justify-between gap-2 bg-transparent">
+                  <div className="flex flex-col">
+                    <span className="text-[11px] text-muted-foreground">
+                      {t("可用额度", "Balance")}
+                    </span>
+                    <span className="font-mono text-sm font-semibold">
+                      {cinematicAvail > 0
+                        ? t(`${cinematicAvail} 条可用`, `${cinematicAvail} remaining`)
+                        : cinematicEverPurchased
+                          ? t("0 条剩余", "0 videos remaining")
+                          : t("尚未购买", "Not purchased")}
+                    </span>
+                  </div>
+                  {cinematicAvail > 0 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={
+                        entitlementType === "cinematic" ? "default" : "outline"
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onSelectType("cinematic", "cinematic")
+                      }}
+                    >
+                      {entitlementType === "cinematic" && (
+                        <CheckCircle2
+                          data-icon="inline-start"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {entitlementType === "cinematic"
+                        ? t("已选 · 使用 1 条", "Selected · 1 video")
+                        : t("使用 1 条视频", "Use 1 video")}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      asChild
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Link to={buyCinematicUrl}>
+                        {t("购买更多视频", "Buy more videos")}
+                      </Link>
+                    </Button>
+                  )}
+                </CardFooter>
+              </Card>
+            </div>
+          </div>
+
+          {trialAvail > 0 && (
+            <div
+              role="radio"
+              tabIndex={0}
+              aria-checked={entitlementType === "trial"}
+              onClick={() => onSelectType("trial", "presenter")}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault()
+                  onSelectType("trial", "presenter")
+                }
+              }}
+              className={cn(
+                "relative flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border p-4 text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                entitlementType === "trial"
+                  ? "z-10 border-transparent bg-card"
+                  : "z-0 border-border bg-card hover:border-foreground/25 hover:bg-accent/25"
+              )}
+            >
+              {entitlementType === "trial" && (
+                <motion.span
+                  layoutId="v6-style-active-ring"
+                  layoutDependency={entitlementType}
+                  aria-hidden="true"
+                  transition={v6SpringTransition}
+                  className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
+                />
+              )}
+              <div className="relative z-10 flex items-center gap-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-foreground">
+                  <AppMorphIcon
+                    icon={
+                      entitlementType === "trial"
+                        ? checkoutPlanMorphIcons.trial.active
+                        : checkoutPlanMorphIcons.trial.idle
+                    }
+                    spring={navMorphSpring}
+                    size={16}
+                    className="size-4"
+                  />
+                </span>
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-sm font-semibold text-foreground">
+                    {t("使用新用户尝鲜体验额度（1 条）", "Use Trial Video Credit (1 available)")}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      "体验视频按 AI 标准口播制作，提交后将使用您的尝鲜体验额度。",
+                      "Produced as an AI Presenter video using your 1-time trial credit."
+                    )}
+                  </span>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant={entitlementType === "trial" ? "default" : "outline"}
+                className="relative z-10 shrink-0"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onSelectType("trial", "presenter")
+                }}
+              >
+                {entitlementType === "trial" && (
+                  <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
+                )}
+                {entitlementType === "trial"
+                  ? t("已选 · 使用 1 条", "Selected · 1 video")
+                  : t("使用 1 条体验", "Use 1 video")}
+              </Button>
+            </div>
+          )}
+        </div>
+      </LayoutGroup>
+    </div>
+  )
+}
+
+// ============================================================================
+// Step 3 — Your Appearance (3-Angle Photo Upload)
+// ============================================================================
+const PHOTO_SLOTS: ReadonlyArray<{
+  category: CandidateCategory
+  titleZh: string
+  titleEn: string
+  whatZh: string
+  whatEn: string
+  tipZh: string
+  tipEn: string
+}> = [
+  {
+    category: "front",
+    titleZh: "正脸",
+    titleEn: "Front",
+    whatZh: "平视正面 · 双肩入镜",
+    whatEn: "Straight-on · shoulders visible",
+    tipZh: "平视正面 · 双肩入镜",
+    tipEn: "Straight-on · shoulders visible",
+  },
+  {
+    category: "side",
+    titleZh: "侧脸",
+    titleEn: "Side",
+    whatZh: "清晰轮廓 · 头发无遮挡",
+    whatEn: "Clear jawline · hair off face",
+    tipZh: "清晰轮廓 · 头发无遮挡",
+    tipEn: "Clear jawline · hair off face",
+  },
+  {
+    category: "half",
+    titleZh: "半身",
+    titleEn: "Half-body",
+    whatZh: "头顶至腰 · 构图完整",
+    whatEn: "Head to waist · uncropped",
+    tipZh: "头顶至腰 · 构图完整",
+    tipEn: "Head to waist · uncropped",
+  },
+]
+
+type UploadSlotEntry = {
+  file: File
+  ref?: UploadedMediaRef
+  previewUrl?: string
+  uploading?: boolean
+}
+
+function isDirectMediaUrl(value?: string | null): value is string {
+  return Boolean(
+    value &&
+      (value.startsWith("data:") ||
+        value.startsWith("http://") ||
+        value.startsWith("https://") ||
+        value.startsWith("/"))
+  )
+}
+
+function formatFileSizeLabel(bytes: number): string {
+  if (!bytes || bytes <= 0) return ""
+  const units = ["B", "KB", "MB", "GB"]
+  const idx = Math.min(
+    units.length - 1,
+    Math.floor(Math.log(bytes) / Math.log(1024))
+  )
+  return `${(bytes / 1024 ** idx).toFixed(idx ? 1 : 0)} ${units[idx]}`
+}
+
+const hydratedPhotoEntryCache = new Map<string, UploadSlotEntry>()
+
+function photoCacheKey(ref: UploadedMediaRef): string {
+  return `${ref.fileId}::${ref.name}`
+}
+
+async function hydrateMediaRefEntry(
+  ref: UploadedMediaRef,
+  fallbackMime: string
+): Promise<UploadSlotEntry> {
+  const key = photoCacheKey(ref)
+  const cached = hydratedPhotoEntryCache.get(key)
+  if (cached) return cached
+
+  const mime = ref.contentType || fallbackMime
+  if (isDirectMediaUrl(ref.fileId)) {
+    const entry: UploadSlotEntry = {
+      file: new File([], ref.name, { type: mime }),
+      ref,
+      previewUrl: ref.fileId,
+    }
+    hydratedPhotoEntryCache.set(key, entry)
+    return entry
+  }
+  try {
+    const resolved = await resolveFileSource(ref.fileId)
+    if (resolved?.blob) {
+      resolved.revoke?.()
+      const entry: UploadSlotEntry = {
+        file: new File([resolved.blob], ref.name, {
+          type: mime || resolved.blob.type || fallbackMime,
+        }),
+        ref,
+      }
+      hydratedPhotoEntryCache.set(key, entry)
+      return entry
+    }
+    if (resolved?.url) {
+      const entry: UploadSlotEntry = {
+        file: new File([], ref.name, { type: mime }),
+        ref,
+        previewUrl: resolved.url,
+      }
+      hydratedPhotoEntryCache.set(key, entry)
+      return entry
+    }
+  } catch {
+    // Fall through to metadata-only placeholder if file source cannot be resolved
+  }
+  const fallbackEntry: UploadSlotEntry = {
+    file: new File([], ref.name, { type: mime }),
+    ref,
+  }
+  hydratedPhotoEntryCache.set(key, fallbackEntry)
+  return fallbackEntry
+}
+
+function buildInitialPhotoEntries(photos: UploadedMediaRef[]): UploadSlotEntry[] {
+  const ready: UploadSlotEntry[] = []
+  for (const ref of photos) {
+    const key = photoCacheKey(ref)
+    const cached = hydratedPhotoEntryCache.get(key)
+    if (cached) {
+      ready.push(cached)
+      continue
+    }
+    if (isDirectMediaUrl(ref.fileId)) {
+      const entry: UploadSlotEntry = {
+        file: new File([], ref.name, { type: ref.contentType || "image/jpeg" }),
+        ref,
+        previewUrl: ref.fileId,
+      }
+      hydratedPhotoEntryCache.set(key, entry)
+      ready.push(entry)
+    }
+  }
+  return ready
+}
+
+function V6PhotoUploadSlot({
+  projectId,
+  slot,
+  photos,
+  onAddPhotos,
+  onRemovePhoto,
+}: {
+  projectId: string
+  slot: (typeof PHOTO_SLOTS)[number]
+  photos: UploadedMediaRef[]
+  onAddPhotos: (added: UploadedMediaRef[]) => void
+  onRemovePhoto: (fileId: string, name: string) => void
+}) {
+  const { t } = usePortal()
+  const [entries, setEntries] = useState<UploadSlotEntry[]>(() =>
+    buildInitialPhotoEntries(photos)
+  )
+  const entriesRef = useRef<UploadSlotEntry[]>(entries)
+  useEffect(() => {
+    entriesRef.current = entries
+  }, [entries])
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function syncFromPersisted() {
+      const current = entriesRef.current
+      const persistedKeys = new Set(photos.map(photoCacheKey))
+      const missing = photos.filter(
+        (p) =>
+          !current.some(
+            (e) => e.ref?.fileId === p.fileId && e.ref?.name === p.name
+          )
+      )
+
+      const hydrated =
+        missing.length > 0
+          ? await Promise.all(
+              missing.map((ref) => hydrateMediaRefEntry(ref, "image/jpeg"))
+            )
+          : []
+
+      if (cancelled) return
+
+      setEntries((prev) => {
+        const kept = prev.filter(
+          (e) => !e.ref || persistedKeys.has(photoCacheKey(e.ref))
+        )
+        const dedupedNew = hydrated.filter(
+          (h) =>
+            !kept.some(
+              (e) =>
+                e.ref?.fileId === h.ref?.fileId && e.ref?.name === h.ref?.name
+            )
+        )
+        if (dedupedNew.length === 0 && kept.length === prev.length) {
+          return prev
+        }
+        return [...kept, ...dedupedNew]
+      })
+    }
+
+    void syncFromPersisted()
+    return () => {
+      cancelled = true
+    }
+  }, [photos])
+
+  const files = useMemo(() => entries.map((e) => e.file), [entries])
+
+  function handleValueChange(nextFiles: File[]) {
+    const nextSet = new Set(nextFiles)
+    const removed = entriesRef.current.filter((e) => !nextSet.has(e.file))
+    for (const item of removed) {
+      if (item.ref) {
+        onRemovePhoto(item.ref.fileId, item.ref.name)
+      }
+    }
+
+    setEntries((prev) => {
+      const kept = prev.filter((e) => nextSet.has(e.file))
+      const keptFiles = new Set(kept.map((e) => e.file))
+      const added: UploadSlotEntry[] = nextFiles
+        .filter((f) => !keptFiles.has(f))
+        .map((file) => ({ file, uploading: true }))
+      if (added.length === 0 && kept.length === prev.length) {
+        return prev
+      }
+      return [...kept, ...added]
+    })
+  }
+
+  async function handleUpload(
+    acceptedFiles: File[],
+    options: {
+      onProgress: (file: File, progress: number) => void
+      onSuccess: (file: File) => void
+      onError: (file: File, error: Error) => void
+    }
+  ) {
+    if (acceptedFiles.length === 0) return
+    const uploadedRefs: UploadedMediaRef[] = []
+    const refByFile = new Map<File, UploadedMediaRef>()
+
+    try {
+      const remote = await uploadProjectFiles(
+        projectId,
+        "photos",
+        acceptedFiles,
+        {
+          onProgress: (percent) => {
+            acceptedFiles.forEach((f) => options.onProgress(f, percent))
+          },
+        }
+      )
+      acceptedFiles.forEach((file, idx) => {
+        const item = remote[idx]
+        if (!item) return
+        const ref: UploadedMediaRef = {
+          fileId: item.fileId,
+          name: item.name,
+          contentType: item.type || file.type,
+          size: item.size || file.size,
+          category: slot.category,
+          uploadedAt: new Date().toISOString(),
+        }
+        uploadedRefs.push(ref)
+        refByFile.set(file, ref)
+      })
+    } catch {
+      for (const file of acceptedFiles) {
+        try {
+          const dataUrl = await readAsDataUrl(file)
+          const ref: UploadedMediaRef = {
+            fileId: dataUrl,
+            name: file.name,
+            contentType: file.type,
+            size: file.size,
+            category: slot.category,
+            uploadedAt: new Date().toISOString(),
+          }
+          uploadedRefs.push(ref)
+          refByFile.set(file, ref)
+        } catch {
+          options.onError(file, new Error("Upload failed"))
+        }
+      }
+    }
+
+    setEntries((prev) =>
+      prev.map((entry) => {
+        const ref = refByFile.get(entry.file)
+        if (!ref) return entry
+        const nextEntry: UploadSlotEntry = { ...entry, ref, uploading: false }
+        hydratedPhotoEntryCache.set(photoCacheKey(ref), nextEntry)
+        return nextEntry
+      })
+    )
+
+    refByFile.forEach((_ref, file) => {
+      options.onSuccess(file)
+    })
+
+    if (uploadedRefs.length > 0) {
+      onAddPhotos(uploadedRefs)
+      toast.success(t("照片已上传", "Photo uploaded"))
+    }
+  }
+
+  return (
+    <Card size="sm" className="flex h-full flex-col">
+      <CardHeader className="border-b">
+        <CardTitle>{t(slot.titleZh, slot.titleEn)}</CardTitle>
+        <CardAction>
+          <Badge
+            variant={photos.length > 0 ? "default" : "outline"}
+            className="gap-1 font-mono text-[11px]"
+          >
+            <AppMorphIcon
+              icon={
+                photos.length > 0
+                  ? v6PhotoSlotMorphIcons.active
+                  : v6PhotoSlotMorphIcons.idle
+              }
+              spring={statusMorphSpring}
+              size={12}
+              className="size-3"
+            />
+            {photos.length > 0 ? photos.length : t("必填", "Required")}
+          </Badge>
+        </CardAction>
+      </CardHeader>
+
+      <CardContent className="flex flex-1 flex-col">
+        <FileUpload
+          value={files}
+          onValueChange={handleValueChange}
+          onUpload={handleUpload}
+          accept="image/jpeg,image/png,image/webp"
+          maxSize={PHOTO_MAX_BYTES}
+          maxFiles={5}
+          multiple
+          onFileValidate={(file) => {
+            if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+              return t(
+                "仅支持 JPEG、PNG 或 WebP 图片",
+                "Only JPEG, PNG, or WebP supported"
+              )
+            }
+            if (file.size > PHOTO_MAX_BYTES) {
+              return t("单张照片需小于 15 MB", "Must be under 15 MB")
+            }
+            return null
+          }}
+          onFileReject={(file, message) => {
+            toast.error(`${file.name}: ${message}`)
+          }}
+          className="flex flex-1 flex-col gap-2.5"
+        >
+          {entries.length === 0 && photos.length > 0 ? (
+            <div className="flex flex-1 flex-col gap-2.5">
+              <Skeleton className="aspect-[4/3] w-full rounded-lg" />
+              <Skeleton className="mt-auto h-9 w-full rounded-lg" />
+            </div>
+          ) : entries.length === 0 ? (
+            <FileUploadDropzone className="flex min-h-[176px] w-full flex-1 cursor-pointer flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed bg-muted/25 p-4 text-center">
+              <div className="flex size-9 items-center justify-center rounded-full border bg-card text-muted-foreground">
+                <ImagePlus className="size-4" aria-hidden="true" />
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {t(slot.tipZh, slot.tipEn)}
+              </span>
+              <FileUploadTrigger asChild>
+                <Button type="button" variant="outline" size="xs">
+                  <Upload data-icon="inline-start" aria-hidden="true" />
+                  {t("上传照片", "Upload")}
+                </Button>
+              </FileUploadTrigger>
+            </FileUploadDropzone>
+          ) : (
+            <>
+              <FileUploadList
+                className={cn(
+                  "grid gap-2",
+                  entries.length === 1 ? "grid-cols-1" : "grid-cols-2"
+                )}
+              >
+                {entries.map((entry, index) => (
+                  <FileUploadItem
+                    key={
+                      entry.ref
+                        ? `${entry.ref.fileId.slice(0, 24)}-${entry.ref.name}-${index}`
+                        : `${entry.file.name}-${entry.file.lastModified}-${index}`
+                    }
+                    value={entry.file}
+                    className={cn(
+                      "flex-col items-stretch overflow-hidden bg-card",
+                      entries.length === 1 ? "gap-2 p-2" : "gap-1.5 p-1.5"
+                    )}
+                  >
+                    <div className="relative w-full">
+                      <FileUploadItemPreview
+                        className={cn(
+                          "size-auto w-full rounded-md border-0 bg-muted/40",
+                          entries.length === 1
+                            ? "aspect-[4/3]"
+                            : "aspect-square"
+                        )}
+                        render={(file, fallback) => {
+                          if (entry.previewUrl) {
+                            return (
+                              <img
+                                src={entry.previewUrl}
+                                alt={file.name}
+                                className="size-full object-cover"
+                              />
+                            )
+                          }
+                          return fallback()
+                        }}
+                      >
+                        {entry.uploading && (
+                          <FileUploadItemProgress variant="fill" />
+                        )}
+                      </FileUploadItemPreview>
+
+                      {entries.length > 1 && (
+                        <FileUploadItemDelete asChild>
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="secondary"
+                            aria-label={t("删除照片", "Remove photo")}
+                            className="absolute top-1.5 right-1.5 rounded-full bg-card/90 shadow-xs backdrop-blur-xs hover:bg-card"
+                          >
+                            <X aria-hidden="true" />
+                          </Button>
+                        </FileUploadItemDelete>
+                      )}
+                    </div>
+
+                    {entries.length === 1 && (
+                      <div className="flex items-center justify-between gap-2 px-0.5">
+                        <FileUploadItemMetadata size="sm">
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {entry.file.name}
+                          </span>
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {formatFileSizeLabel(
+                              entry.file.size || entry.ref?.size || 0
+                            )}
+                          </span>
+                        </FileUploadItemMetadata>
+                        <FileUploadItemDelete asChild>
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={t("删除照片", "Remove photo")}
+                          >
+                            <X aria-hidden="true" />
+                          </Button>
+                        </FileUploadItemDelete>
+                      </div>
+                    )}
+                  </FileUploadItem>
+                ))}
+              </FileUploadList>
+
+              <FileUploadDropzone className="mt-auto flex-row items-center justify-center gap-1.5 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-xs text-muted-foreground hover:bg-accent/30">
+                <Upload className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{t("继续添加或拖入照片", "Add or drop more photos")}</span>
+              </FileUploadDropzone>
+            </>
+          )}
+        </FileUpload>
+      </CardContent>
+    </Card>
+  )
+}
+
+export function StepAppearance({
+  projectId,
+  materials,
+  onChange,
+}: {
+  projectId: string
+  materials: ProjectRawMaterials
+  onChange: (next: ProjectRawMaterials) => void
+  error?: string
+}) {
+  const { t } = usePortal()
+
+  function addPhotos(added: UploadedMediaRef[]) {
+    onChange({
+      ...materials,
+      photos: [...materials.photos, ...added],
+    })
+  }
+
+  function removePhoto(fileId: string, name: string) {
+    onChange({
+      ...materials,
+      photos: materials.photos.filter(
+        (p) => !(p.fileId === fileId && p.name === name)
+      ),
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("上传三视角清晰照片。", "Upload your photos.")}
+        </h1>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <Sun className="size-3.5 text-foreground/70" aria-hidden="true" />
+            {t("光线充足", "Good lighting")}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <ScanFace
+              className="size-3.5 text-foreground/70"
+              aria-hidden="true"
+            />
+            {t("无墨镜与重度滤镜", "No sunglasses or heavy filters")}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck
+              className="size-3.5 text-foreground/70"
+              aria-hidden="true"
+            />
+            {t("仅用于专属数字人制作", "Private avatar use only")}
+          </span>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {PHOTO_SLOTS.map((slot) => (
+          <V6PhotoUploadSlot
+            key={slot.category}
+            projectId={projectId}
+            slot={slot}
+            photos={materials.photos.filter((p) => p.category === slot.category)}
+            onAddPhotos={addPhotos}
+            onRemovePhoto={removePhoto}
+          />
+        ))}
+      </div>
+
+      <Card size="sm">
+        <CardContent>
+          <Field>
+            <FieldLabel htmlFor="v6-appearance-pref">
+              {t("外观与造型偏好（选填）", "Appearance preferences (Optional)")}
+            </FieldLabel>
+            <InputGroup>
+              <InputGroupTextarea
+                id="v6-appearance-pref"
+                rows={2}
+                value={materials.appearancePreferences || ""}
+                onChange={(e) =>
+                  onChange({ ...materials, appearancePreferences: e.target.value })
+                }
+                placeholder={t(
+                  "例如：深色西装外套、自然妆容、温暖室内背景…",
+                  "e.g. Navy blazer, natural look, bright modern office lighting…"
+                )}
+              />
+              {(materials.appearancePreferences || "").length > 0 && (
+                <InputGroupAddon
+                  align="block-end"
+                  className="justify-between border-t border-border/50 py-1"
+                >
+                  <InputGroupText className="font-mono text-[11px]">
+                    {(materials.appearancePreferences || "").length}{" "}
+                    {t("字", "chars")}
+                  </InputGroupText>
+                  <InputGroupButton
+                    onClick={() =>
+                      onChange({ ...materials, appearancePreferences: "" })
+                    }
+                  >
+                    <X aria-hidden="true" />
+                    {t("清空", "Clear")}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+          </Field>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+// ============================================================================
+// Step 4 — Your Voice (15s Recorder + Upload + Verbatim ZH / EN / ES Scripts)
+// ============================================================================
+export function StepVoice({
+  projectId,
+  materials,
+  onChange,
+}: {
+  projectId: string
+  materials: ProjectRawMaterials
+  onChange: (next: ProjectRawMaterials) => void
+  error?: string
+}) {
+  const { t, zh } = usePortal()
+  const [inputMode, setInputMode] = useState<"record" | "upload">("record")
+  const [scriptLang, setScriptLang] = useState<"zh-CN" | "en" | "es">(
+    zh ? "zh-CN" : "en"
+  )
+  const [recording, setRecording] = useState(false)
+  const [elapsedSec, setElapsedSec] = useState(0)
+  const [micBars, setMicBars] = useState<number[]>(() => Array(9).fill(8))
+  const [micDevices, setMicDevices] = useState<
+    Array<{ deviceId: string; label: string }>
+  >([])
+  const [selectedMicId, setSelectedMicId] = useState<string>("default")
+  const [activeMicLabel, setActiveMicLabel] = useState<string | null>(null)
+  const [audioCheck, setAudioCheck] = useState<{
+    fileId: string
+    hasSound: boolean
+    peak: number
+  } | null>(null)
+  const [micError, setMicError] = useState<string | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [localAudio, setLocalAudio] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+  const [resolvedAudio, setResolvedAudio] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const timerRef = useRef<number | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const localObjectUrlRef = useRef<{ fileId: string; url: string } | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const levelRafRef = useRef<number | null>(null)
+
+  async function refreshMicDevices() {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.enumerateDevices
+    ) {
+      return
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      const inputs = devices
+        .filter((d) => d.kind === "audioinput" && d.deviceId)
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Microphone ${idx + 1}`,
+        }))
+      if (inputs.length > 0) {
+        setMicDevices(inputs)
+      }
+    } catch {
+      // Ignore device enumeration failure
+    }
+  }
+
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.enumerateDevices
+    ) {
+      return
+    }
+    let cancelled = false
+    void navigator.mediaDevices
+      .enumerateDevices()
+      .then((devices) => {
+        if (cancelled) return
+        const inputs = devices
+          .filter((d) => d.kind === "audioinput" && d.deviceId)
+          .map((d, idx) => ({
+            deviceId: d.deviceId,
+            label: d.label || `Microphone ${idx + 1}`,
+          }))
+        if (inputs.length > 0) {
+          setMicDevices(inputs)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  function stopMicMeter() {
+    if (levelRafRef.current !== null) {
+      cancelAnimationFrame(levelRafRef.current)
+      levelRafRef.current = null
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => undefined)
+      audioCtxRef.current = null
+    }
+    setMicBars(Array(9).fill(8))
+  }
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearInterval(timerRef.current)
+      if (levelRafRef.current !== null) cancelAnimationFrame(levelRafRef.current)
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => undefined)
+      }
+      streamRef.current?.getTracks().forEach((tr) => tr.stop())
+      if (localObjectUrlRef.current) {
+        URL.revokeObjectURL(localObjectUrlRef.current.url)
+        localObjectUrlRef.current = null
+      }
+    }
+  }, [])
+
+  async function inspectAudioBlob(blob: Blob): Promise<{
+    hasSound: boolean
+    peak: number
+    decodedDuration?: number
+  } | null> {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext
+      if (!AudioCtx) return null
+      const ctx = new AudioCtx()
+      try {
+        const buffer = await ctx.decodeAudioData(await blob.arrayBuffer())
+        let peak = 0
+        for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+          const data = buffer.getChannelData(ch)
+          for (let i = 0; i < data.length; i++) {
+            const amp = Math.abs(data[i])
+            if (amp > peak) peak = amp
+          }
+        }
+        return {
+          hasSound: peak >= 0.003,
+          peak,
+          decodedDuration: Number.isFinite(buffer.duration)
+            ? buffer.duration
+            : undefined,
+        }
+      } finally {
+        void ctx.close().catch(() => undefined)
+      }
+    } catch {
+      return null
+    }
+  }
+
+  async function persistAudioBlob(
+    blob: Blob,
+    fileName: string,
+    durationSec?: number
+  ) {
+    setUploading(true)
+    try {
+      const inspected = await inspectAudioBlob(blob)
+      const resolvedDur =
+        durationSec ??
+        (inspected?.decodedDuration
+          ? Math.max(1, Math.round(inspected.decodedDuration))
+          : undefined)
+      const file = new File([blob], fileName, {
+        type: blob.type || "audio/webm",
+      })
+      const objectUrl = URL.createObjectURL(file)
+      let savedRef: UploadedMediaRef
+      try {
+        const remote = await uploadProjectFiles(projectId, "voice", [file])
+        savedRef = {
+          fileId: remote[0].fileId,
+          name: remote[0].name,
+          contentType: remote[0].type || file.type,
+          size: remote[0].size || file.size,
+          durationSec: resolvedDur,
+          scriptLocale: scriptLang,
+          uploadedAt: new Date().toISOString(),
+        }
+      } catch {
+        const fallbackDataUrl = await readAsDataUrl(file)
+        savedRef = {
+          fileId: fallbackDataUrl,
+          name: file.name,
+          contentType: file.type,
+          size: file.size,
+          durationSec: resolvedDur,
+          scriptLocale: scriptLang,
+          uploadedAt: new Date().toISOString(),
+        }
+      }
+      if (localObjectUrlRef.current) {
+        URL.revokeObjectURL(localObjectUrlRef.current.url)
+      }
+      localObjectUrlRef.current = { fileId: savedRef.fileId, url: objectUrl }
+      setLocalAudio({ fileId: savedRef.fileId, url: objectUrl })
+      if (inspected) {
+        setAudioCheck({
+          fileId: savedRef.fileId,
+          hasSound: inspected.hasSound,
+          peak: inspected.peak,
+        })
+      } else {
+        setAudioCheck(null)
+      }
+      onChange({ ...materials, voice: savedRef })
+      if (inspected && !inspected.hasSound) {
+        toast.warning(
+          t(
+            "这段音频几乎没有声音（静音），请检查系统麦克风输入或更换有声文件。",
+            "This audio clip appears silent. Check your microphone input or upload a clip with sound."
+          )
+        )
+      } else {
+        toast.success(t("声音样本已保存", "Voice sample saved"))
+      }
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  function stopRecording() {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current)
+      timerRef.current = null
+    }
+    stopMicMeter()
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== "inactive"
+    ) {
+      mediaRecorderRef.current.stop()
+    }
+    setRecording(false)
+  }
+
+  async function startRecording() {
+    setMicError(null)
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setMicError(
+        t(
+          "当前浏览器不支持网页录音，已切换至「上传音频」。",
+          "Browser recording is unavailable here. Switched to Upload Audio."
+        )
+      )
+      setInputMode("upload")
+      return
+    }
+    try {
+      const audioConstraints: MediaTrackConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        ...(selectedMicId && selectedMicId !== "default"
+          ? { deviceId: { exact: selectedMicId } }
+          : {}),
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+      })
+      const activeTrack = stream.getAudioTracks()[0]
+      setActiveMicLabel(activeTrack?.label || null)
+      void refreshMicDevices()
+      streamRef.current = stream
+      chunksRef.current = []
+      const preferredMime = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+      ].find((m) => MediaRecorder.isTypeSupported(m))
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream)
+      mediaRecorderRef.current = recorder
+      const startedAt = Date.now()
+
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext
+        const ctx = new AudioCtx()
+        audioCtxRef.current = ctx
+        if (ctx.state === "suspended") {
+          await ctx.resume()
+        }
+        const source = ctx.createMediaStreamSource(stream)
+        const analyser = ctx.createAnalyser()
+        analyser.fftSize = 256
+        analyser.smoothingTimeConstant = 0.65
+        const silentGain = ctx.createGain()
+        silentGain.gain.value = 0
+        source.connect(analyser)
+        analyser.connect(silentGain)
+        silentGain.connect(ctx.destination)
+        const timeBuf = new Float32Array(analyser.fftSize)
+        const freqBuf = new Uint8Array(analyser.frequencyBinCount)
+        const tick = () => {
+          analyser.getFloatTimeDomainData(timeBuf)
+          analyser.getByteFrequencyData(freqBuf)
+          let sum = 0
+          let peak = 0
+          for (let i = 0; i < timeBuf.length; i++) {
+            const sample = Math.abs(timeBuf[i])
+            if (sample > peak) peak = sample
+            sum += sample * sample
+          }
+          const rms = Math.sqrt(sum / timeBuf.length)
+          const level = Math.min(
+            100,
+            Math.round(Math.max(rms * 420, peak * 180))
+          )
+
+          const bandOffsets = [1, 2, 4, 6, 9, 13, 18, 24, 32]
+          const nextBars = bandOffsets.map((bin, idx) => {
+            const freqVal = (freqBuf[bin] ?? 0) / 255
+            const centerWeight = 1 - Math.abs(idx - 4) * 0.1
+            const heightPct = Math.max(
+              10,
+              Math.min(
+                100,
+                Math.round(
+                  Math.max(freqVal * 115, (level / 100) * 95 * centerWeight)
+                )
+              )
+            )
+            return heightPct
+          })
+          setMicBars(nextBars)
+          levelRafRef.current = requestAnimationFrame(tick)
+        }
+        levelRafRef.current = requestAnimationFrame(tick)
+      } catch {
+        // Optional live meter unavailable
+      }
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data)
+      }
+      recorder.onstop = () => {
+        stopMicMeter()
+        stream.getTracks().forEach((tr) => tr.stop())
+        const mimeType = recorder.mimeType || preferredMime || "audio/webm"
+        const blob = new Blob(chunksRef.current, { type: mimeType })
+        const ext = mimeType.includes("mp4") ? "m4a" : "webm"
+        const dur = Math.min(
+          VOICE_MAX_SECONDS,
+          Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+        )
+        void persistAudioBlob(blob, `voice-sample-${dur}s.${ext}`, dur)
+      }
+      recorder.start(250)
+      setRecording(true)
+      setElapsedSec(0)
+      timerRef.current = window.setInterval(() => {
+        const secs = (Date.now() - startedAt) / 1000
+        if (secs >= VOICE_MAX_SECONDS) {
+          setElapsedSec(VOICE_MAX_SECONDS)
+          stopRecording()
+        } else {
+          setElapsedSec(secs)
+        }
+      }, 100)
+    } catch {
+      setMicError(
+        t(
+          "麦克风权限被拒绝或设备不可用，您可直接上传本地录音文件替代。",
+          "Microphone access was denied or unavailable. Upload an audio file instead."
+        )
+      )
+      setInputMode("upload")
+    }
+  }
+
+  async function handleAudioUpload(files: File[]) {
+    const file = files[0]
+    if (!file) return
+    if (file.size > VOICE_MAX_BYTES) {
+      toast.error(t("音频文件必须小于 20 MB。", "Audio file must be under 20 MB."))
+      return
+    }
+    const duration = await probeAudioDuration(file)
+    if (duration !== null && duration > VOICE_MAX_SECONDS + 0.5) {
+      toast.error(
+        t(
+          `当前音频约 ${Math.ceil(duration)} 秒，超过 15 秒上限，请重新上传不超过 15 秒的录音。`,
+          `This clip is ${Math.ceil(duration)}s (max 15s). Please upload a clip up to 15 seconds.`
+        )
+      )
+      return
+    }
+    await persistAudioBlob(
+      file,
+      file.name,
+      duration ? Math.round(duration) : undefined
+    )
+  }
+
+  useEffect(() => {
+    const fileId = materials.voice?.fileId
+    if (
+      !fileId ||
+      isDirectMediaUrl(fileId) ||
+      localObjectUrlRef.current?.fileId === fileId
+    ) {
+      return
+    }
+    let cancelled = false
+    let revoke: (() => void) | undefined
+    void resolveFileSource(fileId).then((resolved) => {
+      if (cancelled) {
+        resolved?.revoke?.()
+        return
+      }
+      if (resolved?.url) {
+        revoke = resolved.revoke
+        setResolvedAudio({ fileId, url: resolved.url })
+      }
+    })
+    return () => {
+      cancelled = true
+      revoke?.()
+    }
+  }, [materials.voice?.fileId])
+
+  const activeScript = V6_VOICE_READING_SCRIPTS[scriptLang]
+  const currentVoiceFileId = materials.voice?.fileId
+  const playableSrc = !currentVoiceFileId
+    ? null
+    : localAudio?.fileId === currentVoiceFileId
+      ? localAudio.url
+      : isDirectMediaUrl(currentVoiceFileId)
+        ? currentVoiceFileId
+        : resolvedAudio?.fileId === currentVoiceFileId
+          ? resolvedAudio.url
+          : null
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("录制或上传您的声音样本。", "Let's capture your voice.")}
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "我们将使用这段声音样本克隆还原您自然真实的音色与语调。",
+            "We'll use your voice sample to help your digital avatar sound like you."
+          )}
+        </p>
+      </div>
+
+      {/* Trilingual Verbatim Reading Scripts using official spring-animated shadcn Tabs */}
+      <Card>
+        <CardHeader className="border-b">
+          <CardTitle className="text-sm">
+            {t("朗读示范文案（任选一种语言即可）", "Reading script (pick any one language)")}
+          </CardTitle>
+          <CardAction>
+            <Tabs
+              value={scriptLang}
+              onValueChange={(v) => setScriptLang(v as "zh-CN" | "en" | "es")}
+            >
+              <TabsList>
+                <TabsTrigger value="zh-CN" className="text-xs">
+                  {V6_VOICE_READING_SCRIPTS["zh-CN"].label}
+                </TabsTrigger>
+                <TabsTrigger value="en" className="text-xs">
+                  {V6_VOICE_READING_SCRIPTS.en.label}
+                </TabsTrigger>
+                <TabsTrigger value="es" className="text-xs">
+                  {V6_VOICE_READING_SCRIPTS.es.label}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </CardAction>
+          <CardDescription className="text-xs">
+            Up to 15 seconds. If the full script takes longer, read one or two
+            complete sentences at your natural pace.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="rounded-lg border bg-background px-4 py-3.5">
+            <p className="text-base leading-relaxed text-foreground">
+              {activeScript.text}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              {t(
+                "仅用于声音采集参考，不会作为正式视频口播台词使用；无需录制三种语言。",
+                "Voice sample reference only — never used as your video script."
+              )}
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                void navigator.clipboard?.writeText(activeScript.text)
+                toast.success(t("已复制示范文案", "Script copied"))
+              }}
+            >
+              <Copy data-icon="inline-start" aria-hidden="true" />
+              {t("复制文案", "Copy")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="flex flex-col gap-4">
+          <Tabs
+            value={inputMode}
+            onValueChange={(v) => setInputMode(v as "record" | "upload")}
+          >
+            <TabsList className="w-full">
+              <TabsTrigger value="record" className="flex-1">
+                <Mic aria-hidden="true" />
+                {t("网页麦克风录音", "Record My Voice")}
+              </TabsTrigger>
+              <TabsTrigger value="upload" className="flex-1">
+                <Upload aria-hidden="true" />
+                {t("上传音频文件", "Upload Audio")}
+              </TabsTrigger>
+            </TabsList>
+
+            {micError && (
+              <Alert className="mt-3">
+                <AlertCircle aria-hidden="true" />
+                <AlertDescription>{micError}</AlertDescription>
+              </Alert>
+            )}
+
+            <TabsContent value="record" className="pt-3">
+              <div className="flex h-[212px] flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/30 px-6 text-center">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-2xl font-semibold tabular-nums">
+                    {elapsedSec.toFixed(1)}s{" "}
+                    <span className="text-sm font-normal text-muted-foreground">
+                      / 15.0s
+                    </span>
+                  </span>
+                  {recording && (
+                    <div
+                      aria-label={t("实时麦克风信号", "Live microphone signal")}
+                      className="flex h-6 items-center gap-0.5"
+                    >
+                      {micBars.map((pct, idx) => (
+                        <span
+                          key={idx}
+                          className="w-1 rounded-full bg-emerald-600 transition-[height] duration-75"
+                          style={{
+                            height: `${Math.max(20, pct)}%`,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <Progress
+                  value={Math.min(100, (elapsedSec / VOICE_MAX_SECONDS) * 100)}
+                  className="max-w-xs"
+                />
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    type="button"
+                    variant={recording ? "destructive" : "default"}
+                    onClick={
+                      recording ? stopRecording : () => void startRecording()
+                    }
+                    disabled={!recording && uploading}
+                  >
+                    <AppMorphIcon
+                      icon={
+                        recording
+                          ? v6VoiceRecordMorphIcons.active
+                          : v6VoiceRecordMorphIcons.idle
+                      }
+                      spring={navMorphSpring}
+                      size={15}
+                      className="size-4"
+                    />
+                    {recording
+                      ? t("停止录音", "Stop Recording")
+                      : materials.voice
+                        ? t("重新录制（最多 15 秒）", "Re-record (up to 15s)")
+                        : t("开始录音（最多 15 秒）", "Start Recording (up to 15s)")}
+                  </Button>
+
+                  {micDevices.length > 1 && !recording && (
+                    <Select
+                      value={selectedMicId}
+                      onValueChange={setSelectedMicId}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="max-w-[220px] bg-card text-xs"
+                        aria-label={t("选择麦克风设备", "Select microphone")}
+                      >
+                        <SelectValue
+                          placeholder={t("默认麦克风", "Default mic")}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {micDevices.map((dev) => (
+                            <SelectItem
+                              key={dev.deviceId}
+                              value={dev.deviceId}
+                              className="text-xs"
+                            >
+                              {dev.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
+                {activeMicLabel && (
+                  <span className="max-w-full truncate text-[11px] text-muted-foreground">
+                    {t(`当前输入设备：${activeMicLabel}`, `Input: ${activeMicLabel}`)}
+                  </span>
+                )}
+              </div>
+            </TabsContent>
+
+            <TabsContent value="upload" className="pt-3">
+              <FileUpload
+                accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/m4a,audio/webm,audio/*"
+                maxSize={VOICE_MAX_BYTES}
+                maxFiles={1}
+                disabled={uploading}
+                onAccept={(files) => void handleAudioUpload(files)}
+                onFileReject={(file, message) => {
+                  toast.error(`${file.name}: ${message}`)
+                }}
+              >
+                <FileUploadDropzone className="flex h-[212px] flex-col items-center justify-center gap-3 rounded-lg border border-dashed bg-muted/30 px-6 text-center">
+                  <FileAudio className="size-7 text-muted-foreground" />
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-sm font-medium">
+                      {t(
+                        "拖拽或上传 MP3 / WAV / M4A / WebM 录音",
+                        "Drop or upload MP3, WAV, M4A, or WebM"
+                      )}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {t(
+                        "最长 15 秒，文件小于 20 MB。",
+                        "Up to 15 seconds, under 20 MB."
+                      )}
+                    </span>
+                  </div>
+                  <FileUploadTrigger asChild>
+                    <Button type="button" disabled={uploading}>
+                      <Upload data-icon="inline-start" aria-hidden="true" />
+                      {uploading
+                        ? t("上传中…", "Uploading…")
+                        : t("选择音频文件", "Choose Audio File")}
+                    </Button>
+                  </FileUploadTrigger>
+                </FileUploadDropzone>
+              </FileUpload>
+            </TabsContent>
+          </Tabs>
+
+          <AnimatePresence initial={false}>
+            {materials.voice && (
+              <motion.div
+                key="v6-voice-preview-card"
+                initial={{ opacity: 0, height: 0, y: -6 }}
+                animate={{ opacity: 1, height: "auto", y: 0 }}
+                exit={{ opacity: 0, height: 0, y: -6 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium">
+                      <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+                      <span className="truncate">{materials.voice.name}</span>
+                      {materials.voice.durationSec ? (
+                        <Badge
+                          variant="outline"
+                          className="font-mono text-[11px]"
+                        >
+                          {materials.voice.durationSec}s
+                        </Badge>
+                      ) : null}
+                      {materials.voice.size ? (
+                        <span className="font-mono text-[11px] font-normal text-muted-foreground">
+                          {formatFileSizeLabel(materials.voice.size)}
+                        </span>
+                      ) : null}
+                      {audioCheck?.fileId === materials.voice.fileId && (
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[11px]",
+                            audioCheck.hasSound
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : "border-amber-200 bg-amber-50 text-amber-800"
+                          )}
+                        >
+                          {audioCheck.hasSound
+                            ? t("已检测到人声", "Voice detected")
+                            : t("音频为静音", "Silent audio")}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {playableSrc && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() =>
+                            downloadFile(playableSrc, materials.voice!.name)
+                          }
+                        >
+                          <Download
+                            data-icon="inline-start"
+                            aria-hidden="true"
+                          />
+                          {t("下载", "Download")}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          onChange({ ...materials, voice: null })
+                          window.setTimeout(() => {
+                            if (localObjectUrlRef.current) {
+                              URL.revokeObjectURL(localObjectUrlRef.current.url)
+                              localObjectUrlRef.current = null
+                            }
+                            setLocalAudio(null)
+                            setResolvedAudio(null)
+                            setAudioCheck(null)
+                          }, 260)
+                        }}
+                      >
+                        <Trash2 data-icon="inline-start" aria-hidden="true" />
+                        {t("移除", "Remove")}
+                      </Button>
+                    </div>
+                  </div>
+                  {audioCheck?.fileId === materials.voice.fileId &&
+                    !audioCheck.hasSound && (
+                      <p className="text-xs text-amber-800">
+                        {t(
+                          "这段音频文件内容几乎为静音。请检查 Windows 麦克风权限/输入音量，或在上方切换其他麦克风设备后重录。",
+                          "The recorded/uploaded audio file contains near-zero sound. Check your OS microphone input or switch devices above."
+                        )}
+                      </p>
+                    )}
+                  {playableSrc && (
+                    <MediaPlayer
+                      key={playableSrc}
+                      label={materials.voice.name}
+                      autoHide={false}
+                      className="overflow-hidden rounded-lg bg-brand-navy px-3 py-2 text-white"
+                    >
+                      <MediaPlayerAudio
+                        className="sr-only"
+                        src={playableSrc}
+                        preload="auto"
+                        playsInline
+                        onLoadedMetadata={(e) => {
+                          e.currentTarget.muted = false
+                          e.currentTarget.volume = 1
+                        }}
+                      />
+                      <MediaPlayerControls className="static relative inset-auto flex w-full items-center gap-2 p-0">
+                        <MediaPlayerPlay
+                          aria-label={t("播放或暂停", "Play or pause")}
+                        />
+                        <MediaPlayerSeek />
+                        <MediaPlayerTime
+                          variant="progress"
+                          className="shrink-0 font-mono text-xs tabular-nums"
+                        />
+                        <MediaPlayerVolume />
+                      </MediaPlayerControls>
+                    </MediaPlayer>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function FileImagePreviewPopover({
+  file,
+  previewUrl,
+  title,
+  showDarkVariant = false,
+}: {
+  file: File
+  previewUrl?: string
+  title: string
+  showDarkVariant?: boolean
+}) {
+  const { t } = usePortal()
+  const [open, setOpen] = useState(false)
+  const [blobUrl, setBlobUrl] = useState<string | null>(null)
+  const blobUrlRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current)
+        blobUrlRef.current = null
+      }
+    }
+  }, [])
+
+  const isImage =
+    file.type.startsWith("image/") ||
+    /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name)
+  const canPreview = isImage && (Boolean(previewUrl) || file.size > 0)
+  if (!canPreview) return null
+
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen)
+    if (nextOpen && !previewUrl && file.size > 0 && !blobUrlRef.current) {
+      const url = URL.createObjectURL(file)
+      blobUrlRef.current = url
+      setBlobUrl(url)
+    } else if (!nextOpen && blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current)
+      blobUrlRef.current = null
+      setBlobUrl(null)
+    }
+  }
+
+  const src = previewUrl || blobUrl
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          aria-label={t("预览图片", "Preview image")}
+        >
+          <Eye aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 p-2.5">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs font-medium text-foreground">
+              {title}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+              {formatFileSizeLabel(file.size)}
+            </span>
+          </div>
+          {src ? (
+            showDarkVariant ? (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex h-24 items-center justify-center rounded-lg border bg-card p-2.5">
+                  <img
+                    src={src}
+                    alt={title}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+                <div className="flex h-24 items-center justify-center rounded-lg border bg-foreground p-2.5">
+                  <img
+                    src={src}
+                    alt={title}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex max-h-64 items-center justify-center overflow-hidden rounded-lg border bg-muted/30 p-1.5">
+                <img
+                  src={src}
+                  alt={title}
+                  className="max-h-60 w-auto max-w-full rounded object-contain"
+                />
+              </div>
+            )
+          ) : (
+            <Skeleton className="h-32 w-full rounded-lg" />
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function V6AuxiliaryFilesField({
+  projectId,
+  files: persistedFiles,
+  onChange,
+}: {
+  projectId: string
+  files: UploadedMediaRef[]
+  onChange: (next: UploadedMediaRef[]) => void
+}) {
+  const { t } = usePortal()
+  const [entries, setEntries] = useState<UploadSlotEntry[]>(() =>
+    buildInitialPhotoEntries(persistedFiles)
+  )
+  const entriesRef = useRef<UploadSlotEntry[]>(entries)
+  useEffect(() => {
+    entriesRef.current = entries
+  }, [entries])
+
+  useEffect(() => {
+    let cancelled = false
+    async function syncFromPersisted() {
+      const current = entriesRef.current
+      const persistedKeys = new Set(persistedFiles.map(photoCacheKey))
+      const missing = persistedFiles.filter(
+        (p) =>
+          !current.some(
+            (e) => e.ref?.fileId === p.fileId && e.ref?.name === p.name
+          )
+      )
+      const hydrated =
+        missing.length > 0
+          ? await Promise.all(
+              missing.map((ref) =>
+                hydrateMediaRefEntry(
+                  ref,
+                  ref.contentType || "application/octet-stream"
+                )
+              )
+            )
+          : []
+      if (cancelled) return
+      setEntries((prev) => {
+        const kept = prev.filter(
+          (e) => !e.ref || persistedKeys.has(photoCacheKey(e.ref))
+        )
+        const dedupedNew = hydrated.filter(
+          (h) =>
+            !kept.some(
+              (e) =>
+                e.ref?.fileId === h.ref?.fileId && e.ref?.name === h.ref?.name
+            )
+        )
+        if (dedupedNew.length === 0 && kept.length === prev.length) {
+          return prev
+        }
+        return [...kept, ...dedupedNew]
+      })
+    }
+    void syncFromPersisted()
+    return () => {
+      cancelled = true
+    }
+  }, [persistedFiles])
+
+  const fileList = useMemo(() => entries.map((e) => e.file), [entries])
+
+  function handleValueChange(nextFiles: File[]) {
+    const nextSet = new Set(nextFiles)
+    const removed = entriesRef.current.filter((e) => !nextSet.has(e.file))
+    if (removed.length > 0) {
+      const removedKeys = new Set(
+        removed
+          .map((item) => (item.ref ? photoCacheKey(item.ref) : null))
+          .filter((k): k is string => Boolean(k))
+      )
+      if (removedKeys.size > 0) {
+        onChange(
+          persistedFiles.filter((ref) => !removedKeys.has(photoCacheKey(ref)))
+        )
+      }
+    }
+    setEntries((prev) => {
+      const kept = prev.filter((e) => nextSet.has(e.file))
+      const keptFiles = new Set(kept.map((e) => e.file))
+      const added: UploadSlotEntry[] = nextFiles
+        .filter((f) => !keptFiles.has(f))
+        .map((file) => ({ file, uploading: true }))
+      if (added.length === 0 && kept.length === prev.length) {
+        return prev
+      }
+      return [...kept, ...added]
+    })
+  }
+
+  async function handleUpload(
+    acceptedFiles: File[],
+    options: {
+      onProgress: (file: File, progress: number) => void
+      onSuccess: (file: File) => void
+      onError: (file: File, error: Error) => void
+    }
+  ) {
+    if (acceptedFiles.length === 0) return
+    const uploadedRefs: UploadedMediaRef[] = []
+    const refByFile = new Map<File, UploadedMediaRef>()
+
+    try {
+      const remote = await uploadProjectFiles(
+        projectId,
+        "auxiliary",
+        acceptedFiles,
+        {
+          onProgress: (percent) => {
+            acceptedFiles.forEach((f) => options.onProgress(f, percent))
+          },
+        }
+      )
+      acceptedFiles.forEach((file, idx) => {
+        const item = remote[idx]
+        if (!item) return
+        const ref: UploadedMediaRef = {
+          fileId: item.fileId,
+          name: item.name,
+          contentType: item.type || file.type,
+          size: item.size || file.size,
+          uploadedAt: new Date().toISOString(),
+        }
+        uploadedRefs.push(ref)
+        refByFile.set(file, ref)
+      })
+    } catch {
+      for (const file of acceptedFiles) {
+        try {
+          const fallbackId = file.type.startsWith("image/")
+            ? await readAsDataUrl(file)
+            : `local-aux-${Date.now()}-${file.name}`
+          const ref: UploadedMediaRef = {
+            fileId: fallbackId,
+            name: file.name,
+            contentType: file.type,
+            size: file.size,
+            uploadedAt: new Date().toISOString(),
+          }
+          uploadedRefs.push(ref)
+          refByFile.set(file, ref)
+        } catch {
+          options.onError(file, new Error("Upload failed"))
+        }
+      }
+    }
+
+    setEntries((prev) =>
+      prev.map((entry) => {
+        const ref = refByFile.get(entry.file)
+        if (!ref) return entry
+        const nextEntry: UploadSlotEntry = { ...entry, ref, uploading: false }
+        hydratedPhotoEntryCache.set(photoCacheKey(ref), nextEntry)
+        return nextEntry
+      })
+    )
+
+    refByFile.forEach((_ref, file) => {
+      options.onSuccess(file)
+    })
+
+    if (uploadedRefs.length > 0) {
+      onChange([...persistedFiles, ...uploadedRefs])
+      toast.success(t("辅助视觉素材已添加", "Auxiliary files added"))
+    }
+  }
+
+  return (
+    <FileUpload
+      value={fileList}
+      onValueChange={handleValueChange}
+      onUpload={handleUpload}
+      multiple
+      maxFiles={8}
+      maxSize={VOICE_MAX_BYTES}
+      accept="image/*,video/mp4,.pdf"
+      onFileReject={(file, message) => {
+        toast.error(`${file.name}: ${message}`)
+      }}
+      className="gap-2"
+    >
+      <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-left">
+        <span className="truncate text-xs text-muted-foreground">
+          {t("拖入或选择产品图 / 场地资料", "Drop or browse visuals / PDF")}
+        </span>
+        <FileUploadTrigger asChild>
+          <Button type="button" size="xs" variant="outline">
+            <Upload data-icon="inline-start" aria-hidden="true" />
+            {t("上传", "Upload")}
+          </Button>
+        </FileUploadTrigger>
+      </FileUploadDropzone>
+
+      {entries.length === 0 && persistedFiles.length > 0 ? (
+        <Skeleton className="h-14 w-full rounded-lg" />
+      ) : (
+        <FileUploadList className="gap-1.5">
+          {entries.map((entry, index) => (
+            <FileUploadItem
+              key={
+                entry.ref
+                  ? `${entry.ref.fileId.slice(0, 24)}-${entry.ref.name}-${index}`
+                  : `${entry.file.name}-${entry.file.lastModified}-${index}`
+              }
+              value={entry.file}
+              className="gap-2 bg-card p-1.5"
+            >
+              <FileUploadItemPreview
+                className="size-10 rounded-md bg-muted/40"
+                render={(file, fallback) => {
+                  if (entry.previewUrl && file.type.startsWith("image/")) {
+                    return (
+                      <img
+                        src={entry.previewUrl}
+                        alt={file.name}
+                        className="size-full object-cover"
+                      />
+                    )
+                  }
+                  return fallback()
+                }}
+              >
+                {entry.uploading && <FileUploadItemProgress variant="fill" />}
+              </FileUploadItemPreview>
+
+              <FileUploadItemMetadata size="sm">
+                <span className="truncate text-xs font-medium text-foreground">
+                  {entry.file.name}
+                </span>
+                <span className="truncate text-[11px] text-muted-foreground">
+                  {formatFileSizeLabel(
+                    entry.file.size || entry.ref?.size || 0
+                  ) || t("已上传", "Uploaded")}
+                </span>
+              </FileUploadItemMetadata>
+
+              <div className="flex shrink-0 items-center gap-0.5">
+                <FileImagePreviewPopover
+                  file={entry.file}
+                  previewUrl={entry.previewUrl}
+                  title={entry.file.name}
+                />
+                <FileUploadItemDelete asChild>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={t("移除文件", "Remove file")}
+                  >
+                    <X aria-hidden="true" />
+                  </Button>
+                </FileUploadItemDelete>
+              </div>
+            </FileUploadItem>
+          ))}
+        </FileUploadList>
+      )}
+    </FileUpload>
+  )
+}
+
+function V6BrandLogoUpload({
+  projectId,
+  logoFileId,
+  logoFileName,
+  previewUrl,
+  onUploaded,
+  onRemove,
+}: {
+  projectId: string
+  logoFileId: string | null | undefined
+  logoFileName: string | null | undefined
+  previewUrl: string | null
+  onUploaded: (next: {
+    fileId: string
+    fileName: string
+    localUrl: string
+  }) => void
+  onRemove: () => void
+}) {
+  const { t } = usePortal()
+  const [entry, setEntry] = useState<UploadSlotEntry | null>(() => {
+    if (!logoFileId || !logoFileName) return null
+    const ref: UploadedMediaRef = {
+      fileId: logoFileId,
+      name: logoFileName,
+      contentType: "image/png",
+      size: 0,
+      uploadedAt: "",
+    }
+    const cached = hydratedPhotoEntryCache.get(photoCacheKey(ref))
+    if (cached) return cached
+    return {
+      file: new File([], logoFileName, { type: "image/png" }),
+      ref,
+      previewUrl: previewUrl ?? undefined,
+    }
+  })
+
+  const syncedFiles = useMemo(() => {
+    if (entry?.uploading) {
+      return [entry.file]
+    }
+    if (!logoFileId || !logoFileName) return []
+    if (entry && entry.ref?.fileId === logoFileId) {
+      return [entry.file]
+    }
+    return [new File([], logoFileName, { type: "image/png" })]
+  }, [entry, logoFileId, logoFileName])
+
+  const activeFile = syncedFiles[0] ?? null
+  const displayLogoName = entry?.uploading
+    ? entry.file.name
+    : (logoFileName ?? activeFile?.name ?? "")
+  const resolvedPreview =
+    previewUrl ||
+    (entry && logoFileId && entry.ref?.fileId === logoFileId
+      ? entry.previewUrl
+      : undefined)
+
+  function handleValueChange(nextFiles: File[]) {
+    if (nextFiles.length === 0) {
+      setEntry(null)
+      onRemove()
+      return
+    }
+    const newest = nextFiles[nextFiles.length - 1]
+    if (entry?.file === newest) return
+    setEntry({ file: newest, uploading: true })
+  }
+
+  async function handleUpload(
+    acceptedFiles: File[],
+    options: {
+      onProgress: (file: File, progress: number) => void
+      onSuccess: (file: File) => void
+      onError: (file: File, error: Error) => void
+    }
+  ) {
+    const file = acceptedFiles[acceptedFiles.length - 1]
+    if (!file) return
+    try {
+      const localUrl = await readAsDataUrl(file)
+      let fileId = localUrl
+      try {
+        const remote = await uploadProjectFiles(
+          projectId,
+          "branding",
+          [file],
+          {
+            onProgress: (percent) => options.onProgress(file, percent),
+          }
+        )
+        fileId = remote[0].fileId
+      } catch {
+        fileId = localUrl
+      }
+      const ref: UploadedMediaRef = {
+        fileId,
+        name: file.name,
+        contentType: file.type || "image/png",
+        size: file.size,
+        uploadedAt: new Date().toISOString(),
+      }
+      const nextEntry: UploadSlotEntry = {
+        file,
+        ref,
+        previewUrl: localUrl,
+        uploading: false,
+      }
+      hydratedPhotoEntryCache.set(photoCacheKey(ref), nextEntry)
+      setEntry(nextEntry)
+      options.onSuccess(file)
+      onUploaded({ fileId, fileName: file.name, localUrl })
+      toast.success(t("品牌 Logo 已上传", "Brand logo uploaded"))
+    } catch {
+      options.onError(file, new Error("Upload failed"))
+      toast.error(t("Logo 上传失败，请重试", "Logo upload failed"))
+    }
+  }
+
+  return (
+    <FileUpload
+      value={syncedFiles}
+      onValueChange={handleValueChange}
+      onUpload={handleUpload}
+      accept="image/png,image/svg+xml,image/webp,image/jpeg"
+      maxSize={10 * 1024 * 1024}
+      onFileReject={(file, message) => {
+        toast.error(`${file.name}: ${message}`)
+      }}
+      className="gap-2"
+    >
+      {activeFile && displayLogoName && (
+        <FileUploadList>
+          <FileUploadItem value={activeFile} className="gap-2.5 bg-card p-2">
+            <FileUploadItemPreview
+              className="size-11 rounded-md bg-muted/30 p-1"
+              render={(file, fallback) => {
+                if (resolvedPreview) {
+                  return (
+                    <img
+                      src={resolvedPreview}
+                      alt={file.name}
+                      className="size-full object-contain"
+                    />
+                  )
+                }
+                if (file.size > 0 && file.type.startsWith("image/")) {
+                  return fallback()
+                }
+                return (
+                  <ImagePlus
+                    className="size-4 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                )
+              }}
+            >
+              {entry?.uploading && <FileUploadItemProgress variant="fill" />}
+            </FileUploadItemPreview>
+
+            <FileUploadItemMetadata size="sm">
+              <span className="truncate text-xs font-medium text-foreground">
+                {displayLogoName}
+              </span>
+              <span className="truncate text-[11px] text-muted-foreground">
+                {formatFileSizeLabel(activeFile.size) ||
+                  t("已上传 · 点击右侧预览", "Uploaded · preview")}
+              </span>
+            </FileUploadItemMetadata>
+
+            <div className="flex shrink-0 items-center gap-0.5">
+              <FileImagePreviewPopover
+                file={activeFile}
+                previewUrl={resolvedPreview}
+                title={displayLogoName}
+                showDarkVariant
+              />
+              <FileUploadItemDelete asChild>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={t("移除 Logo", "Remove logo")}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </FileUploadItemDelete>
+            </div>
+          </FileUploadItem>
+        </FileUploadList>
+      )}
+
+      <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2">
+        <span className="truncate text-xs text-muted-foreground">
+          {t("PNG / SVG / WebP（透明底更佳）", "PNG / SVG / WebP")}
+        </span>
+        <FileUploadTrigger asChild>
+          <Button type="button" size="xs" variant="outline">
+            <Upload data-icon="inline-start" aria-hidden="true" />
+            {logoFileName
+              ? t("更换 Logo", "Replace")
+              : t("上传 Logo", "Upload Logo")}
+          </Button>
+        </FileUploadTrigger>
+      </FileUploadDropzone>
+    </FileUpload>
+  )
+}
+
+// ============================================================================
+// Step 5 — Your Video (Content, Language & Specs)
+// ============================================================================
+export function StepVideoContent({
+  projectId,
+  entitlementType,
+  videoStyle,
+  entitlementSummary,
+  industry,
+  title,
+  contentSpec,
+  onTitleChange,
+  onChange,
+  onEditStyle,
+  error,
+}: {
+  projectId: string
+  entitlementType: "presenter" | "cinematic" | "trial"
+  videoStyle: "presenter" | "cinematic"
+  entitlementSummary: EntitlementSummaryMap
+  industry: string
+  title: string
+  contentSpec: ProjectContentSpec
+  onTitleChange: (nextTitle: string) => void
+  onChange: (next: ProjectContentSpec) => void
+  onEditStyle: () => void
+  error?: string
+}) {
+  const { t, zh } = usePortal()
+  const [dateOpen, setDateOpen] = useState(false)
+
+  const parsedTargetDate = useMemo(() => {
+    const raw = contentSpec.targetPublishDate
+    if (!raw) return undefined
+    const [y, m, d] = raw.split("-").map(Number)
+    if (!y || !m || !d) return undefined
+    return new Date(y, m - 1, d)
+  }, [contentSpec.targetPublishDate])
+
+  const matchingPool = entitlementSummary[entitlementType]
+  const profScriptCredits = entitlementSummary.script_professional.available
+  const creativeScriptCredits = entitlementSummary.script_creative.available
+
+  const estimatedSeconds = useMemo(() => {
+    const text = contentSpec.scriptText.trim()
+    if (!text) return 0
+    const cjk = (text.match(/[\u4e00-\u9fff]/g) || []).length
+    const words = text
+      .replace(/[\u4e00-\u9fff]/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length
+    return Math.round(cjk / 3.8 + words / 2.4)
+  }, [contentSpec.scriptText])
+
+  const extraBlocks = computeExtraRuntimeBlocks(contentSpec.durationSeconds)
+  const extraTimeFee = extraBlocks * 15
+
+  const suggestedTopics = useMemo(() => {
+    const matched = V6_ACADEMY_PRESETS.filter((tp) => tp.industryId === industry)
+    return matched.length >= 2 ? matched : V6_ACADEMY_PRESETS.slice(0, 4)
+  }, [industry])
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Item variant="outline" size="sm" className="bg-card">
+        <ItemContent>
+          <ItemTitle>
+            <Badge variant="secondary">
+              {entitlementType === "trial"
+                ? t("尝鲜体验 · 标准版", "Trial · AI Presenter")
+                : videoStyle === "cinematic"
+                  ? "AI Cinematic"
+                  : "AI Presenter"}
+            </Badge>
+            <span className="text-xs font-normal text-muted-foreground">
+              {t(
+                `可用余额：${matchingPool.available} 条`,
+                `Available balance: ${matchingPool.available}`
+              )}
+            </span>
+          </ItemTitle>
+        </ItemContent>
+        <ItemActions>
+          <Button type="button" size="xs" variant="ghost" onClick={onEditStyle}>
+            <Edit3 data-icon="inline-start" aria-hidden="true" />
+            {t("修改类型", "Edit")}
+          </Button>
+        </ItemActions>
+      </Item>
+
+      <div className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("这条视频您想讲述什么内容？", "What would you like to create?")}
+        </h1>
+      </div>
+
+      <Card size="sm">
+        <CardContent>
+          <Field data-invalid={Boolean(error && !title.trim()) || undefined}>
+            <FieldLabel htmlFor="v6-project-title">
+              {t("视频项目名称", "Video title")} *
+            </FieldLabel>
+            <InputGroup>
+              <InputGroupAddon>
+                <Film aria-hidden="true" />
+              </InputGroupAddon>
+              <InputGroupInput
+                id="v6-project-title"
+                value={title}
+                aria-invalid={Boolean(error && !title.trim())}
+                onChange={(e) => onTitleChange(e.target.value)}
+                placeholder={t(
+                  "例如：2026 年底税务检查 3 个要点",
+                  "e.g. 3 Year-End Tax Checks for Founders"
+                )}
+              />
+              {title.length > 0 && (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("清空名称", "Clear title")}
+                    onClick={() => onTitleChange("")}
+                  >
+                    <X aria-hidden="true" />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+          </Field>
+        </CardContent>
+      </Card>
+
+      <LayoutGroup id="v6-content-mode-selection">
+        <div
+          role="radiogroup"
+          aria-label={t("内容来源模式", "Content entry mode")}
+          className="grid grid-cols-1 gap-3 md:grid-cols-3"
+        >
+          {(
+            [
+              {
+                id: "own_script" as const,
+                titleZh: "我已有现成台词",
+                titleEn: "I have my own script",
+                descZh: "粘贴准确台词，不擅自改写；可选免费润色。",
+                descEn: "Paste your script. Optional free polish.",
+              },
+              {
+                id: "help_write" as const,
+                titleZh: "我有想法，帮我写稿",
+                titleEn: "Help me write it",
+                descZh: "提供要点，团队定制撰写并由您确认台词。",
+                descEn: "Share talking points for studio scriptwriting.",
+              },
+              {
+                id: "find_topic" as const,
+                titleZh: "从灵感库挑选选题",
+                titleEn: "Help me find a topic",
+                descZh: "挑选预设行业选题并自由微调大纲。",
+                descEn: "Start from a preset topic and customize it.",
+              },
+            ] as const
+          ).map((mode) => {
+            const active = contentSpec.entryMode === mode.id
+            const morphPair = v6ContentModeMorphIcons[mode.id]
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() =>
+                  onChange({
+                    ...contentSpec,
+                    entryMode: mode.id,
+                    scriptOption:
+                      mode.id === "own_script"
+                        ? "supplied"
+                        : contentSpec.scriptOption === "supplied"
+                          ? "professional"
+                          : contentSpec.scriptOption,
+                  })
+                }
+                className={cn(
+                  "relative flex min-w-0 cursor-pointer flex-col rounded-xl border p-4 text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                  active
+                    ? "z-10 border-transparent bg-card"
+                    : "z-0 border-border bg-card hover:border-foreground/25 hover:bg-accent/25"
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="v6-content-mode-active"
+                    layoutDependency={contentSpec.entryMode}
+                    aria-hidden="true"
+                    transition={v6SpringTransition}
+                    className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
+                  />
+                )}
+                <div className="relative z-10 flex flex-col gap-1.5">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    <AppMorphIcon
+                      icon={active ? morphPair.active : morphPair.idle}
+                      spring={navMorphSpring}
+                      size={16}
+                      strokeWidth={active ? 2.1 : 1.85}
+                      className="size-4 shrink-0"
+                    />
+                    {t(mode.titleZh, mode.titleEn)}
+                  </span>
+                  <span className="text-xs leading-relaxed text-muted-foreground">
+                    {t(mode.descZh, mode.descEn)}
+                  </span>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      </LayoutGroup>
+
+      <Card>
+        <SmoothHeight>
+          <CardContent>
+            <FieldGroup>
+              {contentSpec.entryMode === "own_script" && (
+                <>
+                  <Field
+                    data-invalid={
+                      Boolean(error && !contentSpec.scriptText.trim()) ||
+                      undefined
+                    }
+                  >
+                    <FieldLabel htmlFor="v6-own-script">
+                      {t("口播台词原文", "Your script")} *
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupTextarea
+                        id="v6-own-script"
+                        rows={5}
+                        aria-invalid={Boolean(
+                          error && !contentSpec.scriptText.trim()
+                        )}
+                        value={contentSpec.scriptText}
+                        onChange={(e) =>
+                          onChange({
+                            ...contentSpec,
+                            scriptText: e.target.value,
+                          })
+                        }
+                        placeholder={t(
+                          "粘贴您的完整台词，系统不会删减您的内容来强行凑时长。",
+                          "Paste your exact script. We never trim your words without approval."
+                        )}
+                      />
+                      <InputGroupAddon
+                        align="block-end"
+                        className="justify-between border-t border-border/50 py-1.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <InputGroupText className="font-mono text-[11px]">
+                            {t(
+                              `${contentSpec.scriptText.length} 字`,
+                              `${contentSpec.scriptText.length} chars`
+                            )}
+                          </InputGroupText>
+                          {estimatedSeconds > 0 && (
+                            <Badge
+                              variant="secondary"
+                              className="font-mono text-[11px]"
+                            >
+                              ~{estimatedSeconds}s (estimated)
+                            </Badge>
+                          )}
+                        </div>
+                        {contentSpec.scriptText.length > 0 && (
+                          <InputGroupButton
+                            onClick={() =>
+                              onChange({ ...contentSpec, scriptText: "" })
+                            }
+                          >
+                            <X aria-hidden="true" />
+                            {t("清空", "Clear")}
+                          </InputGroupButton>
+                        )}
+                      </InputGroupAddon>
+                    </InputGroup>
+                  </Field>
+
+                <Field orientation="horizontal">
+                  <Switch
+                    id="v6-opt-free"
+                    checked={contentSpec.optimizeFree}
+                    onCheckedChange={(v) =>
+                      onChange({ ...contentSpec, optimizeFree: v })
+                    }
+                  />
+                  <FieldContent>
+                    <FieldLabel htmlFor="v6-opt-free">
+                      {t("免费口播润色优化（$0）", "Free Script Optimization ($0)")}
+                    </FieldLabel>
+                    <FieldDescription className="text-xs">
+                      {t(
+                        "仅优化断句与口语流畅度，优化稿会发给您确认；关闭则按原稿一字不改。",
+                        "Light flow polish sent for approval. Turn off to lock exact wording."
+                      )}
+                    </FieldDescription>
+                  </FieldContent>
+                </Field>
+              </>
+            )}
+
+            {contentSpec.entryMode === "help_write" && (
+              <>
+                <Field
+                  data-invalid={
+                    Boolean(error && !contentSpec.ideaBrief.trim()) || undefined
+                  }
+                >
+                  <FieldLabel htmlFor="v6-idea-brief">
+                    {t("主题、核心要点与行动号召", "Topic, key points & CTA")} *
+                  </FieldLabel>
+                  <InputGroup>
+                    <InputGroupTextarea
+                      id="v6-idea-brief"
+                      rows={4}
+                      aria-invalid={Boolean(
+                        error && !contentSpec.ideaBrief.trim()
+                      )}
+                      value={contentSpec.ideaBrief}
+                      onChange={(e) =>
+                        onChange({ ...contentSpec, ideaBrief: e.target.value })
+                      }
+                      placeholder={t(
+                        "写下您想讲的主题、2–3 个核心观点以及希望观众采取的行动…",
+                        "Share your topic, 2–3 key points, and desired call-to-action…"
+                      )}
+                    />
+                    <InputGroupAddon
+                      align="block-end"
+                      className="justify-between border-t border-border/50 py-1.5"
+                    >
+                      <InputGroupText className="font-mono text-[11px]">
+                        {t(
+                          `${contentSpec.ideaBrief.length} 字`,
+                          `${contentSpec.ideaBrief.length} chars`
+                        )}
+                      </InputGroupText>
+                      {contentSpec.ideaBrief.length > 0 && (
+                        <InputGroupButton
+                          onClick={() =>
+                            onChange({ ...contentSpec, ideaBrief: "" })
+                          }
+                        >
+                          <X aria-hidden="true" />
+                          {t("清空", "Clear")}
+                        </InputGroupButton>
+                      )}
+                    </InputGroupAddon>
+                  </InputGroup>
+                </Field>
+
+                <Field>
+                  <FieldLabel>{t("代写脚本档位", "Scriptwriting tier")}</FieldLabel>
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    value={contentSpec.scriptOption}
+                    onValueChange={(v) => {
+                      if (v === "professional" || v === "creative") {
+                        onChange({ ...contentSpec, scriptOption: v })
+                      }
+                    }}
+                    className="w-full"
+                  >
+                    <ToggleGroupItem value="professional" className="flex-1">
+                      {t("专业代写", "Professional")} ·{" "}
+                      {profScriptCredits > 0 ? "$0 (Credit)" : "+$25"}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="creative" className="flex-1">
+                      {t("深度原创", "Creative")} ·{" "}
+                      {creativeScriptCredits > 0 ? "$0 (Credit)" : "+$50"}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </Field>
+              </>
+            )}
+
+            {contentSpec.entryMode === "find_topic" && (
+              <>
+                <ItemGroup>
+                  {suggestedTopics.map((tp) => {
+                    const chosen = contentSpec.topicId === tp.id
+                    return (
+                      <Item
+                        key={tp.id}
+                        variant={chosen ? "muted" : "outline"}
+                        size="sm"
+                        className="cursor-pointer"
+                        onClick={() => {
+                          onTitleChange(zh ? tp.titleZh : tp.titleEn)
+                          onChange({
+                            ...contentSpec,
+                            topicId: tp.id,
+                            topicTitle: zh ? tp.titleZh : tp.titleEn,
+                            ideaBrief: zh ? tp.outlineZh : tp.outlineEn,
+                          })
+                        }}
+                      >
+                        <ItemContent>
+                          <ItemTitle>{zh ? tp.titleZh : tp.titleEn}</ItemTitle>
+                          <ItemDescription className="text-xs">
+                            {zh ? tp.summaryZh : tp.summaryEn}
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <Badge variant={chosen ? "default" : "outline"}>
+                            {chosen ? t("已选用", "Selected") : t("选用", "Use")}
+                          </Badge>
+                        </ItemActions>
+                      </Item>
+                    )
+                  })}
+                </ItemGroup>
+
+                <Field
+                  data-invalid={
+                    Boolean(error && !contentSpec.ideaBrief.trim()) || undefined
+                  }
+                >
+                  <FieldLabel htmlFor="v6-topic-notes">
+                    {t("选题大纲（可自由修改）", "Topic outline (editable)")}
+                  </FieldLabel>
+                  <InputGroup>
+                    <InputGroupTextarea
+                      id="v6-topic-notes"
+                      rows={3}
+                      aria-invalid={Boolean(
+                        error && !contentSpec.ideaBrief.trim()
+                      )}
+                      value={contentSpec.ideaBrief}
+                      onChange={(e) =>
+                        onChange({ ...contentSpec, ideaBrief: e.target.value })
+                      }
+                    />
+                    <InputGroupAddon
+                      align="block-end"
+                      className="justify-between border-t border-border/50 py-1.5"
+                    >
+                      <InputGroupText className="font-mono text-[11px]">
+                        {t(
+                          `${contentSpec.ideaBrief.length} 字`,
+                          `${contentSpec.ideaBrief.length} chars`
+                        )}
+                      </InputGroupText>
+                      {contentSpec.ideaBrief.length > 0 && (
+                        <InputGroupButton
+                          onClick={() =>
+                            onChange({ ...contentSpec, ideaBrief: "" })
+                          }
+                        >
+                          <X aria-hidden="true" />
+                          {t("清空", "Clear")}
+                        </InputGroupButton>
+                      )}
+                    </InputGroupAddon>
+                  </InputGroup>
+                </Field>
+              </>
+            )}
+            </FieldGroup>
+          </CardContent>
+        </SmoothHeight>
+      </Card>
+
+      {/* Video Specs */}
+      <Card>
+        <CardHeader className="border-b">
+          <CardTitle className="text-sm">
+            {t("语言与视频规格", "Language & Video Specs")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <FieldGroup>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="v6-spoken-lang">
+                  {t("口播语言", "Spoken language")}
+                </FieldLabel>
+                <Select
+                  value={contentSpec.spokenLanguage}
+                  onValueChange={(v) =>
+                    onChange({ ...contentSpec, spokenLanguage: v })
+                  }
+                >
+                  <SelectTrigger id="v6-spoken-lang" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="en">English</SelectItem>
+                      <SelectItem value="zh-CN">中文（普通话）</SelectItem>
+                      <SelectItem value="es">Español</SelectItem>
+                      <SelectItem value="fr">Français</SelectItem>
+                      <SelectItem value="other">
+                        {t("其他语言（备注注明）", "Other (specify in notes)")}
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="v6-duration">
+                  {t("目标视频时长", "Video length")}
+                </FieldLabel>
+                <Select
+                  value={String(contentSpec.durationSeconds)}
+                  onValueChange={(v) => {
+                    const dur = Number(v)
+                    onChange({
+                      ...contentSpec,
+                      durationSeconds: dur,
+                      extraRuntimeBlocks: computeExtraRuntimeBlocks(dur),
+                    })
+                  }}
+                >
+                  <SelectTrigger id="v6-duration" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="60">
+                        {t("60 秒以内（已含 · $0）", "Up to 60s (Included · $0)")}
+                      </SelectItem>
+                      <SelectItem value="90">
+                        {t("61–90 秒（+30 秒 · +$15）", "61–90s (+$15)")}
+                      </SelectItem>
+                      <SelectItem value="120">
+                        {t("91–120 秒（+60 秒 · +$30）", "91–120s (+$30)")}
+                      </SelectItem>
+                      <SelectItem value="150">
+                        {t("121–150 秒（+90 秒 · +$45）", "121–150s (+$45)")}
+                      </SelectItem>
+                      <SelectItem value="180">
+                        {t("151–180 秒（+120 秒 · +$60）", "151–180s (+$60)")}
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                {extraTimeFee > 0 && (
+                  <FieldDescription className="text-xs">
+                    {t(
+                      `超时加项：${extraBlocks} × 30s（+$${extraTimeFee}）`,
+                      `Extended runtime add-on: ${extraBlocks} × 30s (+$${extraTimeFee})`
+                    )}
+                  </FieldDescription>
+                )}
+              </Field>
+            </div>
+
+            <Field>
+              <FieldLabel>{t("画幅比例", "Video format")}</FieldLabel>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                value={contentSpec.aspectRatio}
+                onValueChange={(v) => {
+                  if (v === "9:16" || v === "16:9" || v === "1:1") {
+                    onChange({ ...contentSpec, aspectRatio: v })
+                  }
+                }}
+                className="w-full"
+              >
+                <ToggleGroupItem value="9:16" className="flex-1">
+                  {t("9:16 竖屏（默认）", "9:16 Vertical")}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="16:9" className="flex-1">
+                  {t("16:9 横屏", "16:9 Landscape")}
+                </ToggleGroupItem>
+                <ToggleGroupItem value="1:1" className="flex-1">
+                  {t("1:1 方形", "1:1 Square")}
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </Field>
+
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="v6-target-date">
+                  {t("目标发布日期（选填）", "Target publish date (Optional)")}
+                </FieldLabel>
+                <Popover open={dateOpen} onOpenChange={setDateOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      id="v6-target-date"
+                      type="button"
+                      variant="outline"
+                      className={cn(
+                        "w-full justify-between font-normal",
+                        !contentSpec.targetPublishDate && "text-muted-foreground"
+                      )}
+                    >
+                      <span className="inline-flex items-center gap-2 font-mono text-xs">
+                        <CalendarIcon className="size-3.5" aria-hidden="true" />
+                        {contentSpec.targetPublishDate ||
+                          t("选择期望日期…", "Pick a date…")}
+                      </span>
+                      {contentSpec.targetPublishDate ? (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          aria-label={t("清除日期", "Clear date")}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onChange({ ...contentSpec, targetPublishDate: "" })
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              onChange({ ...contentSpec, targetPublishDate: "" })
+                            }
+                          }}
+                          className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <X className="size-3.5" aria-hidden="true" />
+                        </span>
+                      ) : null}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
+                    <Calendar
+                      mode="single"
+                      selected={parsedTargetDate}
+                      onSelect={(date) => {
+                        if (!date) {
+                          onChange({ ...contentSpec, targetPublishDate: "" })
+                          setDateOpen(false)
+                          return
+                        }
+                        const yyyy = date.getFullYear()
+                        const mm = String(date.getMonth() + 1).padStart(2, "0")
+                        const dd = String(date.getDate()).padStart(2, "0")
+                        onChange({
+                          ...contentSpec,
+                          targetPublishDate: `${yyyy}-${mm}-${dd}`,
+                        })
+                        setDateOpen(false)
+                      }}
+                    />
+                  </PopoverContent>
+                </Popover>
+                <FieldDescription className="text-xs">
+                  {t(
+                    "仅作参考，实际交期以团队审核确认为准。",
+                    "Reference only; confirmed by studio after review."
+                  )}
+                </FieldDescription>
+              </Field>
+
+              <Field>
+                <FieldLabel>
+                  {t("辅助视觉素材（选填）", "Auxiliary files (Optional)")}
+                </FieldLabel>
+                <V6AuxiliaryFilesField
+                  projectId={projectId}
+                  files={contentSpec.auxiliaryFiles}
+                  onChange={(nextFiles) =>
+                    onChange({
+                      ...contentSpec,
+                      auxiliaryFiles: nextFiles,
+                    })
+                  }
+                />
+              </Field>
+            </div>
+
+            <Field>
+              <FieldLabel htmlFor="v6-content-notes">
+                {t("补充说明（选填）", "Additional notes (Optional)")}
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupTextarea
+                  id="v6-content-notes"
+                  rows={2}
+                  value={contentSpec.additionalNotes}
+                  onChange={(e) =>
+                    onChange({ ...contentSpec, additionalNotes: e.target.value })
+                  }
+                  placeholder={t(
+                    "服装、场景、语气、关键词读音等说明…",
+                    "Wardrobe, scene mood, pronunciation, or pacing notes…"
+                  )}
+                />
+                {contentSpec.additionalNotes.length > 0 && (
+                  <InputGroupAddon
+                    align="block-end"
+                    className="justify-between border-t border-border/50 py-1"
+                  >
+                    <InputGroupText className="font-mono text-[11px]">
+                      {contentSpec.additionalNotes.length} {t("字", "chars")}
+                    </InputGroupText>
+                    <InputGroupButton
+                      onClick={() =>
+                        onChange({ ...contentSpec, additionalNotes: "" })
+                      }
+                    >
+                      <X aria-hidden="true" />
+                      {t("清空", "Clear")}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+            </Field>
+          </FieldGroup>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+// ============================================================================
+// Step 6 — Branding & Ending Card
+// ============================================================================
+export function StepBranding({
+  projectId,
+  branding,
+  onChange,
+}: {
+  projectId: string
+  branding: ProjectBrandingSpec
+  onChange: (next: ProjectBrandingSpec) => void
+}) {
+  const { t } = usePortal()
+  const [resolvedLogo, setResolvedLogo] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+
+  useEffect(() => {
+    const fileId = branding.logoFileId
+    if (!fileId || isDirectMediaUrl(fileId)) return
+    let cancelled = false
+    let revoke: (() => void) | undefined
+    void resolveFileSource(fileId).then((resolved) => {
+      if (cancelled) {
+        resolved?.revoke?.()
+        return
+      }
+      if (resolved?.url) {
+        revoke = resolved.revoke
+        setResolvedLogo({ fileId, url: resolved.url })
+      }
+    })
+    return () => {
+      cancelled = true
+      revoke?.()
+    }
+  }, [branding.logoFileId])
+
+  const logoPreviewUrl = !branding.logoFileId
+    ? null
+    : isDirectMediaUrl(branding.logoFileId)
+      ? branding.logoFileId
+      : resolvedLogo?.fileId === branding.logoFileId
+        ? resolvedLogo.url
+        : null
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("为视频加上您的专属品牌印记。", "Make it yours.")}
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          {t(
+            "结尾卡仅显示您主动填写并同意公开的信息，不会自动公开账号邮箱或私人电话。",
+            "Add the finishing touches. Only public details you enter here are shown."
+          )}
+        </p>
+      </div>
+
+      <Card>
+        <CardContent>
+          <FieldGroup>
+            <Field orientation="horizontal">
+              <Switch
+                id="v6-ending-switch"
+                checked={branding.includeEndingCard}
+                onCheckedChange={(v) =>
+                  onChange({ ...branding, includeEndingCard: v })
+                }
+              />
+              <FieldContent>
+                <FieldLabel htmlFor="v6-ending-switch">
+                  {t("添加片尾名片（Ending Card）", "Add an ending card")}
+                </FieldLabel>
+                <FieldDescription className="text-xs">
+                  {t(
+                    "在视频结尾展示您的姓名、公司与公开联系方式。",
+                    "Show your name, role, and public contact details at the end."
+                  )}
+                </FieldDescription>
+              </FieldContent>
+            </Field>
+
+            <Collapsible open={branding.includeEndingCard}>
+              <CollapsibleContent className="-mx-1">
+                <div className="grid grid-cols-1 gap-5 px-1 pt-2 pb-1.5 lg:grid-cols-5">
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:col-span-3">
+                    <Field>
+                      <FieldLabel htmlFor="v6-brand-name">
+                        {t("展示姓名", "Display name")}
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupAddon>
+                          <User aria-hidden="true" />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          id="v6-brand-name"
+                          value={branding.displayName}
+                          onChange={(e) =>
+                            onChange({
+                              ...branding,
+                              displayName: e.target.value,
+                            })
+                          }
+                          placeholder="Alex Rivera"
+                        />
+                      </InputGroup>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="v6-brand-role">
+                        {t("头衔 / 职业", "Title or role")}
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupAddon>
+                          <Briefcase aria-hidden="true" />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          id="v6-brand-role"
+                          value={branding.titleOrRole}
+                          onChange={(e) =>
+                            onChange({
+                              ...branding,
+                              titleOrRole: e.target.value,
+                            })
+                          }
+                          placeholder={t("管理合伙人", "Managing Partner")}
+                        />
+                      </InputGroup>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="v6-brand-company">
+                        {t("公司 / 品牌", "Company")}
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupAddon>
+                          <Building2 aria-hidden="true" />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          id="v6-brand-company"
+                          value={branding.company}
+                          onChange={(e) =>
+                            onChange({ ...branding, company: e.target.value })
+                          }
+                          placeholder="Northstar Advisory"
+                        />
+                      </InputGroup>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="v6-brand-phone">
+                        {t("公开联系电话", "Public phone")}
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupAddon>
+                          <Phone aria-hidden="true" />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          id="v6-brand-phone"
+                          value={branding.phone}
+                          onChange={(e) =>
+                            onChange({ ...branding, phone: e.target.value })
+                          }
+                          placeholder="(415) 555-0194"
+                        />
+                      </InputGroup>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="v6-brand-email">
+                        {t("公开联系邮箱", "Public email")}
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupAddon>
+                          <Mail aria-hidden="true" />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          id="v6-brand-email"
+                          value={branding.publicEmail}
+                          onChange={(e) =>
+                            onChange({
+                              ...branding,
+                              publicEmail: e.target.value,
+                            })
+                          }
+                          placeholder="hello@company.com"
+                        />
+                      </InputGroup>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="v6-brand-web">
+                        {t("官网 / 链接", "Website")}
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupAddon>
+                          <Globe aria-hidden="true" />
+                        </InputGroupAddon>
+                        <InputGroupInput
+                          id="v6-brand-web"
+                          value={branding.website}
+                          onChange={(e) =>
+                            onChange({ ...branding, website: e.target.value })
+                          }
+                          placeholder="yourcompany.com"
+                        />
+                      </InputGroup>
+                    </Field>
+                  </div>
+
+                  <div className="flex flex-col gap-2 lg:col-span-2">
+                    <span className="text-xs text-muted-foreground">
+                      {t("信息示意（不代表最终固定排版）", "Preview (illustrative)")}
+                    </span>
+                    <div className="flex aspect-video flex-col items-center justify-center rounded-xl bg-foreground px-5 py-6 text-center text-background">
+                      {branding.includeLogo && branding.logoFileName && (
+                        logoPreviewUrl ? (
+                          <img
+                            src={logoPreviewUrl}
+                            alt={branding.logoFileName}
+                            className="mb-2.5 max-h-9 max-w-28 object-contain"
+                          />
+                        ) : (
+                          <Badge
+                            variant="secondary"
+                            className="mb-2 bg-white/15 text-[10px] text-white"
+                          >
+                            LOGO · {branding.logoFileName}
+                          </Badge>
+                        )
+                      )}
+                      <p className="text-lg font-semibold">
+                        {branding.displayName || t("展示姓名", "Display Name")}
+                      </p>
+                      {(branding.titleOrRole || branding.company) && (
+                        <p className="mt-0.5 text-xs text-white/75">
+                          {[branding.titleOrRole, branding.company]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                      )}
+                      {(branding.phone ||
+                        branding.publicEmail ||
+                        branding.website) && (
+                        <div className="mt-2.5 flex flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[11px] text-white/65">
+                          {branding.phone && <span>{branding.phone}</span>}
+                          {branding.publicEmail && (
+                            <span>{branding.publicEmail}</span>
+                          )}
+                          {branding.website && <span>{branding.website}</span>}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+
+            <Separator />
+
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+              <div className="flex flex-col rounded-lg border p-3.5">
+                <Field orientation="horizontal">
+                  <Switch
+                    id="v6-logo-switch"
+                    checked={branding.includeLogo}
+                    onCheckedChange={(v) =>
+                      onChange({ ...branding, includeLogo: v })
+                    }
+                  />
+                  <FieldLabel htmlFor="v6-logo-switch">
+                    {t("在画面中加入品牌 Logo", "Include brand logo")}
+                  </FieldLabel>
+                </Field>
+                <Collapsible open={branding.includeLogo}>
+                  <CollapsibleContent className="-mx-1">
+                    <div className="px-1 pt-3 pb-1">
+                      <V6BrandLogoUpload
+                        projectId={projectId}
+                        logoFileId={branding.logoFileId}
+                        logoFileName={branding.logoFileName}
+                        previewUrl={logoPreviewUrl}
+                        onUploaded={({ fileId, fileName, localUrl }) => {
+                          setResolvedLogo({ fileId, url: localUrl })
+                          onChange({
+                            ...branding,
+                            includeLogo: true,
+                            logoFileId: fileId,
+                            logoFileName: fileName,
+                          })
+                        }}
+                        onRemove={() => {
+                          setResolvedLogo(null)
+                          onChange({
+                            ...branding,
+                            logoFileId: null,
+                            logoFileName: null,
+                          })
+                        }}
+                      />
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              </div>
+
+              <div className="flex flex-col gap-3 rounded-lg border p-3.5">
+                <Field orientation="horizontal">
+                  <Switch
+                    id="v6-sub-switch"
+                    checked={branding.includeSubtitles}
+                    onCheckedChange={(v) =>
+                      onChange({ ...branding, includeSubtitles: v })
+                    }
+                  />
+                  <FieldLabel htmlFor="v6-sub-switch">
+                    {t("包含屏幕字幕（默认开启）", "Include subtitles (Default ON)")}
+                  </FieldLabel>
+                </Field>
+                <Separator />
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id="v6-save-brand"
+                    checked={branding.saveAsBrandProfile}
+                    onCheckedChange={(v) =>
+                      onChange({ ...branding, saveAsBrandProfile: Boolean(v) })
+                    }
+                  />
+                  <FieldLabel htmlFor="v6-save-brand" className="text-xs font-normal">
+                    {t(
+                      "保存为默认 Brand Profile 供后续复用",
+                      "Save as Brand Profile for future videos"
+                    )}
+                  </FieldLabel>
+                </Field>
+              </div>
+            </div>
+
+            <Field>
+              <FieldLabel htmlFor="v6-team-note">
+                {t("给制作团队的留言（选填）", "Note to our production team (Optional)")}
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupTextarea
+                  id="v6-team-note"
+                  rows={2}
+                  value={branding.teamNote}
+                  onChange={(e) =>
+                    onChange({ ...branding, teamNote: e.target.value })
+                  }
+                  placeholder={t(
+                    "品牌色调、背景音乐氛围或其它交代…",
+                    "Brand palette, music vibe, or final instructions…"
+                  )}
+                />
+                {branding.teamNote.length > 0 && (
+                  <InputGroupAddon
+                    align="block-end"
+                    className="justify-between border-t border-border/50 py-1"
+                  >
+                    <InputGroupText className="font-mono text-[11px]">
+                      {branding.teamNote.length} {t("字", "chars")}
+                    </InputGroupText>
+                    <InputGroupButton
+                      onClick={() => onChange({ ...branding, teamNote: "" })}
+                    >
+                      <X aria-hidden="true" />
+                      {t("清空", "Clear")}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+            </Field>
+          </FieldGroup>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+// ============================================================================
+// Final Review — Summary, Entitlement Impact, Photo Reminder & Consents
+// ============================================================================
+export function StepFinalReview({
+  project,
+  usesExistingAvatar,
+  entitlementSummary,
+  consents,
+  onConsentsChange,
+  onJumpToStep,
+  error,
+}: {
+  project: VideoProject
+  usesExistingAvatar: boolean
+  entitlementSummary: EntitlementSummaryMap
+  consents: WizardConsentState
+  onConsentsChange: (next: WizardConsentState) => void
+  onJumpToStep: (stepKey: string) => void
+  error?: string
+}) {
+  const { t } = usePortal()
+
+  const extraBlocks = computeExtraRuntimeBlocks(
+    project.contentSpec.durationSeconds
+  )
+  const extraTimeFee = extraBlocks * 15
+  const scriptFee = (() => {
+    if (project.contentSpec.entryMode === "own_script") return 0
+    if (project.contentSpec.scriptOption === "professional") {
+      return entitlementSummary.script_professional.available > 0 ? 0 : 25
+    }
+    if (project.contentSpec.scriptOption === "creative") {
+      return entitlementSummary.script_creative.available > 0 ? 0 : 50
+    }
+    return 0
+  })()
+  const dueToday = extraTimeFee + scriptFee
+
+  const presenterAfter =
+    entitlementSummary.presenter.available -
+    (project.entitlementType === "presenter" ? 1 : 0)
+  const cinematicAfter =
+    entitlementSummary.cinematic.available -
+    (project.entitlementType === "cinematic" ? 1 : 0)
+  const trialAfter =
+    entitlementSummary.trial.available -
+    (project.entitlementType === "trial" ? 1 : 0)
+
+  const photoCounts = {
+    front: project.rawMaterials.photos.filter((p) => p.category === "front")
+      .length,
+    side: project.rawMaterials.photos.filter((p) => p.category === "side").length,
+    half: project.rawMaterials.photos.filter((p) => p.category === "half").length,
+  }
+
+  const [consentsExpanded, setConsentsExpanded] = useState(false)
+  const requiredConsentCount =
+    Number(consents.likenessVoice) +
+    Number(consents.digitalAvatar) +
+    Number(consents.serviceTerms)
+  const allRequiredChecked = requiredConsentCount === 3
+  const someRequiredChecked =
+    requiredConsentCount > 0 && requiredConsentCount < 3
+  const optionalConsentCount =
+    Number(consents.futureReuse) + Number(consents.publicShowcase)
+
+  function toggleAllRequired(next: boolean) {
+    onConsentsChange({
+      ...consents,
+      likenessVoice: next,
+      digitalAvatar: next,
+      serviceTerms: next,
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("准备好开始制作这条视频了吗？", "Ready to create your video?")}
+        </h1>
+      </div>
+
+      {/* Editable Summary via shadcn ItemGroup */}
+      <ItemGroup>
+        <Item variant="outline" className="bg-card">
+          <ItemContent>
+            <ItemTitle>{t("1. 基础资料", "1. About You")}</ItemTitle>
+            <ItemDescription>
+              {project.aboutSnapshot.fullName}
+              {project.aboutSnapshot.company
+                ? ` · ${project.aboutSnapshot.company}`
+                : ""}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => onJumpToStep("about")}
+            >
+              {t("修改", "Edit")}
+            </Button>
+          </ItemActions>
+        </Item>
+
+        <Item variant="outline" className="bg-card">
+          <ItemContent>
+            <ItemTitle>{t("2. 人物与声音素材", "2. Appearance & Voice")}</ItemTitle>
+            <ItemDescription>
+              {usesExistingAvatar
+                ? t(
+                    "直接复用已确认的 3 视角数字人与声音资产",
+                    "Reusing your confirmed 3-view digital avatar & voice"
+                  )
+                : t(
+                    `正脸 ${photoCounts.front} 张 · 侧脸 ${photoCounts.side} 张 · 半身 ${photoCounts.half} 张 · 声音：${project.rawMaterials.voice?.name || "—"}`,
+                    `Front (${photoCounts.front}) · Side (${photoCounts.side}) · Half-body (${photoCounts.half}) · Voice: ${project.rawMaterials.voice?.name || "—"}`
+                  )}
+            </ItemDescription>
+          </ItemContent>
+          {!usesExistingAvatar && (
+            <ItemActions>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => onJumpToStep("photos")}
+              >
+                {t("修改", "Edit")}
+              </Button>
+            </ItemActions>
+          )}
+        </Item>
+
+        <Item variant="outline" className="bg-card">
+          <ItemContent>
+            <ItemTitle>{t("3. 视频内容与规格", "3. Video Content & Specs")}</ItemTitle>
+            <ItemDescription>
+              {project.title} · {project.contentSpec.aspectRatio} ·{" "}
+              {project.contentSpec.durationSeconds}s ·{" "}
+              {project.contentSpec.spokenLanguage.toUpperCase()}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => onJumpToStep("content")}
+            >
+              {t("修改", "Edit")}
+            </Button>
+          </ItemActions>
+        </Item>
+
+        <Item variant="outline" className="bg-card">
+          <ItemContent>
+            <ItemTitle>{t("4. 品牌与结尾卡", "4. Branding & Details")}</ItemTitle>
+            <ItemDescription>
+              {project.brandingSpec.includeEndingCard
+                ? t(
+                    `结尾卡：${project.brandingSpec.displayName || "已开启"}`,
+                    `Ending card: ${project.brandingSpec.displayName || "ON"}`
+                  )
+                : t("无结尾卡", "No ending card")}{" "}
+              · {t("字幕", "Subtitles")}:{" "}
+              {project.brandingSpec.includeSubtitles ? "ON" : "OFF"}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => onJumpToStep("branding")}
+            >
+              {t("修改", "Edit")}
+            </Button>
+          </ItemActions>
+        </Item>
+      </ItemGroup>
+
+      {/* Balance & Cost Table */}
+      <Card size="sm">
+        <CardHeader className="border-b">
+          <CardTitle>{t("权益扣减与费用明细", "Balance & Cost Summary")}</CardTitle>
+          <CardAction>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => onJumpToStep("style")}
+            >
+              {t("更换类型", "Change style")}
+            </Button>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="flex flex-col divide-y text-sm">
+          <div className="flex items-center justify-between py-2.5">
+            <span className="text-muted-foreground">Video type</span>
+            <span className="font-medium">
+              {project.entitlementType === "trial"
+                ? "Trial (AI Presenter)"
+                : project.videoStyle === "cinematic"
+                  ? "AI Cinematic"
+                  : "AI Presenter"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between py-2.5">
+            <span className="text-muted-foreground">
+              Included in your package
+            </span>
+            <span className="font-medium">
+              {project.entitlementType === "trial"
+                ? "1 Trial video credit"
+                : project.videoStyle === "cinematic"
+                  ? "1 AI Cinematic video"
+                  : "1 AI Presenter video"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between py-2.5">
+            <span className="text-muted-foreground">
+              Remaining after submission
+            </span>
+            <span className="font-mono text-xs font-medium">
+              AI Presenter {Math.max(0, presenterAfter)} / AI Cinematic{" "}
+              {Math.max(0, cinematicAfter)}
+              {entitlementSummary.trial.granted > 0
+                ? ` / Trial ${Math.max(0, trialAfter)}`
+                : ""}
+            </span>
+          </div>
+          <div className="flex items-center justify-between py-2.5">
+            <span className="text-muted-foreground">Additional services</span>
+            <span className="font-mono font-medium">
+              ${dueToday.toFixed(2)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between py-2.5 font-semibold">
+            <span>Due today</span>
+            <span className="font-mono">${dueToday.toFixed(2)}</span>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Mandatory Photo Quality Reminder via official shadcn Alert */}
+      <Alert>
+        <Film aria-hidden="true" />
+        <AlertTitle>
+          {t(
+            V6_PHOTO_QUALITY_REMINDER.titleZh,
+            V6_PHOTO_QUALITY_REMINDER.titleEn
+          )}
+        </AlertTitle>
+        <AlertDescription>
+          {t(
+            V6_PHOTO_QUALITY_REMINDER.bodyZh,
+            V6_PHOTO_QUALITY_REMINDER.bodyEn
+          )}
+        </AlertDescription>
+      </Alert>
+
+      {/* Independent Electronic Consents: Master Select-All Checkbox + Collapsible Full Clauses */}
+      <Card>
+        <CardContent className="flex flex-col gap-3">
+          <Collapsible
+            open={consentsExpanded}
+            onOpenChange={setConsentsExpanded}
+          >
+            <FieldSet className="gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <FieldLegend
+                  variant="label"
+                  className="mb-0 flex items-center gap-2"
+                >
+                  <ShieldCheck className="size-4" aria-hidden="true" />
+                  {t("独立电子授权确认", "Electronic Consents & Authorization")}
+                </FieldLegend>
+                <div className="flex items-center gap-1.5">
+                  <Badge
+                    variant={allRequiredChecked ? "default" : "secondary"}
+                    className="font-mono text-[11px]"
+                  >
+                    {t(
+                      `必选 ${requiredConsentCount}/3`,
+                      `Required ${requiredConsentCount}/3`
+                    )}
+                  </Badge>
+                  <CollapsibleTrigger asChild>
+                    <Button type="button" size="xs" variant="ghost">
+                      {consentsExpanded
+                        ? t("收起条款", "Hide details")
+                        : t(
+                            `展开条款与可选项（+${optionalConsentCount}）`,
+                            `View clauses & options (+${optionalConsentCount})`
+                          )}
+                      <ChevronDown
+                        data-icon="inline-end"
+                        aria-hidden="true"
+                        className={cn(
+                          "transition-transform duration-200",
+                          consentsExpanded && "rotate-180"
+                        )}
+                      />
+                    </Button>
+                  </CollapsibleTrigger>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-3">
+                <Field
+                  orientation="horizontal"
+                  data-invalid={Boolean(error && !allRequiredChecked) || undefined}
+                >
+                  <Checkbox
+                    id="v6-cns-all-required"
+                    aria-invalid={Boolean(error && !allRequiredChecked)}
+                    checked={
+                      allRequiredChecked
+                        ? true
+                        : someRequiredChecked
+                          ? "indeterminate"
+                          : false
+                    }
+                    onCheckedChange={(v) => toggleAllRequired(v === true)}
+                  />
+                  <FieldContent>
+                    <FieldLabel
+                      htmlFor="v6-cns-all-required"
+                      className="text-sm font-medium text-foreground"
+                    >
+                      {t(
+                        "一键同意全部 3 项必选电子授权",
+                        "Agree to all 3 required electronic consents"
+                      )}
+                    </FieldLabel>
+                    <FieldDescription className="text-xs">
+                      {t(
+                        "涵盖：素材合法所有权与制作处理、专属数字肖像与声音模型创建、服务条款与隐私说明。",
+                        "Includes likeness & voice rights, private digital avatar creation, and Service Terms & Privacy."
+                      )}
+                    </FieldDescription>
+                  </FieldContent>
+                </Field>
+              </div>
+
+              <CollapsibleContent className="-mx-1">
+                <div className="flex flex-col gap-3 px-1 pt-1 pb-1.5">
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="v6-cns-1"
+                      checked={consents.likenessVoice}
+                      onCheckedChange={(v) =>
+                        onConsentsChange({
+                          ...consents,
+                          likenessVoice: Boolean(v),
+                        })
+                      }
+                    />
+                    <FieldLabel
+                      htmlFor="v6-cns-1"
+                      className="text-xs font-normal"
+                    >
+                      *{" "}
+                      {t(
+                        "我确认对提交的照片、声音及品牌素材拥有本人或合法代理授权，同意用于本次制作处理。",
+                        "I confirm I own or hold legal authorization for the submitted photos, voice sample, and brand materials."
+                      )}
+                    </FieldLabel>
+                  </Field>
+
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="v6-cns-2"
+                      checked={consents.digitalAvatar}
+                      onCheckedChange={(v) =>
+                        onConsentsChange({
+                          ...consents,
+                          digitalAvatar: Boolean(v),
+                        })
+                      }
+                    />
+                    <FieldLabel
+                      htmlFor="v6-cns-2"
+                      className="text-xs font-normal"
+                    >
+                      *{" "}
+                      {t(
+                        "我明确授权 NextGen Avatar 创建我的专属数字肖像与声音模型（此授权独立于账号注册）。",
+                        "I explicitly authorize NextGen Avatar to create my private digital likeness and voice clone (separate from signup)."
+                      )}
+                    </FieldLabel>
+                  </Field>
+
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="v6-cns-3"
+                      checked={consents.serviceTerms}
+                      onCheckedChange={(v) =>
+                        onConsentsChange({
+                          ...consents,
+                          serviceTerms: Boolean(v),
+                        })
+                      }
+                    />
+                    <FieldLabel
+                      htmlFor="v6-cns-3"
+                      className="text-xs font-normal"
+                    >
+                      *{" "}
+                      {t(
+                        "我已阅读并同意服务条款与隐私说明，并理解提交后进入审核/选图队列，确认后启动正式制作。",
+                        "I agree to the Service Terms and Privacy Policy."
+                      )}
+                    </FieldLabel>
+                  </Field>
+
+                  <Separator />
+
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="v6-cns-4"
+                      checked={consents.futureReuse}
+                      onCheckedChange={(v) =>
+                        onConsentsChange({
+                          ...consents,
+                          futureReuse: Boolean(v),
+                        })
+                      }
+                    />
+                    <FieldLabel
+                      htmlFor="v6-cns-4"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      {t(
+                        "（可选）允许在账户内保存并复用已确认的数字人与声音，用于我未来的视频。",
+                        "(Optional) Save my confirmed avatar and voice for my future videos."
+                      )}
+                    </FieldLabel>
+                  </Field>
+
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="v6-cns-5"
+                      checked={consents.publicShowcase}
+                      onCheckedChange={(v) =>
+                        onConsentsChange({
+                          ...consents,
+                          publicShowcase: Boolean(v),
+                        })
+                      }
+                    />
+                    <FieldLabel
+                      htmlFor="v6-cns-5"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      {t(
+                        "（可选）允许将隐藏个人隐私信息后的成片用于官网作品展示。",
+                        "(Optional) Allow NextGen Avatar to showcase the finished video as a sample."
+                      )}
+                    </FieldLabel>
+                  </Field>
+                </div>
+              </CollapsibleContent>
+            </FieldSet>
+          </Collapsible>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

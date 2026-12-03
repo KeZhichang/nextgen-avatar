@@ -132,9 +132,10 @@ import {
   DataPagination,
   FadeTransition,
   LanguageSwitch,
-  StatusBadge,
 } from "./layout"
 import { teamNavMorphIcons } from "./morph-icons"
+import { V6ProjectStatusBadge } from "./v6-project-detail"
+import { useV6Studio } from "./v6-store"
 import {
   WorkbenchLayout,
   type WorkbenchNavGroup,
@@ -183,8 +184,8 @@ function resolveActiveNav(pathname: string, tab: string | null): TeamNavKey {
 
 function TeamConsoleShell() {
   const { t, zh, href } = usePortal()
-  const { data } = useDemo()
   const { member, roleConfig, can, signOutTeam } = useTeamAuth()
+  const { projects } = useV6Studio()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [query] = useSearchParams()
@@ -194,15 +195,21 @@ function TeamConsoleShell() {
   const transitionKey = activeNav
 
   const canViewAll = can("orders:view_all")
-  const visibleOrders = canViewAll
-    ? data.orders
-    : data.orders.filter((value) => value.owner === member?.name)
-  const openCount = visibleOrders.filter(
-    (value) => value.status !== "completed"
+  const visibleProjects = projects
+    .filter((p) => p.status !== "draft")
+    .filter(
+      (p) =>
+        canViewAll ||
+        !p.assignedMemberName ||
+        p.assignedMemberName === member?.name ||
+        p.assignedMemberId === member?.id
+    )
+  const openCount = visibleProjects.filter(
+    (p) => p.status !== "ready_to_download" && p.status !== "cancelled"
   ).length
-  const contextOrder = query.get("order")
+  const contextProjectId = query.get("project")
   const studioTarget =
-    visibleOrders.find((value) => value.id === contextOrder) ?? visibleOrders[0]
+    visibleProjects.find((p) => p.id === contextProjectId) ?? visibleProjects[0]
 
   const heading: ReactNode = (() => {
     switch (activeNav) {
@@ -210,18 +217,21 @@ function TeamConsoleShell() {
         return studioTarget ? (
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate">
-              {t("制作协同", "Studio inbox")}
+              {t("制作工作台", "Studio workbench")}
               <span className="hidden sm:inline">
                 {" "}
-                · <span className="font-mono text-xs">#{studioTarget.id}</span>
+                ·{" "}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {studioTarget.title}
+                </span>
               </span>
             </span>
             <span className="hidden shrink-0 sm:inline-flex">
-              <StatusBadge status={studioTarget.status} />
+              <V6ProjectStatusBadge status={studioTarget.status} zh={zh} />
             </span>
           </div>
         ) : (
-          <h1>{t("制作协同", "Studio inbox")}</h1>
+          <h1>{t("制作工作台", "Studio workbench")}</h1>
         )
       case "pricing":
         return <h1>{t("套餐与加项定价", "Package pricing & add-ons")}</h1>
@@ -235,7 +245,7 @@ function TeamConsoleShell() {
         return (
           <h1>
             {canViewAll
-              ? t("订单管理与工作列表", "Orders & assignments")
+              ? t("制作任务与额度台账", "Production tasks & ledger")
               : t("我的制作任务", "My production tasks")}
           </h1>
         )
@@ -245,22 +255,22 @@ function TeamConsoleShell() {
   const workItems: WorkbenchNavItem[] = [
     {
       id: "orders",
-      label: t("订单管理", "Orders"),
+      label: t("任务队列", "Tasks"),
       morph: teamNavMorphIcons.orders,
       active: activeNav === "orders",
-      badge: openCount,
+      badge: openCount || undefined,
       to: href("admin-orders"),
     },
     ...(can("production:work")
       ? [
           {
             id: "production",
-            label: t("制作协同", "Production"),
+            label: t("制作工作台", "Workbench"),
             morph: teamNavMorphIcons.production,
             active: activeNav === "production",
             to: href(
               "admin-workspace",
-              studioTarget ? { order: studioTarget.id } : undefined
+              studioTarget ? { project: studioTarget.id } : undefined
             ),
           },
         ]

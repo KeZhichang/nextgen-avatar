@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 import { defaultPlans, type Addon, type Plan } from "./checkout-catalog"
+import { resolveOrderEntitlementGrants } from "./v6-entitlements"
 import type { Database, OrderStatus, PaymentMethodType } from "./database.types"
 import type {
   ChatAttachment,
@@ -695,6 +696,26 @@ export async function createOrderInDb(
     }
     throw error
   }
+
+  // V6: Idempotently grant typed entitlements via RPC (gracefully no-ops before V6 SQL runs)
+  const grants = resolveOrderEntitlementGrants({
+    orderId: order.id,
+    planId: order.plan,
+    addonIds,
+    videoCount: order.count,
+  })
+  if (grants.length > 0) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (sb as any)
+      .rpc("grant_order_entitlements", {
+        p_user_id: userId,
+        p_order_id: order.id,
+        p_grants: grants,
+        p_actor_id: userId,
+      })
+      .then(() => undefined, () => undefined)
+  }
+
   return { orderId: order.id, existed: false }
 }
 
