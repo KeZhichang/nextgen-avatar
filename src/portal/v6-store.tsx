@@ -1058,6 +1058,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         actionsRes,
         notesRes,
         consentsRes,
+        ordersRes,
       ] = await Promise.all([
         sb
           .from("entitlement_buckets")
@@ -1096,15 +1097,88 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           .from("consent_records")
           .select("*")
           .order("accepted_at", { ascending: false }),
+        sb
+          .from("orders")
+          .select("id, client_id, plan_id, addon_ids, video_credits_total")
+          .eq("client_id", activeUserId),
       ])
 
       if (bucketsRes.error) {
         setEntitlementsError(bucketsRes.error.message)
       }
 
+      let mappedBuckets = (bucketsRes.data ?? []).map((r) =>
+        mapBucketRow(r as AnyRow)
+      )
+      let mappedLedger = (ledgerRes.data ?? []).map((r) =>
+        mapLedgerRow(r as AnyRow)
+      )
+
+      // Self-healing idempotent backfill: if a paid order exists in public.orders
+      // without any corresponding entitlement_buckets (e.g. client-vs-webhook race),
+      // grant its typed entitlements idempotently and re-read buckets.
+      if (!bucketsRes.error && !ordersRes.error && ordersRes.data?.length) {
+        const grantedOrderIds = new Set(
+          mappedBuckets
+            .map((b) => b.sourceOrderId)
+            .filter((id): id is string => Boolean(id))
+        )
+        const ungrantedOrders = (ordersRes.data as AnyRow[]).filter(
+          (o) =>
+            typeof o.id === "string" &&
+            !grantedOrderIds.has(o.id) &&
+            Number(o.video_credits_total ?? 0) > 0
+        )
+        if (ungrantedOrders.length > 0) {
+          let grantedAny = false
+          for (const ord of ungrantedOrders) {
+            const ordId = String(ord.id)
+            const grants = resolveOrderEntitlementGrants({
+              orderId: ordId,
+              planId: (ord.plan_id as string | null) ?? null,
+              addonIds: Array.isArray(ord.addon_ids)
+                ? (ord.addon_ids as string[])
+                : [],
+              videoCount: Number(ord.video_credits_total ?? 1),
+            })
+            if (grants.length === 0) continue
+            const { error: rpcErr } = await sb.rpc("grant_order_entitlements", {
+              p_user_id: String(ord.client_id || activeUserId),
+              p_order_id: ordId,
+              p_grants: grants,
+              p_actor_id: activeUserId,
+            })
+            if (!rpcErr) grantedAny = true
+          }
+          if (grantedAny) {
+            const [freshBuckets, freshLedger] = await Promise.all([
+              sb
+                .from("entitlement_buckets")
+                .select("*")
+                .order("created_at", { ascending: false }),
+              sb
+                .from("entitlement_ledger")
+                .select("*")
+                .order("created_at", { ascending: false })
+                .limit(100),
+            ])
+            if (!freshBuckets.error && freshBuckets.data) {
+              mappedBuckets = freshBuckets.data.map((r) =>
+                mapBucketRow(r as AnyRow)
+              )
+            }
+            if (!freshLedger.error && freshLedger.data) {
+              mappedLedger = freshLedger.data.map((r) =>
+                mapLedgerRow(r as AnyRow)
+              )
+            }
+          }
+        }
+      }
+
       setState({
-        buckets: (bucketsRes.data ?? []).map((r) => mapBucketRow(r as AnyRow)),
-        ledger: (ledgerRes.data ?? []).map((r) => mapLedgerRow(r as AnyRow)),
+        buckets: mappedBuckets,
+        ledger: mappedLedger,
         avatars: (avatarsRes.data ?? []).map((r) => mapAvatarRow(r as AnyRow)),
         brandProfiles: (brandsRes.data ?? []).map((r) => mapBrandRow(r as AnyRow)),
         projects: (projectsRes.data ?? []).map((r) => mapProjectRow(r as AnyRow)),
@@ -1142,18 +1216,30 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<V6OrderGrantEventDetail>).detail
       if (!detail) return
-      if (isLiveSupabase) {
-        void refresh()
-        return
-      }
       const grants = resolveOrderEntitlementGrants({
         orderId: detail.orderId,
         planId: detail.planId,
         addonIds: detail.addonIds,
         videoCount: detail.videoCount,
       })
-      if (grants.length === 0) return
       const targetUserId = detail.userId || activeUserId
+      if (isLiveSupabase) {
+        const sb = getLiveClient()
+        if (sb && grants.length > 0) {
+          void sb
+            .rpc("grant_order_entitlements", {
+              p_user_id: targetUserId,
+              p_order_id: detail.orderId,
+              p_grants: grants,
+              p_actor_id: activeUserId,
+            })
+            .then(() => refresh())
+        } else {
+          void refresh()
+        }
+        return
+      }
+      if (grants.length === 0) return
       const ts = nowIso()
       updateLocal((current) => {
         const { nextBuckets, added } = grantBucketsInMemory(
@@ -1185,7 +1271,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     }
     window.addEventListener(V6_ORDER_GRANT_EVENT, handler)
     return () => window.removeEventListener(V6_ORDER_GRANT_EVENT, handler)
-  }, [isLiveSupabase, activeUserId, refresh, updateLocal])
+  }, [isLiveSupabase, activeUserId, getLiveClient, refresh, updateLocal])
 
   const myBuckets = useMemo(
     () =>

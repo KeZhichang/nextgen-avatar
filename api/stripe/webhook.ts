@@ -95,11 +95,37 @@ export default async function handler(
   // Idempotency check by stripe_checkout_session_id
   const { data: existingOrder } = await sb
     .from("orders")
-    .select("id")
+    .select("id, client_id, plan_id, addon_ids, video_credits_total")
     .eq("stripe_checkout_session_id", session.id)
     .maybeSingle()
 
   if (existingOrder?.id) {
+    // Even if frontend inserted the order row before the webhook arrived,
+    // ensure V6 typed entitlements are granted idempotently.
+    try {
+      const existingMeta = session.metadata ?? {}
+      const grants = resolveOrderEntitlementGrants({
+        orderId: existingOrder.id,
+        planId: existingMeta.planId || existingOrder.plan_id,
+        addonIds: Array.isArray(existingOrder.addon_ids)
+          ? existingOrder.addon_ids
+          : [],
+        videoCount: existingOrder.video_credits_total ?? 1,
+      })
+      if (grants.length > 0 && existingOrder.client_id) {
+        await sb.rpc("grant_order_entitlements", {
+          p_user_id: existingOrder.client_id,
+          p_order_id: existingOrder.id,
+          p_grants: grants,
+          p_actor_id: null,
+        })
+      }
+    } catch (entErr) {
+      console.warn(
+        "[api/stripe/webhook] V6 entitlement backfill skipped:",
+        entErr
+      )
+    }
     sendJson(res, 200, { received: true, orderId: existingOrder.id })
     return
   }
