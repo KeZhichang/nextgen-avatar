@@ -8,6 +8,12 @@ export type EmailTemplateKind =
   | "draft_ready"
   | "revision_requested"
   | "final_delivered"
+  | "project_submitted"
+  | "missing_info_requested"
+  | "candidates_published"
+  | "script_ready"
+  | "video_delivered"
+  | "revision_delivered"
 
 export type TransactionalEmailInput = {
   to: string
@@ -19,6 +25,7 @@ export type TransactionalEmailInput = {
   note?: string
   amountDollars?: number
   assetOrigin?: string
+  idempotencyKey?: string
 }
 
 function escapeHtml(raw: string): string {
@@ -116,6 +123,96 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
         : "Your 1080P watermark-free final video is now live in your order workspace for playback and download.",
       cta: zh ? "查看并下载成片" : "Download final video",
     },
+    project_submitted: {
+      subject: zh
+        ? `[NextGen Avatar] 视频制作需求已提交：${input.projectTitle}`
+        : `[NextGen Avatar] Video request received: ${input.projectTitle}`,
+      badge: zh ? "已提交需求" : "REQUEST SUBMITTED",
+      preheader: zh
+        ? `我们已收到项目「${input.projectTitle}」的制作需求与素材，团队已开始核查排期。`
+        : `We received your brief for "${input.projectTitle}". Our studio is reviewing your materials.`,
+      heading: zh
+        ? "您的视频制作需求已成功提交"
+        : "Your video request is in production review",
+      lead: zh
+        ? "我们的制作团队已收到您的需求与素材。每个关键节点（形象确认、台词审阅或成片交付）完成后，我们都会通过站内与邮件通知您，无需停留页面等待。"
+        : "Our studio has received your brief and materials. We will email you at every key milestone (identity confirmation, script approval, or final delivery) — no need to wait on the page.",
+      cta: zh ? "查看制作进度" : "Track project progress",
+    },
+    missing_info_requested: {
+      subject: zh
+        ? `[NextGen Avatar] 需要您补充素材或信息：${input.projectTitle}`
+        : `[NextGen Avatar] Action needed — additional info requested: ${input.projectTitle}`,
+      badge: zh ? "待补充资料" : "ACTION REQUIRED",
+      preheader: zh
+        ? `项目「${input.projectTitle}」需要您补充部分素材或说明，以便团队继续推进制作。`
+        : `Our studio requested additional info or materials for "${input.projectTitle}".`,
+      heading: zh
+        ? "制作团队需要您补充少量资料"
+        : "A quick update is needed to keep production moving",
+      lead: zh
+        ? "为确保最终数字人画质与口播效果达到最佳状态，请前往项目详情页查看团队留言并补充所需文件或说明。"
+        : "To make sure your avatar quality and delivery look sharp, please open your project page to review the studio note and upload the requested items.",
+      cta: zh ? "前往补充资料" : "Respond & upload",
+    },
+    candidates_published: {
+      subject: zh
+        ? `[NextGen Avatar] 三类数字人候选图已就绪，请挑选确认：${input.projectTitle}`
+        : `[NextGen Avatar] Your digital identity options are ready to pick: ${input.projectTitle}`,
+      badge: zh ? "待确认形象" : "CHOOSE IDENTITY",
+      preheader: zh
+        ? `我们已为「${input.projectTitle}」生成正脸、侧脸与半身三类候选图，请挑选确认后进入正式制作。`
+        : `Your 3-view digital avatar options for "${input.projectTitle}" are ready for selection.`,
+      heading: zh
+        ? "请确认您的数字人形象（18 选 3）"
+        : "Your digital identity candidates are ready",
+      lead: zh
+        ? "团队已为您生成正脸特写、侧脸与半身三类各 6 张候选图。请分别挑选 1 张最满意的形象并确认，确认后我们将锁定该形象并在 48 小时内完成视频交付。"
+        : "We prepared 6 options for each of your 3 views (Front, Side, and Half-body). Pick your favorite in each view and confirm to lock your avatar and start final production.",
+      cta: zh ? "立即挑选数字人形象" : "Choose your digital identity",
+    },
+    script_ready: {
+      subject: zh
+        ? `[NextGen Avatar] 视频口播台词已撰写完成，请确认：${input.projectTitle}`
+        : `[NextGen Avatar] Your video script is ready for approval: ${input.projectTitle}`,
+      badge: zh ? "待确认台词" : "SCRIPT READY",
+      preheader: zh
+        ? `项目「${input.projectTitle}」的口播台词已由策划团队撰写完成，请审阅确认。`
+        : `Your custom script for "${input.projectTitle}" is ready for your review and approval.`,
+      heading: zh ? "您的视频口播台词已准备就绪" : "Review and approve your script",
+      lead: zh
+        ? "策划团队已根据您的主题与品牌定位完成台词撰写。请前往项目详情页审阅台词，确认无误后我们将立即进入正式视频渲染。"
+        : "Our creative team finished drafting your script. Open your project page to review and approve it so we can start rendering your video.",
+      cta: zh ? "审阅并确认台词" : "Review script now",
+    },
+    video_delivered: {
+      subject: zh
+        ? `[NextGen Avatar] 您的视频成片已交付，可在线播放与下载：${input.projectTitle}`
+        : `[NextGen Avatar] Your finished video is ready to download: ${input.projectTitle}`,
+      badge: zh ? "成片已交付" : "READY TO DOWNLOAD",
+      preheader: zh
+        ? `项目「${input.projectTitle}」的 1080P 无水印正式成片已交付至您的工作台。`
+        : `Your 1080P watermark-free video for "${input.projectTitle}" is ready to watch and download.`,
+      heading: zh ? "您的数字人视频已正式交付" : "Your finished video is ready",
+      lead: zh
+        ? "1080P 无水印 MP4 成片已上传至您的「订单与审片」页面，您可随时在线播放、下载保存，或按需提交修订说明。"
+        : "Your watermark-free 1080P MP4 video is live in Orders & Review. Watch online, download directly, or submit structured revision notes if needed.",
+      cta: zh ? "观看并下载成片" : "Watch & download video",
+    },
+    revision_delivered: {
+      subject: zh
+        ? `[NextGen Avatar] 修改版成片已更新交付：${input.projectTitle}`
+        : `[NextGen Avatar] Your revised video cut is ready: ${input.projectTitle}`,
+      badge: zh ? "修改版已交付" : "REVISION DELIVERED",
+      preheader: zh
+        ? `项目「${input.projectTitle}」的最新修改版本已上传，请在线查看并下载。`
+        : `The updated revision for "${input.projectTitle}" is ready to watch and download.`,
+      heading: zh ? "最新修改版成片已完成交付" : "Your updated video version is ready",
+      lead: zh
+        ? "制作团队已根据您的反馈完成修订并上传了最新版本成片，本次修订不消耗额外视频额度。欢迎前往播放与下载。"
+        : "Our studio completed your requested edits and uploaded the updated version (no extra video credit used). Watch and download it anytime.",
+      cta: zh ? "查看最新版本" : "Watch updated version",
+    },
   }
 
   const copy = templates[input.kind]
@@ -163,7 +260,7 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #dce3ee;overflow:hidden;box-shadow:0 4px 20px rgba(15,33,66,0.06);">
       <!-- Brand Header matching NextGen Avatar Lockup -->
       <tr>
-        <td style="background-color:#0f2142;background-image:linear-gradient(135deg,#0f2142 0%,#162c56 68%,#1a3568 100%);padding:22px 28px;border-bottom:2px solid #d9b99b;">
+        <td style="background-color:#1D1C1A;background-image:linear-gradient(135deg,#1D1C1A 0%,#262421 68%,#2F2C27 100%);padding:22px 28px;border-bottom:2px solid #E6A47D;">
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
             <tr>
               <td style="vertical-align:middle;">
@@ -196,7 +293,7 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
       <!-- Main Body -->
       <tr>
         <td style="padding:30px 28px 26px;">
-          <h1 style="margin:0 0 10px;font-family:Georgia,'Times New Roman',serif;font-size:22px;line-height:1.3;font-weight:700;letter-spacing:-0.01em;color:#0f2142;">
+          <h1 style="margin:0 0 10px;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif;font-size:21px;line-height:1.35;font-weight:700;letter-spacing:-0.01em;color:#1D1C1A;">
             ${copy.heading}
           </h1>
           <p style="margin:0 0 20px;font-size:14px;line-height:1.68;color:#475569;">
@@ -219,8 +316,8 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
           <!-- Primary CTA -->
           <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px 0 12px;">
             <tr>
-              <td style="border-radius:8px;background:#1f4bc4;">
-                <a href="${actionUrl}" style="display:inline-block;padding:12px 24px;border-radius:8px;background:#1f4bc4;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;letter-spacing:0.01em;">
+              <td style="border-radius:8px;background:#1D1C1A;">
+                <a href="${actionUrl}" style="display:inline-block;padding:12px 24px;border-radius:8px;background:#1D1C1A;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;letter-spacing:0.01em;">
                   ${copy.cta} &rarr;
                 </a>
               </td>
@@ -268,12 +365,16 @@ export async function sendTransactionalEmail(
   }
 
   const { subject, html } = renderTransactionalEmail(input)
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    "Content-Type": "application/json",
+  }
+  if (input.idempotencyKey && input.idempotencyKey.trim()) {
+    headers["Idempotency-Key"] = input.idempotencyKey.trim().slice(0, 128)
+  }
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
+    headers,
     body: JSON.stringify({
       from,
       to: [input.to],

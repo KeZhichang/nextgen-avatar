@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Link, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 import {
   AlertTriangle,
   Check,
@@ -19,7 +19,7 @@ import {
   UserCheck,
 } from "lucide-react"
 import { toast } from "sonner"
-import { AnimatePresence, LayoutGroup, motion } from "motion/react"
+import { AnimatePresence, motion } from "motion/react"
 import { cn } from "cn"
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -28,8 +28,6 @@ import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
 } from "@/components/ui/card"
 import {
   Empty,
@@ -94,13 +92,13 @@ import { downloadOrderFile } from "./files"
 import {
   ActionLink,
   DataPagination,
-  FadeTransition,
   OrderIdLabel,
   SmoothHeight,
   StatusBadge,
 } from "./layout"
 import { EditableOrderTitle } from "./production"
 import { TeamConsoleLayout, type TeamNavKey } from "./team-console"
+import { V6AdminClientsDirectory } from "./v6-admin-clients"
 
 const clientDirectoryMeta: Record<
   string,
@@ -1526,21 +1524,9 @@ export function AdminOrdersPage() {
 type SettingsTabId = "pricing" | "quote" | "clients"
 
 export function AdminSettingsPage() {
-  const { t, href, zh } = usePortal()
-  const { data } = useDemo()
+  const { t, href } = usePortal()
   const { can } = useTeamAuth()
   const [query] = useSearchParams()
-
-  const clientNames = [
-    ...new Set([
-      ...data.clients.map((item) => item.name),
-      ...data.orders.map((value) => value.client),
-    ]),
-  ]
-  const [clientQuery, setClientQuery] = useState("")
-  const [clientPage, setClientPage] = useState(1)
-  const clientPageSize = 8
-  const [selectedClient, setSelectedClient] = useState(clientNames[0] ?? "")
 
   const allTabs: {
     id: SettingsTabId
@@ -1603,48 +1589,6 @@ export function AdminSettingsPage() {
     )
   }
 
-  const filteredClients = clientNames.filter((name) => {
-    const q = clientQuery.trim().toLowerCase()
-    if (!q) return true
-    const dbClient = data.clients.find((c) => c.name === name)
-    const meta = clientDirectoryMeta[name]
-    const email =
-      dbClient?.email ??
-      (name === data.account.name ? data.account.email : (meta?.email ?? ""))
-    const company = dbClient?.company ?? meta?.company ?? ""
-    return (
-      name.toLowerCase().includes(q) ||
-      email.toLowerCase().includes(q) ||
-      company.toLowerCase().includes(q)
-    )
-  })
-  const activeClientName = filteredClients.includes(selectedClient)
-    ? selectedClient
-    : (filteredClients[0] ?? clientNames[0] ?? "")
-  const activeClientOrders = data.orders.filter(
-    (item) => item.client === activeClientName
-  )
-  const activeDbClient = data.clients.find((c) => c.name === activeClientName)
-  const activeClientMeta = clientDirectoryMeta[activeClientName]
-  const activeClientEmail =
-    activeDbClient?.email ??
-    (activeClientName === data.account.name
-      ? data.account.email
-      : (activeClientMeta?.email ?? "—"))
-  const activeClientCompany =
-    activeDbClient?.company ||
-    (activeClientName === data.account.name
-      ? data.account.company
-      : (activeClientMeta?.company ?? "—"))
-  const activeClientSpend = activeClientOrders.reduce(
-    (sum, item) => sum + item.total,
-    0
-  )
-  const activeClientRemaining = activeClientOrders.reduce(
-    (sum, item) => sum + Math.max(0, item.count - countDeliveredVideos(item)),
-    0
-  )
-
   const currentTabMeta = allowedTabs.find((item) => item.id === activeTab)!
 
   return (
@@ -1661,271 +1605,7 @@ export function AdminSettingsPage() {
           <CustomQuotesView />
         )}
         {activeTab === "clients" && can("settings:clients") && (
-          <div className="grid items-start gap-5 lg:grid-cols-12">
-            <Card className="gap-0 overflow-hidden py-0 shadow-xs lg:col-span-4">
-              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-                <CardTitle className="shrink-0 text-sm font-semibold">
-                  {t(
-                    `客户列表 (${filteredClients.length})`,
-                    `Clients (${filteredClients.length})`
-                  )}
-                </CardTitle>
-                <InputGroup className="h-8 w-full bg-muted/40 sm:max-w-44">
-                  <InputGroupAddon>
-                    <Search aria-hidden="true" className="size-3.5" />
-                  </InputGroupAddon>
-                  <InputGroupInput
-                    value={clientQuery}
-                    onChange={(event) => {
-                      setClientQuery(event.target.value)
-                      setClientPage(1)
-                    }}
-                    placeholder={t("筛选姓名或邮箱…", "Filter…")}
-                    aria-label={t("筛选客户", "Filter clients")}
-                    className="text-xs"
-                  />
-                </InputGroup>
-              </CardHeader>
-              <CardContent className="p-0">
-                <LayoutGroup id="admin-client-directory-group">
-                  <div className="divide-y">
-                    {filteredClients
-                      .slice(
-                        (clientPage - 1) * clientPageSize,
-                        clientPage * clientPageSize
-                      )
-                      .map((name) => {
-                        const ordersForClient = data.orders.filter(
-                          (value) => value.client === name
-                        )
-                        const creditsLeft = ordersForClient.reduce(
-                          (sum, item) =>
-                            sum +
-                            Math.max(
-                              0,
-                              item.count - countDeliveredVideos(item)
-                            ),
-                          0
-                        )
-                        const dbClient = data.clients.find(
-                          (c) => c.name === name
-                        )
-                        const meta = clientDirectoryMeta[name]
-                        const email =
-                          dbClient?.email ||
-                          (name === data.account.name
-                            ? data.account.email
-                            : (meta?.email ?? ""))
-                        const company = (
-                          dbClient?.company ||
-                          (name === data.account.name
-                            ? data.account.company
-                            : (meta?.company ?? ""))
-                        ).replace(" (US)", "")
-                        const avatar =
-                          dbClient?.avatarUrl ||
-                          (name === data.account.name
-                            ? data.account.avatarUrl
-                            : undefined) ||
-                          meta?.avatar
-                        const isSelected = name === activeClientName
-                        return (
-                          <button
-                            key={name}
-                            type="button"
-                            onClick={() => setSelectedClient(name)}
-                            className={cn(
-                              "relative flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors duration-200",
-                              !isSelected && "hover:bg-muted/50"
-                            )}
-                          >
-                            {isSelected && (
-                              <motion.span
-                                layoutId="admin-client-row-active"
-                                aria-hidden="true"
-                                transition={{
-                                  type: "spring",
-                                  stiffness: 420,
-                                  damping: 34,
-                                  mass: 0.88,
-                                }}
-                                className="pointer-events-none absolute inset-0 z-0 bg-accent/60"
-                              >
-                                <span className="absolute inset-y-0 left-0 w-0.5 bg-primary" />
-                              </motion.span>
-                            )}
-                            <div className="relative z-10 flex min-w-0 items-center gap-3">
-                              <Avatar className="size-9 shrink-0">
-                                <AvatarImage
-                                  src={avatar}
-                                  alt=""
-                                  referrerPolicy="no-referrer"
-                                />
-                                <AvatarFallback className="bg-primary/10 text-xs font-semibold text-primary">
-                                  {name.slice(0, 2)}
-                                </AvatarFallback>
-                              </Avatar>
-                              <div className="flex min-w-0 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">
-                                  {name}
-                                  {company ? ` · ${company}` : ""}
-                                </span>
-                                <span className="truncate text-xs text-muted-foreground">
-                                  {email}
-                                </span>
-                              </div>
-                            </div>
-                            <span className="relative z-10 shrink-0 font-mono text-xs font-medium text-primary tabular-nums">
-                              {t(`余 ${creditsLeft} 条`, `${creditsLeft} left`)}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    {filteredClients.length === 0 && (
-                      <p className="p-6 text-center text-xs text-muted-foreground">
-                        {t("未找到匹配客户", "No matching clients")}
-                      </p>
-                    )}
-                  </div>
-                </LayoutGroup>
-                <DataPagination
-                  compact
-                  page={clientPage}
-                  pageSize={clientPageSize}
-                  total={filteredClients.length}
-                  onPageChange={setClientPage}
-                />
-              </CardContent>
-            </Card>
-
-            <Card className="shadow-xs lg:col-span-8">
-              {activeClientName ? (
-                <FadeTransition key={activeClientName}>
-                  <CardContent className="flex flex-col gap-6 p-4 sm:p-6">
-                    <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
-                      <div className="flex min-w-0 flex-col gap-1">
-                        <h2 className="text-base font-semibold text-foreground">
-                          {activeClientName} · {activeClientCompany}
-                        </h2>
-                        <p className="break-all text-xs text-muted-foreground">
-                          {activeClientEmail}
-                          {activeClientMeta
-                            ? ` · ${activeClientMeta.phone} · ${activeClientMeta.city}`
-                            : ""}
-                        </p>
-                      </div>
-                      <div className="text-left tabular-nums sm:text-right">
-                        <div className="text-sm font-semibold text-emerald-700">
-                          {t("累计付款", "Total paid")}{" "}
-                          {formatDollars(activeClientSpend)}
-                        </div>
-                        <div className="mt-0.5 text-xs text-muted-foreground">
-                          {t(
-                            `${activeClientOrders.length} 笔订单 · 余 ${activeClientRemaining} 条配额`,
-                            `${activeClientOrders.length} orders · ${activeClientRemaining} credits left`
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <section className="flex flex-col gap-2.5">
-                      <h3 className="text-sm font-semibold text-foreground">
-                        {t("历史订单记录", "Order history")}
-                      </h3>
-                      {activeClientOrders.length > 0 ? (
-                        <div className="divide-y overflow-hidden rounded-xl border border-border">
-                          {activeClientOrders.map((order) => (
-                            <div
-                              key={order.id}
-                              className="flex flex-wrap items-center justify-between gap-3 bg-card px-4 py-3 text-sm transition-colors hover:bg-muted/35"
-                            >
-                              <div className="flex min-w-0 items-center gap-3">
-                                <OrderIdLabel
-                                  id={order.id}
-                                  className="shrink-0 text-xs font-semibold text-foreground"
-                                />
-                                <span className="truncate text-muted-foreground">
-                                  {zh ? order.zh : order.en}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <span className="font-mono text-xs font-medium text-foreground tabular-nums">
-                                  {formatDollars(order.total)}
-                                </span>
-                                <StatusBadge status={order.status} />
-                                {can("production:work") && (
-                                  <Button
-                                    asChild
-                                    variant="ghost"
-                                    size="xs"
-                                    className="text-primary"
-                                  >
-                                    <Link
-                                      to={href("admin-workspace", {
-                                        order: order.id,
-                                      })}
-                                    >
-                                      {t("协同", "Open")}
-                                    </Link>
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="rounded-xl border border-dashed px-4 py-6 text-center text-xs text-muted-foreground">
-                          {t("该客户暂无订单记录", "No orders yet for this client")}
-                        </div>
-                      )}
-                    </section>
-
-                    <section className="flex flex-col gap-2.5">
-                      <h3 className="text-sm font-semibold text-foreground">
-                        {t(
-                          "已建立的可复用人物资料",
-                          "Reusable presenter profiles"
-                        )}
-                      </h3>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        {(activeClientMeta?.presenters ?? []).map(
-                          (presenter) => (
-                            <div
-                              key={presenter.nameEn}
-                              className="flex items-center gap-3 rounded-xl border border-border bg-muted/20 p-3"
-                            >
-                              <Avatar className="size-10 rounded-full">
-                                <AvatarImage src={presenter.avatar} alt="" />
-                                <AvatarFallback className="rounded-full">
-                                  {presenter.nameEn.slice(0, 2)}
-                                </AvatarFallback>
-                              </Avatar>
-                              <div className="flex min-w-0 flex-col">
-                                <span className="truncate text-sm font-medium">
-                                  {zh ? presenter.nameZh : presenter.nameEn}
-                                </span>
-                                <span className="truncate text-xs text-muted-foreground">
-                                  {zh ? presenter.noteZh : presenter.noteEn}
-                                </span>
-                              </div>
-                            </div>
-                          )
-                        )}
-                      </div>
-                    </section>
-                  </CardContent>
-                </FadeTransition>
-              ) : (
-                <Empty className="py-12">
-                  <EmptyHeader>
-                    <EmptyTitle>
-                      {t("请选择左侧客户", "Select a client")}
-                    </EmptyTitle>
-                  </EmptyHeader>
-                </Empty>
-              )}
-            </Card>
-          </div>
+          <V6AdminClientsDirectory />
         )}
       </main>
     </TeamConsoleLayout>

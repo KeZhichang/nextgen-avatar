@@ -37,6 +37,7 @@ import {
 import { useDemo, usePortal } from "./demo"
 import { BrandMark, LanguageSwitch } from "./layout"
 import { V6_ACADEMY_PRESETS } from "./v6-academy"
+import { computeExtraRuntimeBlocks } from "./v6-entitlements"
 import {
   StepAboutYou,
   StepAppearance,
@@ -90,8 +91,10 @@ function V6CreateWizardBody({
   initialDraftId,
   initialTopicId,
   initialStep,
+  addonPaidSessionId,
   forceNewAvatar = false,
   onDraftCreated,
+  onAddonPaidHandled,
   onRequestClose,
   onCreateAnother,
 }: {
@@ -99,13 +102,15 @@ function V6CreateWizardBody({
   initialDraftId?: string | null
   initialTopicId?: string | null
   initialStep?: number | null
+  addonPaidSessionId?: string | null
   forceNewAvatar?: boolean
   onDraftCreated?: (draftId: string) => void
+  onAddonPaidHandled?: () => void
   onRequestClose?: () => void
   onCreateAnother?: () => void
 }) {
   const { t, href, zh } = usePortal()
-  const { data, authUser } = useDemo()
+  const { data, authUser, isLiveSupabase } = useDemo()
   const {
     projects,
     activeAvatar,
@@ -350,6 +355,64 @@ function V6CreateWizardBody({
     }
   }, [variant, initializing, submittedProject])
 
+  const extraBlocks = draft
+    ? computeExtraRuntimeBlocks(draft.contentSpec.durationSeconds)
+    : 0
+  const extraTimeFee = extraBlocks * 15
+  const scriptFee = !draft || draft.contentSpec.entryMode === "own_script"
+    ? 0
+    : draft.contentSpec.scriptOption === "professional"
+      ? entitlementSummary.script_professional.available > 0
+        ? 0
+        : 25
+      : draft.contentSpec.scriptOption === "creative"
+        ? entitlementSummary.script_creative.available > 0
+          ? 0
+          : 50
+        : 0
+  const dueTodayDollars = extraTimeFee + scriptFee
+  const dueTodayCents = Math.round(dueTodayDollars * 100)
+  const effectiveAddonPaidSessionId =
+    draft?.addonPaymentSessionId || addonPaidSessionId || null
+  const needsAddonPayment =
+    dueTodayCents > 0 && !effectiveAddonPaidSessionId
+
+  useEffect(() => {
+    if (
+      !addonPaidSessionId ||
+      !draft ||
+      draft.addonPaymentSessionId === addonPaidSessionId
+    ) {
+      return
+    }
+    let active = true
+    const projectId = draft.id
+    void saveProjectDraft(projectId, {
+      addonPaymentSessionId: addonPaidSessionId,
+      addonDueCents: dueTodayCents,
+    }).then((updated) => {
+      if (!active) return
+      if (updated) setDraft(updated)
+      toast.success(
+        t(
+          "加项费用已支付完成，请勾选授权后点击「提交制作」。",
+          "Add-on payment completed! Check consents and submit for production."
+        )
+      )
+      onAddonPaidHandled?.()
+    })
+    return () => {
+      active = false
+    }
+  }, [
+    addonPaidSessionId,
+    draft,
+    dueTodayCents,
+    onAddonPaidHandled,
+    saveProjectDraft,
+    t,
+  ])
+
   function scrollToTop() {
     if (variant !== "dialog") {
       window.scrollTo({ top: 0, behavior: "smooth" })
@@ -499,7 +562,89 @@ function V6CreateWizardBody({
     if (isReview) {
       setSubmitting(true)
       try {
-        await persistCurrent(visibleSteps.length)
+        await saveProjectDraft(draft.id, {
+          ...draft,
+          addonDueCents: dueTodayCents,
+          currentStep: visibleSteps.length,
+        })
+
+        // Paid add-ons gate: redirect to Stripe Checkout when live, or simulate in local demo
+        if (needsAddonPayment) {
+          const addonLineItems: { name: string; price: number }[] = []
+          if (extraTimeFee > 0) {
+            addonLineItems.push({
+              name: zh
+                ? `延长视频时长 (+${extraBlocks * 30} 秒)`
+                : `Extra runtime (+${extraBlocks * 30}s)`,
+              price: extraTimeFee,
+            })
+          }
+          if (scriptFee > 0) {
+            addonLineItems.push({
+              name:
+                draft.contentSpec.scriptOption === "creative"
+                  ? zh
+                    ? "深度原创脚本撰写"
+                    : "Creative Scriptwriting"
+                  : zh
+                    ? "专业口播脚本撰写"
+                    : "Professional Scriptwriting",
+              price: scriptFee,
+            })
+          }
+
+          if (isLiveSupabase) {
+            const resp = await fetch("/api/stripe-preview/session", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                planId: "project-addons",
+                v6ProjectId: draft.id,
+                locale: zh ? "zh" : "en",
+                clientId: authUser?.id,
+                customerEmail: data.account.email || authUser?.email,
+                addons: addonLineItems,
+              }),
+            })
+            const payload = (await resp.json().catch(() => ({}))) as {
+              url?: string
+              error?: string
+            }
+            if (resp.ok && payload.url) {
+              await saveProjectDraft(draft.id, {
+                status: "payment_required",
+                addonDueCents: dueTodayCents,
+              })
+              window.location.assign(payload.url)
+              return
+            }
+            const errMsg = t(
+              "加项结算通道暂不可用，请稍后重试或联系客服。",
+              "Add-on checkout is temporarily unavailable. Please retry shortly."
+            )
+            setFieldErrors({ review: errMsg })
+            toast.error(errMsg)
+            return
+          }
+
+          // Local demo mode: record simulated payment and continue smoothly
+          const demoPaidId = `demo-addon-${Date.now().toString(36)}`
+          patchDraft({
+            addonPaymentSessionId: demoPaidId,
+            addonDueCents: dueTodayCents,
+          })
+          await saveProjectDraft(draft.id, {
+            addonPaymentSessionId: demoPaidId,
+            addonDueCents: dueTodayCents,
+          })
+          toast.success(
+            t(
+              `演示模式已模拟完成加项支付 $${dueTodayDollars.toFixed(0)}`,
+              `Demo mode: simulated $${dueTodayDollars.toFixed(0)} add-on payment`
+            )
+          )
+        }
+
         const result = await submitProject({
           projectId: draft.id,
           signerName:
@@ -954,7 +1099,12 @@ function V6CreateWizardBody({
           >
             {submitting && <Spinner data-icon="inline-start" />}
             {isReview
-              ? t("提交制作 · Submit for Production", "Submit for Production")
+              ? needsAddonPayment
+                ? t(
+                    `支付 $${dueTodayDollars.toFixed(0)} 并提交制作`,
+                    `Pay $${dueTodayDollars.toFixed(0)} & Submit`
+                  )
+                : t("提交制作 · Submit for Production", "Submit for Production")
               : t("继续", "Continue")}
             {!isReview && (
               <ArrowRight data-icon="inline-end" aria-hidden="true" />
@@ -1143,6 +1293,7 @@ export function V6CreateWizardPage() {
   const draftIdParam = searchParams.get("draft")
   const topicIdParam = searchParams.get("topic")
   const stepParam = searchParams.get("step")
+  const addonPaidParam = searchParams.get("addon_paid")
   const forceNewAvatar = searchParams.get("newAvatar") === "1"
 
   return (
@@ -1151,7 +1302,18 @@ export function V6CreateWizardPage() {
       initialDraftId={draftIdParam}
       initialTopicId={topicIdParam}
       initialStep={stepParam ? Number(stepParam) : null}
+      addonPaidSessionId={addonPaidParam}
       forceNewAvatar={forceNewAvatar}
+      onAddonPaidHandled={() => {
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev)
+            next.delete("addon_paid")
+            return next
+          },
+          { replace: true }
+        )
+      }}
       onDraftCreated={(draftId) => {
         setSearchParams(
           (prev) => {

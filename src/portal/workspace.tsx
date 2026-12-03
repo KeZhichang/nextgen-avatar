@@ -114,19 +114,29 @@ function formatNotificationTime(iso: string, zh: boolean) {
 }
 
 function getNotificationVisual(eventType: string) {
-  if (eventType === "draft_ready") {
+  if (
+    eventType === "draft_ready" ||
+    eventType === "candidates_published" ||
+    eventType === "script_ready" ||
+    eventType === "missing_info_requested"
+  ) {
     return {
       icon: Film,
       tone: "border-amber-200/80 bg-amber-50 text-amber-700",
     }
   }
-  if (eventType === "final_delivered" || eventType === "order_completed") {
+  if (
+    eventType === "final_delivered" ||
+    eventType === "order_completed" ||
+    eventType === "video_delivered" ||
+    eventType === "revision_delivered"
+  ) {
     return {
       icon: CheckCircle2,
       tone: "border-emerald-200/80 bg-emerald-50 text-emerald-700",
     }
   }
-  if (eventType === "order_created") {
+  if (eventType === "order_created" || eventType === "project_submitted") {
     return {
       icon: Upload,
       tone: "border-primary/20 bg-primary/8 text-primary",
@@ -390,7 +400,10 @@ export function ClientConsoleShell() {
                 {data.notifications.length > 0 ? (
                   data.notifications.slice(0, 8).map((item) => {
                     const dest =
-                      item.orderId && item.orderId.startsWith("v6-proj-")
+                      item.orderId &&
+                      (item.orderId.startsWith("v6-proj-") ||
+                        item.orderId.startsWith("PRJ-") ||
+                        item.orderId.startsWith("v6-"))
                         ? href("video-review", { project: item.orderId })
                         : href("video-review")
                     const { icon: Icon, tone } = getNotificationVisual(

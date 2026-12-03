@@ -794,6 +794,15 @@ type DemoContextValue = {
   ) => Promise<boolean>
   markNotificationRead: (notificationId: string) => Promise<void>
   markAllNotificationsRead: () => Promise<void>
+  pushNotification: (item: {
+    id?: string
+    orderId?: string
+    eventType: string
+    titleZh: string
+    titleEn: string
+    bodyZh: string
+    bodyEn: string
+  }) => void
 }
 
 const DemoContext = createContext<DemoContextValue | null>(null)
@@ -2332,6 +2341,41 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  function pushNotification(item: {
+    id?: string
+    orderId?: string
+    eventType: string
+    titleZh: string
+    titleEn: string
+    bodyZh: string
+    bodyEn: string
+  }) {
+    const id = item.id || `notif-${crypto.randomUUID().slice(0, 8)}`
+    const createdAt = new Date().toISOString()
+    setData((current) => {
+      if (current.notifications.some((n) => n.id === id)) return current
+      const next: NotificationItem[] = [
+        {
+          id,
+          orderId: item.orderId,
+          eventType: item.eventType,
+          titleZh: item.titleZh,
+          titleEn: item.titleEn,
+          bodyZh: item.bodyZh,
+          bodyEn: item.bodyEn,
+          isRead: false,
+          createdAt,
+        },
+        ...current.notifications,
+      ].slice(0, 24)
+      return {
+        ...current,
+        notifications: next,
+        unread: true,
+      }
+    })
+  }
+
   return (
     <DemoContext.Provider
       value={{
@@ -2373,6 +2417,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         updateTeamMember,
         markNotificationRead,
         markAllNotificationsRead,
+        pushNotification,
       }}
     >
       {children}

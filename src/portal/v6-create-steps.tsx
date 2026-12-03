@@ -4146,48 +4146,64 @@ export function StepFinalReview({
         </CardHeader>
         <CardContent className="flex flex-col divide-y text-sm">
           <div className="flex items-center justify-between py-2.5">
-            <span className="text-muted-foreground">Video type</span>
+            <span className="text-muted-foreground">
+              {t("视频类型", "Video type")}
+            </span>
             <span className="font-medium">
               {project.entitlementType === "trial"
-                ? "Trial (AI Presenter)"
+                ? t("尝鲜体验（AI 标准版）", "Trial (AI Presenter)")
                 : project.videoStyle === "cinematic"
-                  ? "AI Cinematic"
-                  : "AI Presenter"}
+                  ? t("AI 电影版口播", "AI Cinematic")
+                  : t("AI 标准版口播", "AI Presenter")}
             </span>
           </div>
           <div className="flex items-center justify-between py-2.5">
             <span className="text-muted-foreground">
-              Included in your package
+              {t("本次消耗套餐额度", "Included in your package")}
             </span>
             <span className="font-medium">
               {project.entitlementType === "trial"
-                ? "1 Trial video credit"
+                ? t("1 条尝鲜体验额度", "1 Trial video credit")
                 : project.videoStyle === "cinematic"
-                  ? "1 AI Cinematic video"
-                  : "1 AI Presenter video"}
+                  ? t("1 条 AI 电影版额度", "1 AI Cinematic video")
+                  : t("1 条 AI 标准版额度", "1 AI Presenter video")}
             </span>
           </div>
           <div className="flex items-center justify-between py-2.5">
             <span className="text-muted-foreground">
-              Remaining after submission
+              {t("提交后剩余额度", "Remaining after submission")}
             </span>
-            <span className="font-mono text-xs font-medium">
-              AI Presenter {Math.max(0, presenterAfter)} / AI Cinematic{" "}
-              {Math.max(0, cinematicAfter)}
+            <span className="font-mono text-xs font-medium tabular-nums">
+              {t("标准版", "AI Presenter")} {Math.max(0, presenterAfter)} /{" "}
+              {t("电影版", "AI Cinematic")} {Math.max(0, cinematicAfter)}
               {entitlementSummary.trial.granted > 0
-                ? ` / Trial ${Math.max(0, trialAfter)}`
+                ? ` / ${t("体验", "Trial")} ${Math.max(0, trialAfter)}`
                 : ""}
             </span>
           </div>
           <div className="flex items-center justify-between py-2.5">
-            <span className="text-muted-foreground">Additional services</span>
-            <span className="font-mono font-medium">
+            <span className="text-muted-foreground">
+              {t("额外加项费用", "Additional services")}
+            </span>
+            <span className="font-mono font-medium tabular-nums">
               ${dueToday.toFixed(2)}
             </span>
           </div>
           <div className="flex items-center justify-between py-2.5 font-semibold">
-            <span>Due today</span>
-            <span className="font-mono">${dueToday.toFixed(2)}</span>
+            <span>{t("本次应付金额", "Due today")}</span>
+            <div className="flex items-center gap-2">
+              {project.addonPaymentSessionId && dueToday > 0 && (
+                <Badge
+                  variant="outline"
+                  className="border-emerald-200 bg-emerald-50 text-[11px] text-emerald-700"
+                >
+                  {t("已支付", "Paid")}
+                </Badge>
+              )}
+              <span className="font-mono tabular-nums">
+                ${project.addonPaymentSessionId ? "0.00" : dueToday.toFixed(2)}
+              </span>
+            </div>
           </div>
         </CardContent>
       </Card>

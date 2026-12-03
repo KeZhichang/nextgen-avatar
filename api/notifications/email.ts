@@ -14,6 +14,12 @@ const allowedKinds = new Set<EmailTemplateKind>([
   "draft_ready",
   "revision_requested",
   "final_delivered",
+  "project_submitted",
+  "missing_info_requested",
+  "candidates_published",
+  "script_ready",
+  "video_delivered",
+  "revision_delivered",
 ])
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
@@ -56,6 +62,7 @@ type RecipientResolution = {
   locale: "en" | "zh"
   projectTitle: string
   amountDollars?: number
+  isV6Project?: boolean
 }
 
 async function resolveAuthorizedOrderRecipients(params: {
@@ -95,6 +102,29 @@ async function resolveAuthorizedOrderRecipients(params: {
     .maybeSingle()
 
   let hasAccess = Boolean(!directOrder.error && directOrder.data)
+  let directV6Project: {
+    id: string
+    client_id: string
+    assigned_member_id: string | null
+    title: string | null
+  } | null = null
+
+  if (!hasAccess) {
+    const v6Res = await userSb
+      .from("video_projects")
+      .select("id, client_id, assigned_member_id, title")
+      .eq("id", params.orderId)
+      .maybeSingle()
+    if (!v6Res.error && v6Res.data) {
+      hasAccess = true
+      directV6Project = v6Res.data as {
+        id: string
+        client_id: string
+        assigned_member_id: string | null
+        title: string | null
+      }
+    }
+  }
   if (!hasAccess) {
     const producerView = await userSb
       .from("producer_orders_view")
@@ -111,27 +141,33 @@ async function resolveAuthorizedOrderRecipients(params: {
       })
     : userSb
 
-  const orderRow =
-    directOrder.data ??
-    (
-      await readerSb
-        .from("orders")
-        .select(
-          "id, client_id, assigned_member_id, title_zh, title_en, amount_cents"
-        )
-        .eq("id", params.orderId)
-        .maybeSingle()
-    ).data
+  const isV6Project = Boolean(directV6Project)
+  const orderRow = isV6Project
+    ? null
+    : (directOrder.data ??
+      (
+        await readerSb
+          .from("orders")
+          .select(
+            "id, client_id, assigned_member_id, title_zh, title_en, amount_cents"
+          )
+          .eq("id", params.orderId)
+          .maybeSingle()
+      ).data)
+
+  const resolvedClientId = directV6Project?.client_id ?? orderRow?.client_id
+  const resolvedAssignedMemberId =
+    directV6Project?.assigned_member_id ?? orderRow?.assigned_member_id
 
   let locale: "en" | "zh" = params.fallbackLocale
   const recipients = new Set<string>()
 
   if (params.kind === "revision_requested") {
-    if (orderRow?.assigned_member_id) {
+    if (resolvedAssignedMemberId) {
       const { data: assigned } = await readerSb
         .from("team_members")
         .select("email, active")
-        .eq("id", orderRow.assigned_member_id)
+        .eq("id", resolvedAssignedMemberId)
         .maybeSingle()
       if (assigned?.active && assigned.email?.includes("@")) {
         recipients.add(assigned.email.trim().toLowerCase())
@@ -151,12 +187,11 @@ async function resolveAuthorizedOrderRecipients(params: {
       }
     }
   } else {
-    const clientId = orderRow?.client_id
-    if (clientId) {
+    if (resolvedClientId) {
       const { data: profile } = await readerSb
         .from("profiles")
         .select("email, preferred_locale")
-        .eq("id", clientId)
+        .eq("id", resolvedClientId)
         .maybeSingle()
       if (profile?.preferred_locale === "zh") locale = "zh"
       else if (profile?.preferred_locale === "en") locale = "en"
@@ -166,7 +201,7 @@ async function resolveAuthorizedOrderRecipients(params: {
     }
     if (
       recipients.size === 0 &&
-      params.kind === "order_created" &&
+      (params.kind === "order_created" || params.kind === "project_submitted") &&
       userData.user.email?.includes("@")
     ) {
       recipients.add(userData.user.email.trim().toLowerCase())
@@ -174,6 +209,7 @@ async function resolveAuthorizedOrderRecipients(params: {
   }
 
   const projectTitle =
+    directV6Project?.title?.trim() ||
     (locale === "zh" ? orderRow?.title_zh : orderRow?.title_en)?.trim() ||
     params.fallbackTitle ||
     params.orderId
@@ -187,6 +223,7 @@ async function resolveAuthorizedOrderRecipients(params: {
     locale,
     projectTitle,
     amountDollars,
+    isV6Project,
   }
 }
 
@@ -227,6 +264,10 @@ export async function handleEmailNotificationRequest(
       typeof body.projectTitle === "string" ? body.projectTitle.trim() : ""
     const rawLocale: "en" | "zh" = body.locale === "zh" ? "zh" : "en"
     const note = typeof body.note === "string" ? body.note.trim() : undefined
+    const idempotencyKey =
+      typeof body.idempotencyKey === "string"
+        ? body.idempotencyKey.trim()
+        : undefined
     const rawAmount =
       typeof body.amountDollars === "number" &&
       Number.isFinite(body.amountDollars) &&
@@ -259,6 +300,7 @@ export async function handleEmailNotificationRequest(
           actionUrl,
           note,
           amountDollars: rawAmount,
+          idempotencyKey,
         },
         env
       )
@@ -292,12 +334,16 @@ export async function handleEmailNotificationRequest(
     }
 
     const origin = resolveRequestOrigin(req, runtimeEnv.appPublicUrl)
-    const routePath =
-      emailKind === "revision_requested" ? "admin-production" : "order-chat"
-    const actionUrl = `${origin}/${resolved.locale}/${routePath}?order=${encodeURIComponent(orderId)}`
+    const actionUrl = resolved.isV6Project
+      ? emailKind === "revision_requested"
+        ? `${origin}/${resolved.locale}/admin-workspace?project=${encodeURIComponent(orderId)}`
+        : `${origin}/${resolved.locale}/video-review?project=${encodeURIComponent(orderId)}`
+      : `${origin}/${resolved.locale}/${
+          emailKind === "revision_requested" ? "admin-workspace" : "video-review"
+        }?order=${encodeURIComponent(orderId)}`
 
     const results = await Promise.all(
-      resolved.recipients.map((to) =>
+      resolved.recipients.map((to, idx) =>
         sendTransactionalEmail(
           {
             to,
@@ -308,6 +354,9 @@ export async function handleEmailNotificationRequest(
             actionUrl,
             note,
             amountDollars: resolved.amountDollars,
+            idempotencyKey: idempotencyKey
+              ? `${idempotencyKey}:${idx}`
+              : undefined,
           },
           env
         )

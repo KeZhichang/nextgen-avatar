@@ -124,6 +124,66 @@ export default async function handler(req: Req, res: ServerResponse) {
           ? input.clientId.trim().slice(0, 64)
           : ""
 
+      // V6 Step 7 paid add-on checkout (extra runtime / scriptwriting only, no base plan)
+      if (planId === "project-addons") {
+        const v6ProjectId =
+          typeof input?.v6ProjectId === "string" &&
+          /^[A-Za-z0-9_-]{4,80}$/.test(input.v6ProjectId.trim())
+            ? input.v6ProjectId.trim()
+            : ""
+        const addonItems = Array.isArray(input?.addons)
+          ? (input.addons as unknown[])
+              .filter(
+                (item): item is { name: string; price: number } =>
+                  Boolean(item) &&
+                  typeof item === "object" &&
+                  typeof (item as Record<string, unknown>).name === "string" &&
+                  typeof (item as Record<string, unknown>).price === "number" &&
+                  (item as Record<string, number>).price > 0
+              )
+              .slice(0, 10)
+          : []
+        if (!v6ProjectId || addonItems.length === 0) {
+          sendJson(res, 400, { error: "invalid_addon_selection" })
+          return
+        }
+        const customerEmail =
+          typeof input?.customerEmail === "string" &&
+          input.customerEmail.includes("@")
+            ? input.customerEmail.trim().slice(0, 120)
+            : undefined
+
+        const addonSession = await stripe.checkout.sessions.create({
+          mode: "payment",
+          locale,
+          success_url: `${origin}/${locale}/create?draft=${encodeURIComponent(v6ProjectId)}&step=7&addon_paid={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${origin}/${locale}/create?draft=${encodeURIComponent(v6ProjectId)}&step=7`,
+          ...(customerEmail ? { customer_email: customerEmail } : {}),
+          line_items: addonItems.map(({ name, price }) => ({
+            quantity: 1,
+            price_data: {
+              currency: "usd",
+              product_data: { name: name.slice(0, 80) },
+              unit_amount: Math.round(price * 100),
+            },
+          })),
+          metadata: {
+            purpose: "nextgen_avatar_project_addons",
+            planId: "project-addons",
+            v6ProjectId,
+            locale,
+            ...(clientId ? { clientId } : {}),
+          },
+        })
+
+        sendJson(res, 200, {
+          id: addonSession.id,
+          url: addonSession.url,
+          livemode: addonSession.livemode,
+        })
+        return
+      }
+
       const eligibility = await verifyCheckoutEligibility({
         planId,
         locale,

@@ -934,7 +934,7 @@ export type V6StudioContextValue = {
 const V6StudioContext = createContext<V6StudioContextValue | null>(null)
 
 export function V6StudioProvider({ children }: { children: ReactNode }) {
-  const { isLiveSupabase, authUser, data } = useDemo()
+  const { isLiveSupabase, authUser, data, pushNotification } = useDemo()
   const activeUserId = authUser?.id || "demo-client"
   const activeUserName =
     data.account.name || authUser?.fullName || authUser?.email || "Client"
@@ -969,6 +969,74 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     if (!isLiveSupabase || !authUser) return null
     return getSupabaseClient()
   }, [isLiveSupabase, authUser])
+
+  const notifyV6Event = useCallback(
+    (params: {
+      kind:
+        | "project_submitted"
+        | "missing_info_requested"
+        | "candidates_published"
+        | "script_ready"
+        | "video_delivered"
+        | "revision_delivered"
+        | "revision_requested"
+      projectId: string
+      projectTitle: string
+      titleZh: string
+      titleEn: string
+      bodyZh: string
+      bodyEn: string
+      note?: string
+      dedupeKey?: string
+    }) => {
+      const dedupeId = params.dedupeKey
+        ? `notif-${params.dedupeKey}`
+        : `notif-${params.kind}-${params.projectId}`
+
+      if (params.kind !== "revision_requested") {
+        pushNotification({
+          id: dedupeId,
+          orderId: params.projectId,
+          eventType: params.kind,
+          titleZh: params.titleZh,
+          titleEn: params.titleEn,
+          bodyZh: params.bodyZh,
+          bodyEn: params.bodyEn,
+        })
+      }
+
+      const sb = getLiveClient()
+      if (!sb) return
+      void sb.auth
+        .getSession()
+        .then(({ data: sessionData }) => {
+          const token = sessionData.session?.access_token
+          if (!token) return
+          const locale =
+            typeof window !== "undefined" &&
+            window.location.pathname.startsWith("/zh")
+              ? "zh"
+              : "en"
+          return fetch("/api/notifications/email", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              kind: params.kind,
+              orderId: params.projectId,
+              projectTitle: params.projectTitle,
+              note: params.note,
+              locale,
+              idempotencyKey: params.dedupeKey || `${params.kind}:${params.projectId}`,
+            }),
+          })
+        })
+        .catch(() => undefined)
+    },
+    [getLiveClient, pushNotification]
+  )
 
   const refresh = useCallback(async () => {
     const sb = getLiveClient()
@@ -1533,7 +1601,18 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         }
 
         await refresh()
-        return { ok: true, project: mapProjectRow(updatedRow as AnyRow) }
+        const submittedLive = mapProjectRow(updatedRow as AnyRow)
+        notifyV6Event({
+          kind: "project_submitted",
+          projectId: submittedLive.id,
+          projectTitle: submittedLive.title || "Video Project",
+          titleZh: "制作需求已提交",
+          titleEn: "Video request submitted",
+          bodyZh: `项目「${submittedLive.title || submittedLive.id}」已进入团队核查，关键节点将同步通知您。`,
+          bodyEn: `"${submittedLive.title || submittedLive.id}" has been submitted. We'll notify you at each milestone.`,
+          dedupeKey: `project_submitted:${submittedLive.id}`,
+        })
+        return { ok: true, project: submittedLive }
       }
 
       // Local mock atomic reservation (uses the same local bucket pool as entitlementSummary)
@@ -1627,9 +1706,20 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         consents: [...newConsents, ...c.consents],
       }))
 
+      notifyV6Event({
+        kind: "project_submitted",
+        projectId: updatedProject.id,
+        projectTitle: updatedProject.title || "Video Project",
+        titleZh: "制作需求已提交",
+        titleEn: "Video request submitted",
+        bodyZh: `项目「${updatedProject.title || updatedProject.id}」已进入团队核查，关键节点将同步通知您。`,
+        bodyEn: `"${updatedProject.title || updatedProject.id}" has been submitted. We'll notify you at each milestone.`,
+        dedupeKey: `project_submitted:${updatedProject.id}`,
+      })
+
       return { ok: true, project: updatedProject }
     },
-    [activeUserId, activeUserName, getLiveClient, refresh, saveBrandProfile, updateLocal]
+    [activeUserId, activeUserName, getLiveClient, notifyV6Event, refresh, saveBrandProfile, updateLocal]
   )
 
   const cancelProject = useCallback(
@@ -2089,6 +2179,10 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       })
       if (!note) return false
 
+      const targetProject = stateRef.current.projects.find(
+        (p) => p.id === params.projectId
+      )
+      const revisionTitle = targetProject?.title || params.projectId
       const ts = nowIso()
       const sb = getLiveClient()
       if (sb) {
@@ -2097,6 +2191,17 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           .update({ status: "revision_in_progress" })
           .eq("id", params.projectId)
         await refresh()
+        notifyV6Event({
+          kind: "revision_requested",
+          projectId: params.projectId,
+          projectTitle: revisionTitle,
+          titleZh: "收到修改意见",
+          titleEn: "Revision requested",
+          bodyZh: params.body,
+          bodyEn: params.body,
+          note: params.timecode ? `[${params.timecode}] ${params.body}` : params.body,
+          dedupeKey: `revision_requested:${params.projectId}:${ts}`,
+        })
         return true
       }
 
@@ -2110,7 +2215,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       }))
       return true
     },
-    [addProjectNote, getLiveClient, refresh, updateLocal]
+    [addProjectNote, getLiveClient, notifyV6Event, refresh, updateLocal]
   )
 
   const requestNewAvatarVersion = useCallback(
@@ -2261,6 +2366,17 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           .update({ status: "action_required_info" })
           .eq("id", project.id)
         await refresh()
+        notifyV6Event({
+          kind: "missing_info_requested",
+          projectId: project.id,
+          projectTitle: project.title || project.id,
+          titleZh: params.titleZh || "需要补充资料",
+          titleEn: params.titleEn || "Additional info requested",
+          bodyZh: params.instructionsZh,
+          bodyEn: params.instructionsEn,
+          note: params.instructionsZh || params.instructionsEn,
+          dedupeKey: `missing_info:${project.id}:${ts}`,
+        })
         return true
       }
 
@@ -2288,9 +2404,19 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
             : p
         ),
       }))
+      notifyV6Event({
+        kind: "missing_info_requested",
+        projectId: project.id,
+        projectTitle: project.title || project.id,
+        titleZh: params.titleZh || "需要补充资料",
+        titleEn: params.titleEn || "Additional info requested",
+        bodyZh: params.instructionsZh,
+        bodyEn: params.instructionsEn,
+        dedupeKey: `missing_info:${project.id}:${ts}`,
+      })
       return true
     },
-    [getLiveClient, refresh, updateLocal]
+    [getLiveClient, notifyV6Event, refresh, updateLocal]
   )
 
   const studioUpsertCandidateSet = useCallback(
@@ -2411,6 +2537,16 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
             "Select 1 image from each of the 3 views (6 options each) to confirm your digital identity.",
         })
         await refresh()
+        notifyV6Event({
+          kind: "candidates_published",
+          projectId: project.id,
+          projectTitle: project.title || project.id,
+          titleZh: "数字人候选图已就绪（18 选 3）",
+          titleEn: "Digital identity options ready",
+          bodyZh: `请前往「${project.title || project.id}」分别挑选正脸、侧脸与半身各 1 张确认形象。`,
+          bodyEn: `Choose 1 favorite from Front, Side, and Half-body options for "${project.title || project.id}".`,
+          dedupeKey: `candidates_published:${project.id}:${ts}`,
+        })
         return { ok: true }
       }
 
@@ -2446,9 +2582,19 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         ),
         actionItems: [actionItem, ...c.actionItems],
       }))
+      notifyV6Event({
+        kind: "candidates_published",
+        projectId: project.id,
+        projectTitle: project.title || project.id,
+        titleZh: "数字人候选图已就绪（18 选 3）",
+        titleEn: "Digital identity options ready",
+        bodyZh: `请前往「${project.title || project.id}」分别挑选正脸、侧脸与半身各 1 张确认形象。`,
+        bodyEn: `Choose 1 favorite from Front, Side, and Half-body options for "${project.title || project.id}".`,
+        dedupeKey: `candidates_published:${project.id}:${ts}`,
+      })
       return { ok: true }
     },
-    [getLiveClient, refresh, updateLocal]
+    [getLiveClient, notifyV6Event, refresh, updateLocal]
   )
 
   const studioSubmitScriptForApproval = useCallback(
@@ -2479,6 +2625,16 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
             "Our team has prepared your script. Please review and approve it to start video production.",
         })
         await refresh()
+        notifyV6Event({
+          kind: "script_ready",
+          projectId: project.id,
+          projectTitle: project.title || project.id,
+          titleZh: "视频口播台词待确认",
+          titleEn: "Script ready for approval",
+          bodyZh: `项目「${project.title || project.id}」台词已撰写完成，请审阅确认后进入制作。`,
+          bodyEn: `Your script for "${project.title || project.id}" is ready for review and approval.`,
+          dedupeKey: `script_ready:${project.id}:${ts}`,
+        })
         return true
       }
 
@@ -2514,9 +2670,19 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         ),
         actionItems: [actionItem, ...c.actionItems],
       }))
+      notifyV6Event({
+        kind: "script_ready",
+        projectId: project.id,
+        projectTitle: project.title || project.id,
+        titleZh: "视频口播台词待确认",
+        titleEn: "Script ready for approval",
+        bodyZh: `项目「${project.title || project.id}」台词已撰写完成，请审阅确认后进入制作。`,
+        bodyEn: `Your script for "${project.title || project.id}" is ready for review and approval.`,
+        dedupeKey: `script_ready:${project.id}:${ts}`,
+      })
       return true
     },
-    [getLiveClient, refresh, updateLocal]
+    [getLiveClient, notifyV6Event, refresh, updateLocal]
   )
 
   const studioDeliverVideo = useCallback(
@@ -2571,6 +2737,21 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           .eq("id", project.id)
         if (updateErr) return { ok: false, error: updateErr.message }
         await refresh()
+        notifyV6Event({
+          kind: isRevision ? "revision_delivered" : "video_delivered",
+          projectId: project.id,
+          projectTitle: project.title || project.id,
+          titleZh: isRevision
+            ? `修改版成片 ${newDelivery.versionCode} 已交付`
+            : `正式成片 ${newDelivery.versionCode} 已交付`,
+          titleEn: isRevision
+            ? `Revised video ${newDelivery.versionCode} delivered`
+            : `Final video ${newDelivery.versionCode} delivered`,
+          bodyZh: `项目「${project.title || project.id}」已上传无水印 MP4，欢迎在线观看与下载。`,
+          bodyEn: `Your watermark-free MP4 for "${project.title || project.id}" is ready to watch and download.`,
+          note: params.notes,
+          dedupeKey: `${isRevision ? "revision" : "delivery"}:${project.id}:${newDelivery.versionCode}`,
+        })
         return { ok: true }
       }
 
@@ -2610,9 +2791,23 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
             : p
         ),
       }))
+      notifyV6Event({
+        kind: isRevision ? "revision_delivered" : "video_delivered",
+        projectId: project.id,
+        projectTitle: project.title || project.id,
+        titleZh: isRevision
+          ? `修改版成片 ${newDelivery.versionCode} 已交付`
+          : `正式成片 ${newDelivery.versionCode} 已交付`,
+        titleEn: isRevision
+          ? `Revised video ${newDelivery.versionCode} delivered`
+          : `Final video ${newDelivery.versionCode} delivered`,
+        bodyZh: `项目「${project.title || project.id}」已上传无水印 MP4，欢迎在线观看与下载。`,
+        bodyEn: `Your watermark-free MP4 for "${project.title || project.id}" is ready to watch and download.`,
+        dedupeKey: `${isRevision ? "revision" : "delivery"}:${project.id}:${newDelivery.versionCode}`,
+      })
       return { ok: true }
     },
-    [getLiveClient, refresh, updateLocal]
+    [getLiveClient, notifyV6Event, refresh, updateLocal]
   )
 
   const adminGrantOrAdjustEntitlement = useCallback(
