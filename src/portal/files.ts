@@ -534,6 +534,10 @@ export async function downloadOrderFile(
     downloadFile(fallbackUrl, name)
     return
   }
+  if (fileId.startsWith("/") && !fileId.startsWith("//")) {
+    downloadFile(fileId, name)
+    return
+  }
   if (isR2FileId(fileId)) {
     const objectKey = extractR2Path(fileId)
     const signed = await requestR2Presign<{ url: string }>({
