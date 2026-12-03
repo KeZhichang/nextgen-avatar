@@ -224,7 +224,7 @@ create table if not exists public.video_projects (
   branding_spec jsonb not null default '{}'::jsonb,
   approved_script_text text,
   script_approved_at timestamptz,
-  estimated_delivery_date date,
+  estimated_delivery_date text,
   addon_due_cents integer not null default 0 check (addon_due_cents >= 0),
   addon_payment_session_id text,
   deliveries jsonb not null default '[]'::jsonb,
@@ -859,6 +859,10 @@ create policy entitlement_ledger_select on public.entitlement_ledger
     user_id = auth.uid() or public.has_team_permission('orders:view_all')
   );
 
+drop policy if exists entitlement_ledger_admin_insert on public.entitlement_ledger;
+create policy entitlement_ledger_admin_insert on public.entitlement_ledger
+  for insert with check (public.has_team_permission('team:manage'));
+
 -- Brand Profiles
 drop policy if exists brand_profiles_select on public.brand_profiles;
 create policy brand_profiles_select on public.brand_profiles
@@ -910,7 +914,7 @@ drop policy if exists avatar_candidate_sets_select on public.avatar_candidate_se
 create policy avatar_candidate_sets_select on public.avatar_candidate_sets
   for select using (
     (client_id = auth.uid() and is_published = true)
-    or public.can_access_video_project(project_id) and public.is_active_team_member()
+    or (public.can_access_video_project(project_id) and public.is_active_team_member())
   );
 
 drop policy if exists avatar_candidate_sets_staff_insert on public.avatar_candidate_sets;

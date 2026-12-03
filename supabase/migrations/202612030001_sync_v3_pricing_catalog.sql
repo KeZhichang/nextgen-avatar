@@ -3,6 +3,15 @@
 -- Safe & idempotent: works directly on BOTH v1 (prod) and v2 (staging/test) databases.
 -- ============================================================
 
+-- 0. Ensure v2/v3 schema columns exist (safe on both v1 prod and v2 staging DBs)
+alter table public.plans
+  add column if not exists original_price_cents integer
+  check (original_price_cents is null or original_price_cents > 0);
+
+alter table public.plans
+  add column if not exists renewal_price_cents integer
+  check (renewal_price_cents is null or renewal_price_cents >= 0);
+
 -- 1. Unpublish legacy v1 plan IDs (keep rows for historical order FK integrity)
 update public.plans
 set is_published = false,
@@ -19,7 +28,7 @@ where id in (
 -- 2. Upsert all 16 official v3 plans (flat monthly rates with no setup fee + 6 annual 11-for-12 plans)
 insert into public.plans (
   id, name_zh, name_en, tag_zh, tag_en, video_count,
-  price_cents, regular_price_cents, renewal_price_cents,
+  price_cents, original_price_cents, renewal_price_cents,
   is_published, sort_order
 )
 values
@@ -46,7 +55,7 @@ set name_zh = excluded.name_zh,
     tag_en = excluded.tag_en,
     video_count = excluded.video_count,
     price_cents = excluded.price_cents,
-    regular_price_cents = excluded.regular_price_cents,
+    original_price_cents = excluded.original_price_cents,
     renewal_price_cents = excluded.renewal_price_cents,
     is_published = excluded.is_published,
     sort_order = excluded.sort_order,
