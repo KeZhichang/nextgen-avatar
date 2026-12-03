@@ -101,7 +101,7 @@ import {
   StepperTrigger,
 } from "@/components/ui/stepper"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { sampleVideo, usePortal } from "./demo"
+import { sampleVideo, useDemo, usePortal } from "./demo"
 import { downloadOrderFile, resolveFileSource, uploadProjectFiles } from "./files"
 import {
   AppMorphIcon,
@@ -1026,6 +1026,7 @@ function V6ActionItemsCard({
   actions: ProjectActionItem[]
 }) {
   const { t, zh } = usePortal()
+  const { authUser } = useDemo()
   const { resolveActionItem, approveProjectScript, addProjectNote } =
     useV6Studio()
   const [replyText, setReplyText] = useState("")
@@ -1060,7 +1061,8 @@ function V6ActionItemsCard({
           const remote = await uploadProjectFiles(
             project.id,
             "auxiliary",
-            files
+            files,
+            { localOnly: authUser?.isDemo }
           )
           remote.forEach((r) =>
             uploadedRefs.push({

@@ -123,7 +123,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { usePortal } from "./demo"
+import { useDemo, usePortal } from "./demo"
 import { downloadFile, resolveFileSource, uploadProjectFiles } from "./files"
 import { SmoothHeight } from "./layout"
 import {
@@ -1008,6 +1008,7 @@ function V6PhotoUploadSlot({
   onRemovePhoto: (fileId: string, name: string) => void
 }) {
   const { t } = usePortal()
+  const { authUser } = useDemo()
   const [entries, setEntries] = useState<UploadSlotEntry[]>(() =>
     buildInitialPhotoEntries(photos)
   )
@@ -1104,6 +1105,7 @@ function V6PhotoUploadSlot({
         "photos",
         acceptedFiles,
         {
+          localOnly: authUser?.isDemo,
           onProgress: (percent) => {
             acceptedFiles.forEach((f) => options.onProgress(f, percent))
           },
@@ -1464,6 +1466,7 @@ export function StepVoice({
   error?: string
 }) {
   const { t, zh } = usePortal()
+  const { authUser } = useDemo()
   const [inputMode, setInputMode] = useState<"record" | "upload">("record")
   const [scriptLang, setScriptLang] = useState<"zh-CN" | "en" | "es">(
     zh ? "zh-CN" : "en"
@@ -1634,7 +1637,9 @@ export function StepVoice({
       const objectUrl = URL.createObjectURL(file)
       let savedRef: UploadedMediaRef
       try {
-        const remote = await uploadProjectFiles(projectId, "voice", [file])
+        const remote = await uploadProjectFiles(projectId, "voice", [file], {
+          localOnly: authUser?.isDemo,
+        })
         savedRef = {
           fileId: remote[0].fileId,
           name: remote[0].name,
@@ -2382,6 +2387,7 @@ function V6AuxiliaryFilesField({
   onChange: (next: UploadedMediaRef[]) => void
 }) {
   const { t } = usePortal()
+  const { authUser } = useDemo()
   const [entries, setEntries] = useState<UploadSlotEntry[]>(() =>
     buildInitialPhotoEntries(persistedFiles)
   )
@@ -2484,6 +2490,7 @@ function V6AuxiliaryFilesField({
         "auxiliary",
         acceptedFiles,
         {
+          localOnly: authUser?.isDemo,
           onProgress: (percent) => {
             acceptedFiles.forEach((f) => options.onProgress(f, percent))
           },
@@ -2657,6 +2664,7 @@ function V6BrandLogoUpload({
   onRemove: () => void
 }) {
   const { t } = usePortal()
+  const { authUser } = useDemo()
   const [entry, setEntry] = useState<UploadSlotEntry | null>(() => {
     if (!logoFileId || !logoFileName) return null
     const ref: UploadedMediaRef = {
@@ -2726,6 +2734,7 @@ function V6BrandLogoUpload({
           "branding",
           [file],
           {
+            localOnly: authUser?.isDemo,
             onProgress: (percent) => options.onProgress(file, percent),
           }
         )

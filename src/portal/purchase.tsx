@@ -78,7 +78,6 @@ import {
 import {
   StripePreviewPayment,
   StripePreviewStatus,
-  stripeIsLiveMode,
   stripePreviewConfigured,
 } from "./stripe-preview-payment"
 import { BackLink, PageWidth, TopBar } from "./layout"
@@ -156,6 +155,11 @@ export function AuthPage() {
       (checkout && next.size ? "?" + next.toString() : "")
     )
   }
+
+  const isDemoLogin =
+    shouldPrefillDemo &&
+    email.trim().toLowerCase() === demoClientEmail &&
+    password === demoClientPassword
 
   if (isLiveSupabase && authLoading) {
     return (
@@ -573,7 +577,9 @@ export function AuthPage() {
                         {submitting
                           ? t("正在登录…", "Signing in…")
                           : panel === "login"
-                            ? t("登录工作台", "Sign in to workspace")
+                            ? isDemoLogin
+                              ? t("登录演示工作台", "Sign in to demo workspace")
+                              : t("登录工作台", "Sign in to workspace")
                             : panel === "forgot"
                               ? t("发送重置链接", "Send reset link")
                               : labels.register}
@@ -655,6 +661,7 @@ export function CheckoutPage() {
   const {
     data,
     authUser,
+    isLiveSupabase,
     createOrder,
     loadCustomQuote,
     setPortalTransition,
@@ -840,9 +847,9 @@ export function CheckoutPage() {
   })
   const requestedTrialWhileRepeat =
     requestedPlanId === "trial" && isRepeatCustomer && !quotedPlan
-  const stripeSession = stripePreviewConfigured
-    ? query.get("stripe_session")
-    : null
+  const isMockCheckout = isTestEnvironment && (!isLiveSupabase || authUser?.isDemo)
+  const stripeSession =
+    stripePreviewConfigured && !isMockCheckout ? query.get("stripe_session") : null
   const [scriptOption, setScriptOption] = useState<ScriptOption>(() => {
     if (Boolean(stripeSession) && query.get("creative") === "1") {
       return "creative"
@@ -896,7 +903,10 @@ export function CheckoutPage() {
       window.sessionStorage.removeItem("nextgen_checkout_return_to")
     }
     const targetPath =
-      safeReturnTo || `/${locale}/order-chat?order=${encodeURIComponent(created)}`
+      safeReturnTo ||
+      (isMockCheckout
+        ? `/${locale}/workspace`
+        : `/${locale}/order-chat?order=${encodeURIComponent(created)}`)
     setPortalTransition({
       portal: "client",
       step: 1,
@@ -917,7 +927,15 @@ export function CheckoutPage() {
         en: safeReturnTo ? "Credits added" : "Order workspace ready",
       })
     })
-  }, [created, locale, rawReturnTo, navigate, setPortalTransition, finishPortalTransition])
+  }, [
+    created,
+    isMockCheckout,
+    locale,
+    rawReturnTo,
+    navigate,
+    setPortalTransition,
+    finishPortalTransition,
+  ])
   const locked = Boolean(created || stripeSession) || busy
   const chosenPlan = plans.find((item) => item.id === choice)
   const selected =
@@ -998,7 +1016,7 @@ export function CheckoutPage() {
       price: item.price,
     })),
   ]
-  const useStripe = stripePreviewConfigured && total > 0
+  const useStripe = stripePreviewConfigured && !isMockCheckout && total > 0
 
   function recordPayment(paid: StripePreviewReceipt) {
     const paidPlan =
@@ -2370,11 +2388,12 @@ export function CheckoutPage() {
                   {t("正在进入订单工作台…", "Opening your order workspace…")}
                 </p>
                 <Button asChild size="lg" className="w-full">
-                  <Link to={href("order-chat", { order: created })}>
-                    {t(
-                      "立即进入订单工作台",
-                      "Open order workspace now"
-                    )}
+                  <Link
+                    to={isMockCheckout ? href("workspace") : href("order-chat", { order: created })}
+                  >
+                    {isMockCheckout
+                      ? t("返回工作台查看额度", "View credits in workspace")
+                      : t("立即进入订单工作台", "Open order workspace now")}
                   </Link>
                 </Button>
               </div>
@@ -2411,11 +2430,11 @@ export function CheckoutPage() {
               />
             ) : (
               <div className="flex flex-col gap-3">
-                {stripePreviewConfigured && !stripeIsLiveMode && (
+                {isMockCheckout && (
                   <p className="text-xs text-muted-foreground">
                     {t(
-                      "测试支付模式，确认后将自动创建订单。",
-                      "Test payment mode. Your order will be created upon confirmation."
+                      "演示支付将在当前浏览器创建示例订单并增加视频额度。",
+                      "Simulated payment creates a demo order and adds video credits in this browser."
                     )}
                   </p>
                 )}

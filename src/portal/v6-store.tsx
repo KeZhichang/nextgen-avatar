@@ -12,6 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 
 import { getSupabaseClient } from "@/lib/supabase"
 import { useDemo } from "./demo"
+import { createDemoProjectScenarios, demoFinalVideo } from "./v6-demo-scenarios"
 import {
   computeExtraRuntimeBlocks,
   consumeBucketInMemory,
@@ -61,8 +62,11 @@ export function dispatchV6OrderGrant(detail: V6OrderGrantEventDetail) {
 }
 
 const STORAGE_KEY = "nextgen_v6_studio_state_v1"
+const DEMO_IDENTITY_PROJECT_ID = "v6-proj-identity-demo"
+const LEGACY_DEMO_VIDEO = "/portal-media/demo-master-preview.mp4"
 
 type LocalV6State = {
+  hasDemoScenarios?: boolean
   buckets: EntitlementBucket[]
   ledger: EntitlementLedgerEntry[]
   avatars: AvatarProfile[]
@@ -72,6 +76,20 @@ type LocalV6State = {
   actionItems: ProjectActionItem[]
   notes: ProjectNote[]
   consents: ConsentRecord[]
+}
+
+function emptyStudioState(): LocalV6State {
+  return {
+    buckets: [],
+    ledger: [],
+    avatars: [],
+    brandProfiles: [],
+    projects: [],
+    candidateSets: [],
+    actionItems: [],
+    notes: [],
+    consents: [],
+  }
 }
 
 function nowIso() {
@@ -150,7 +168,7 @@ function buildDemoCandidateImages(
 
 function createInitialMockState(userId: string, clientName: string): LocalV6State {
   const ts = nowIso()
-  const project1Id = "v6-proj-identity-demo"
+  const project1Id = DEMO_IDENTITY_PROJECT_ID
   const project2Id = "v6-proj-ready-demo"
   const avatarDraftId = "v6-avatar-v1"
   const brandId = "v6-brand-default"
@@ -429,7 +447,7 @@ function createInitialMockState(userId: string, clientName: string): LocalV6Stat
         {
           id: "del-demo-v1",
           versionCode: "v1.0",
-          fileId: "/portal-media/demo-master-preview.mp4",
+          fileId: demoFinalVideo,
           fileName: "northstar-brand-story-1080p.mp4",
           aspectRatio: "16:9",
           resolution: "1080p",
@@ -483,16 +501,27 @@ function createInitialMockState(userId: string, clientName: string): LocalV6Stat
     },
   ]
 
+  return addDemoScenarios(
+    { buckets, ledger, avatars, brandProfiles, projects, candidateSets, actionItems, notes, consents: [] },
+    projects[0],
+    ts
+  )
+}
+
+function addDemoScenarios(
+  state: LocalV6State,
+  identityProject: VideoProject,
+  now: string
+): LocalV6State {
+  const samples = createDemoProjectScenarios(identityProject, now)
   return {
-    buckets,
-    ledger,
-    avatars,
-    brandProfiles,
-    projects,
-    candidateSets,
-    actionItems,
-    notes,
-    consents: [],
+    ...state,
+    hasDemoScenarios: true,
+    buckets: [...state.buckets, samples.bucket],
+    ledger: [...state.ledger, ...samples.ledger],
+    projects: [...state.projects, ...samples.projects],
+    actionItems: [...state.actionItems, ...samples.actionItems],
+    notes: [...state.notes, ...samples.notes],
   }
 }
 
@@ -546,16 +575,33 @@ function readLocalState(userId: string, clientName: string): LocalV6State {
       }
       return { ...avatar, confirmedImages: nextConfirmed }
     })
-    const nextState: LocalV6State = {
-      buckets: parsed.buckets ?? [],
+    let nextState: LocalV6State = {
+      hasDemoScenarios: parsed.hasDemoScenarios,
+      buckets: parsed.buckets,
       ledger: parsed.ledger ?? [],
       avatars: migratedAvatars,
       brandProfiles: parsed.brandProfiles ?? [],
-      projects: parsed.projects ?? [],
+      projects: parsed.projects.map((project) => ({
+        ...project,
+        deliveries: project.deliveries.map((delivery) => {
+          if (delivery.fileId !== LEGACY_DEMO_VIDEO) return delivery
+          upgraded = true
+          return { ...delivery, fileId: demoFinalVideo }
+        }),
+      })),
       candidateSets: migratedCandidateSets,
       actionItems: parsed.actionItems ?? [],
       notes: parsed.notes ?? [],
       consents: parsed.consents ?? [],
+    }
+    if (!nextState.hasDemoScenarios) {
+      const base = nextState.projects.find(
+        (project) => project.id === DEMO_IDENTITY_PROJECT_ID
+      )
+      if (base) {
+        nextState = addDemoScenarios(nextState, base, nowIso())
+        upgraded = true
+      }
     }
     if (upgraded) {
       writeLocalState(nextState)
@@ -934,14 +980,17 @@ export type V6StudioContextValue = {
 const V6StudioContext = createContext<V6StudioContextValue | null>(null)
 
 export function V6StudioProvider({ children }: { children: ReactNode }) {
-  const { isLiveSupabase, authUser, data, pushNotification } = useDemo()
+  const { isLiveSupabase: supabaseConfigured, authUser, data, pushNotification } =
+    useDemo()
+  const isLiveSupabase = supabaseConfigured && !authUser?.isDemo
   const activeUserId = authUser?.id || "demo-client"
   const activeUserName =
     data.account.name || authUser?.fullName || authUser?.email || "Client"
 
   const [state, setState] = useState<LocalV6State>(() =>
-    readLocalState(activeUserId, activeUserName)
+    isLiveSupabase ? emptyStudioState() : readLocalState(activeUserId, activeUserName)
   )
+  const refreshId = useRef(0)
   const [loading, setLoading] = useState(false)
   const [entitlementsError, setEntitlementsError] = useState<string | null>(
     null
@@ -1039,10 +1088,14 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
   )
 
   const refresh = useCallback(async () => {
+    const requestId = ++refreshId.current
     const sb = getLiveClient()
     if (!sb) {
+      setLoading(false)
       setEntitlementsError(null)
-      setState(readLocalState(activeUserId, activeUserName))
+      setState(
+        isLiveSupabase ? emptyStudioState() : readLocalState(activeUserId, activeUserName)
+      )
       return
     }
     setLoading(true)
@@ -1103,6 +1156,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           .eq("client_id", activeUserId),
       ])
 
+      if (requestId !== refreshId.current) return
       if (bucketsRes.error) {
         setEntitlementsError(bucketsRes.error.message)
       }
@@ -1176,6 +1230,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      if (requestId !== refreshId.current) return
       setState({
         buckets: mappedBuckets,
         ledger: mappedLedger,
@@ -1192,13 +1247,15 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         consents: (consentsRes.data ?? []).map((r) => mapConsentRow(r as AnyRow)),
       })
     } catch (err) {
-      setEntitlementsError(
-        err instanceof Error ? err.message : "Failed to load entitlements"
-      )
+      if (requestId === refreshId.current) {
+        setEntitlementsError(
+          err instanceof Error ? err.message : "Failed to load entitlements"
+        )
+      }
     } finally {
-      setLoading(false)
+      if (requestId === refreshId.current) setLoading(false)
     }
-  }, [getLiveClient, activeUserId, activeUserName])
+  }, [getLiveClient, isLiveSupabase, activeUserId, activeUserName])
 
   useEffect(() => {
     let active = true

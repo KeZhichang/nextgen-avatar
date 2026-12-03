@@ -593,7 +593,7 @@ function V6CreateWizardBody({
             })
           }
 
-          if (isLiveSupabase) {
+          if (isLiveSupabase && !authUser?.isDemo) {
             const resp = await fetch("/api/stripe-preview/session", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
