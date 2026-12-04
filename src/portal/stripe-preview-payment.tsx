@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type FormEvent,
 } from "react"
 import { useSearchParams } from "react-router"
@@ -49,11 +50,19 @@ const appearance: Appearance = {
     colorDanger: "#dc2626",
     fontFamily:
       '"Manrope Variable", "PingFang SC", "Noto Sans SC", system-ui, sans-serif',
-    fontSizeBase: "14px",
     spacingUnit: "4px",
     borderRadius: "8px",
   },
   rules: { ".Input": { border: "1px solid #cac8c0", boxShadow: "none" } },
+}
+
+function subscribeToViewportResize(onResize: () => void) {
+  window.addEventListener("resize", onResize)
+  return () => window.removeEventListener("resize", onResize)
+}
+
+function getRootFontSize() {
+  return getComputedStyle(document.documentElement).fontSize
 }
 
 const expressCheckoutOptions = {
@@ -283,6 +292,8 @@ export function StripePreviewPayment({
     locale,
   })
   const [stripe] = useState(() => loadStripe(publishableKey!, { locale }))
+  // Stripe renders in an iframe, so pass it the resolved font size from our page.
+  const fontSizeBase = useSyncExternalStore(subscribeToViewportResize, getRootFontSize, () => "16px")
 
   useEffect(() => {
     const abort = new AbortController()
@@ -335,10 +346,15 @@ export function StripePreviewPayment({
       session
         ? {
             clientSecret: session.clientSecret,
-            elementsOptions: { appearance },
+            elementsOptions: {
+              appearance: {
+                ...appearance,
+                variables: { ...appearance.variables, fontSizeBase },
+              },
+            },
           }
         : null,
-    [session]
+    [session, fontSizeBase]
   )
 
   function retry() {
