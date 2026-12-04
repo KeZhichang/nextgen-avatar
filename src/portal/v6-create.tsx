@@ -1,6 +1,8 @@
+import { getSupabaseClient } from "@/lib/supabase"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import { format } from "date-fns"
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,6 +13,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -119,6 +122,7 @@ function V6CreateWizardBody({
     entitlementsError,
     refresh,
     createProjectDraft,
+    loadProjectDraft,
     saveProjectDraft,
     submitProject,
   } = useV6Studio()
@@ -132,6 +136,8 @@ function V6CreateWizardBody({
 
   const [draft, setDraft] = useState<VideoProject | null>(null)
   const [initializing, setInitializing] = useState(true)
+  const [initializationFailed, setInitializationFailed] = useState(false)
+  const [pendingPhotoUploads, setPendingPhotoUploads] = useState(0)
   const [stepIndex, setStepIndex] = useState(0)
   const [maxReachedStepIndex, setMaxReachedStepIndex] = useState(0)
   const [returnToReview, setReturnToReview] = useState(false)
@@ -160,13 +166,14 @@ function V6CreateWizardBody({
   )
 
   useEffect(() => {
-    if (initOnceRef.current) return
+    if (initOnceRef.current || initializationFailed) return
     initOnceRef.current = true
 
     async function boot() {
       let loaded: VideoProject | undefined
       if (initialDraftId) {
-        loaded = projects.find((p) => p.id === initialDraftId)
+        loaded = await loadProjectDraft(initialDraftId)
+        if (!loaded) throw new Error("project_not_found")
       }
 
       if (loaded) {
@@ -300,7 +307,11 @@ function V6CreateWizardBody({
       setInitializing(false)
     }
 
-    void boot()
+    void boot().catch((error: unknown) => {
+      console.error("[video draft] load failed", error)
+      setInitializationFailed(true)
+      setInitializing(false)
+    })
   }, [
     initialDraftId,
     initialTopicId,
@@ -316,6 +327,8 @@ function V6CreateWizardBody({
     authUser?.fullName,
     zh,
     createProjectDraft,
+    initializationFailed,
+    loadProjectDraft,
     onDraftCreated,
     visibleSteps.length,
   ])
@@ -400,6 +413,8 @@ function V6CreateWizardBody({
         )
       )
       onAddonPaidHandled?.()
+    }).catch(() => {
+      if (active) toast.error(t("草稿未保存，请重试。", "Your draft couldn't be saved. Please try again."))
     })
     return () => {
       active = false
@@ -422,6 +437,10 @@ function V6CreateWizardBody({
   function patchDraft(patch: Partial<VideoProject>) {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev))
     setFieldErrors({})
+  }
+
+  function showDraftSaveError() {
+    toast.error(t("草稿未保存，请重试。", "Your draft couldn't be saved. Please try again."))
   }
 
   async function persistCurrent(targetStepNum?: number) {
@@ -512,6 +531,18 @@ function V6CreateWizardBody({
       }
     }
 
+    const publishDate = draft.contentSpec.targetPublishDate
+    if (
+      (stepId === "content" || stepId === "review") &&
+      publishDate &&
+      publishDate < format(new Date(), "yyyy-MM-dd")
+    ) {
+      errs[stepId] = t(
+        "目标发布日期已过去，请清空或改为今天及之后的日期。",
+        "The target publish date has passed. Clear it or choose today or a later date."
+      )
+    }
+
     if (stepId === "review") {
       if (
         !consents.likenessVoice ||
@@ -544,6 +575,7 @@ function V6CreateWizardBody({
   }
 
   function goToStepIndex(nextIdx: number, options?: { keepReturnFlag?: boolean }) {
+    if (pendingPhotoUploads || saving || submitting) return
     const clamped = Math.max(0, Math.min(visibleSteps.length - 1, nextIdx))
     setDirection(clamped >= stepIndex ? 1 : -1)
     setStepIndex(clamped)
@@ -551,12 +583,12 @@ function V6CreateWizardBody({
     if (clamped === visibleSteps.length - 1 || !options?.keepReturnFlag) {
       setReturnToReview(false)
     }
-    void persistCurrent(clamped + 1)
+    void persistCurrent(clamped + 1).catch(showDraftSaveError)
     scrollToTop()
   }
 
   async function handleNext() {
-    if (!draft || !currentStep) return
+    if (!draft || !currentStep || pendingPhotoUploads || saving || submitting) return
     if (!validateStep(currentStep.id)) return
 
     if (isReview) {
@@ -594,15 +626,18 @@ function V6CreateWizardBody({
           }
 
           if (isLiveSupabase && !authUser?.isDemo) {
+            const session = await getSupabaseClient()?.auth.getSession()
+            const token = session?.data.session?.access_token
             const resp = await fetch("/api/stripe-preview/session", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
               body: JSON.stringify({
                 planId: "project-addons",
                 v6ProjectId: draft.id,
                 locale: zh ? "zh" : "en",
-                clientId: authUser?.id,
-                customerEmail: data.account.email || authUser?.email,
                 addons: addonLineItems,
               }),
             })
@@ -685,6 +720,9 @@ function V6CreateWizardBody({
         toast.success(
           t("制作需求已成功提交", "Request submitted for production")
         )
+      } catch (error) {
+        console.error("[video project] submission failed", error)
+        showDraftSaveError()
       } finally {
         setSubmitting(false)
       }
@@ -741,6 +779,7 @@ function V6CreateWizardBody({
   }
 
   async function handleSaveAndExit() {
+    if (pendingPhotoUploads || submitting || saving) return
     setSaving(true)
     try {
       await persistCurrent(stepIndex + 1)
@@ -750,9 +789,36 @@ function V6CreateWizardBody({
       } else {
         void navigate(href("workspace"))
       }
+    } catch {
+      showDraftSaveError()
     } finally {
       setSaving(false)
     }
+  }
+
+  if (initializationFailed) {
+    return (
+      <div className="grid gap-4 p-6">
+        {variant === "dialog" && <DialogTitle>{t("视频草稿", "Video draft")}</DialogTitle>}
+        <Alert variant="destructive">
+          <AlertDescription>
+            {t("暂时无法打开视频草稿。", "Couldn't open the video draft.")}
+          </AlertDescription>
+        </Alert>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => onRequestClose ? onRequestClose() : void navigate(href("workspace"))}>
+            {t("返回工作台", "Back to workspace")}
+          </Button>
+          <Button onClick={() => {
+            initOnceRef.current = false
+            setInitializing(true)
+            setInitializationFailed(false)
+          }}>
+            {t("重试", "Retry")}
+          </Button>
+        </div>
+      </div>
+    )
   }
 
   if (initializing || !draft) {
@@ -933,7 +999,14 @@ function V6CreateWizardBody({
           <StepAppearance
             projectId={draft.id}
             materials={draft.rawMaterials}
-            onChange={(rawMaterials) => patchDraft({ rawMaterials })}
+            onChange={(updateMaterials) => {
+              setDraft((current) => current ? {
+                ...current,
+                rawMaterials: updateMaterials(current.rawMaterials),
+              } : current)
+              setFieldErrors({})
+            }}
+            onUploadActivity={(change) => setPendingPhotoUploads((count) => count + change)}
             error={fieldErrors.photos}
           />
         )}
@@ -1069,7 +1142,7 @@ function V6CreateWizardBody({
               variant="outline"
               onClick={() => void handleNext()}
               disabled={
-                submitting ||
+                submitting || saving || pendingPhotoUploads > 0 ||
                 (currentStep.id === "style" && !hasSelectedStyleBalance)
               }
             >
@@ -1093,6 +1166,8 @@ function V6CreateWizardBody({
             onClick={() => void handleNext()}
             disabled={
               submitting ||
+              saving ||
+              pendingPhotoUploads > 0 ||
               ((currentStep.id === "style" || isReview) &&
                 !hasSelectedStyleBalance)
             }
@@ -1139,7 +1214,7 @@ function V6CreateWizardBody({
                 type="button"
                 size="sm"
                 variant="ghost"
-                disabled={saving}
+                disabled={saving || submitting || pendingPhotoUploads > 0}
                 onClick={() => void handleSaveAndExit()}
               >
                 <Save data-icon="inline-start" aria-hidden="true" />
@@ -1214,7 +1289,7 @@ function V6CreateWizardBody({
               type="button"
               size="sm"
               variant="outline"
-              disabled={saving}
+              disabled={saving || submitting || pendingPhotoUploads > 0}
               onClick={() => void handleSaveAndExit()}
             >
               <Save data-icon="inline-start" aria-hidden="true" />

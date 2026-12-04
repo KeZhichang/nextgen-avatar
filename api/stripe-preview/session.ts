@@ -1,10 +1,17 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { createClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
 
 import { verifyCheckoutEligibility } from "../_lib/checkout-eligibility.js"
-import { resolveRuntimeEnv } from "../_lib/env.js"
+import { resolveRuntimeEnv, type ResolvedRuntimeEnv } from "../_lib/env.js"
+import {
+  checkoutBelongsToUser,
+  checkoutPaymentExpansion,
+  fulfillPackageCheckout,
+  isPackageCheckout,
+  packageCheckoutPurpose,
+} from "../_lib/stripe-fulfillment.js"
 
-const purpose = "nextgen_avatar_checkout_preview"
 const defaultAddons = { script: 25, creativeScript: 50, duration: 15 }
 const defaultPlans = [
   { id: "trial", zh: "体验视频（单条）", en: "Trial Video (1 video)", price: 59, count: 1 },
@@ -38,6 +45,7 @@ type StripePreviewReceipt = {
   total: number
   method: "card" | "apple" | "ach"
   status: "paid" | "processing" | "open" | "expired" | "failed"
+  orderId?: string
   receiptUrl?: string
   livemode?: boolean
 }
@@ -91,8 +99,21 @@ function resolveOrigin(req: IncomingMessage) {
   return cleanHost ? `${proto}://${cleanHost}` : "https://nextgenavatar.com"
 }
 
-export default async function handler(req: Req, res: ServerResponse) {
-  const runtimeEnv = resolveRuntimeEnv(process.env)
+export default function handler(req: Req, res: ServerResponse) {
+  return handleCheckoutSession(req, res, resolveRuntimeEnv(process.env), process.env)
+}
+
+export async function handleCheckoutSession(
+  req: Req,
+  res: ServerResponse,
+  runtimeEnv: ResolvedRuntimeEnv,
+  env: Record<string, string | undefined>,
+  origin = resolveOrigin(req)
+) {
+  if (req.method !== "POST" && req.method !== "GET") {
+    sendJson(res, 405, { error: "method_not_allowed" })
+    return
+  }
   if (runtimeEnv.stripeSecretKeyError) {
     sendJson(res, 503, { error: runtimeEnv.stripeSecretKeyError })
     return
@@ -106,9 +127,35 @@ export default async function handler(req: Req, res: ServerResponse) {
   }
 
   const stripe = new Stripe(secret, { timeout: 15000, maxNetworkRetries: 1 })
-  const origin = resolveOrigin(req)
+  const { supabaseUrl, supabaseAnonKey, supabaseServiceRoleKey } = runtimeEnv
+  if (runtimeEnv.dataMode === "mock" || !supabaseUrl || !supabaseAnonKey) {
+    sendJson(res, 503, { error: "checkout_unavailable" })
+    return
+  }
+
+  const authToken = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1]
+  if (!authToken) {
+    sendJson(res, 401, { error: "checkout_sign_in_required" })
+    return
+  }
 
   try {
+    const userDb = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${authToken}` } },
+    })
+    const { data: auth, error: authError } = await userDb.auth.getUser(authToken)
+    if (authError || !auth.user || !auth.user.email) {
+      sendJson(res, 401, { error: "checkout_sign_in_required" })
+      return
+    }
+    const { id: clientId, email: customerEmail } = auth.user
+    const billingDb = supabaseServiceRoleKey
+      ? createClient(supabaseUrl, supabaseServiceRoleKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        })
+      : userDb
+
     if (req.method === "POST") {
       const input = (await readBody(req)) as Record<string, unknown>
       const planId = typeof input?.planId === "string" ? input.planId.trim() : ""
@@ -118,11 +165,6 @@ export default async function handler(req: Req, res: ServerResponse) {
       }
       const locale = input?.locale === "zh" ? "zh" : "en"
       const zh = locale === "zh"
-
-      const clientId =
-        typeof input?.clientId === "string" && input.clientId.trim()
-          ? input.clientId.trim().slice(0, 64)
-          : ""
 
       // V6 Step 7 paid add-on checkout (extra runtime / scriptwriting only, no base plan)
       if (planId === "project-addons") {
@@ -147,12 +189,6 @@ export default async function handler(req: Req, res: ServerResponse) {
           sendJson(res, 400, { error: "invalid_addon_selection" })
           return
         }
-        const customerEmail =
-          typeof input?.customerEmail === "string" &&
-          input.customerEmail.includes("@")
-            ? input.customerEmail.trim().slice(0, 120)
-            : undefined
-
         const addonSession = await stripe.checkout.sessions.create({
           mode: "payment",
           locale,
@@ -172,7 +208,7 @@ export default async function handler(req: Req, res: ServerResponse) {
             planId: "project-addons",
             v6ProjectId,
             locale,
-            ...(clientId ? { clientId } : {}),
+            clientId,
           },
         })
 
@@ -184,6 +220,21 @@ export default async function handler(req: Req, res: ServerResponse) {
         return
       }
 
+      // The sandbox can fulfill a returning customer's order via the existing
+      // test RLS policies. Live payments require the server's credentials.
+      if (runtimeEnv.isProduction && !supabaseServiceRoleKey) {
+        sendJson(res, 503, { error: "checkout_unavailable" })
+        return
+      }
+      const { error: entitlementSchemaError } = await billingDb
+        .from("entitlement_buckets")
+        .select("id", { head: true })
+        .limit(1)
+      if (entitlementSchemaError) {
+        console.error("[api/stripe-preview/session] Entitlements unavailable", entitlementSchemaError.code)
+        sendJson(res, 503, { error: "checkout_unavailable" })
+        return
+      }
       const eligibility = await verifyCheckoutEligibility({
         planId,
         locale,
@@ -320,12 +371,6 @@ export default async function handler(req: Req, res: ServerResponse) {
           .slice(0, 10)
           .join(",")
         : ""
-      const customerEmail =
-        typeof input?.customerEmail === "string" &&
-          input.customerEmail.includes("@")
-          ? input.customerEmail.trim().slice(0, 120)
-          : undefined
-
       if (customQuoteId) returnQuery.set("quote", customQuoteId)
       if (draftId) returnQuery.set("draft", draftId)
 
@@ -340,11 +385,7 @@ export default async function handler(req: Req, res: ServerResponse) {
         ],
         locale,
         return_url: `${origin}/${locale}/checkout?${returnQuery}&stripe_session={CHECKOUT_SESSION_ID}`,
-        ...(customerEmail
-          ? { customer_email: customerEmail }
-          : !isLiveKey
-            ? { customer_email: "checkout-preview@example.com" }
-            : {}),
+        customer_email: customerEmail,
         line_items: lineItems.map(({ name, price }) => ({
           quantity: 1,
           price_data: {
@@ -354,13 +395,14 @@ export default async function handler(req: Req, res: ServerResponse) {
           },
         })),
         metadata: {
-          purpose,
+          purpose: packageCheckoutPurpose,
+          checkoutOwnerVerified: "1",
           planId,
           locale,
           script: extras.script ? "1" : "0",
           creative: extras.creativeScript ? "1" : "0",
           duration: extras.duration ? "1" : "0",
-          ...(clientId ? { clientId } : {}),
+          clientId,
           ...(customQuoteId ? { customQuoteId } : {}),
           ...(draftId ? { draftId } : {}),
           ...(projectName ? { projectName } : {}),
@@ -397,7 +439,7 @@ export default async function handler(req: Req, res: ServerResponse) {
         return
       }
       const session = await stripe.checkout.sessions.retrieve(id, {
-        expand: ["payment_intent.payment_method", "payment_intent.latest_charge"],
+        expand: checkoutPaymentExpansion,
       })
       const metadata = session.metadata
       const planId = metadata?.planId ?? ""
@@ -408,9 +450,8 @@ export default async function handler(req: Req, res: ServerResponse) {
       }
       if (
         session.livemode !== isLiveKey ||
-        metadata?.purpose !== purpose ||
-        !planId ||
-        session.currency !== "usd"
+        !isPackageCheckout(session) ||
+        !checkoutBelongsToUser(session, auth.user)
       ) {
         sendJson(res, 404, { error: "invalid_session" })
         return
@@ -446,6 +487,27 @@ export default async function handler(req: Req, res: ServerResponse) {
                 ? "failed"
                 : "open"
 
+      let orderId: string | undefined
+      if (status === "paid") {
+        try {
+          if (runtimeEnv.isProduction && !supabaseServiceRoleKey) {
+            throw new Error("checkout_unavailable")
+          }
+          orderId = await fulfillPackageCheckout(
+            session,
+            clientId,
+            billingDb,
+            runtimeEnv.appPublicUrl,
+            env,
+            Boolean(supabaseServiceRoleKey)
+          )
+        } catch (error) {
+          console.error("[api/stripe-preview/session] Checkout fulfillment failed", error)
+          sendJson(res, 503, { error: "checkout_fulfillment_failed" })
+          return
+        }
+      }
+
       const receipt: StripePreviewReceipt = {
         id,
         planId,
@@ -453,6 +515,7 @@ export default async function handler(req: Req, res: ServerResponse) {
         total: (session.amount_total ?? 0) / 100,
         method,
         status,
+        orderId,
         receiptUrl: latestCharge?.receipt_url ?? undefined,
         livemode: session.livemode,
       }

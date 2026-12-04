@@ -74,7 +74,7 @@ export const clientNavMorphIcons: Record<
 }
 
 export const teamNavMorphIcons: Record<
-  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions",
+  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions" | "previews",
   MorphIconPair
 > = {
   orders: { idle: Inbox, active: ClipboardCheck },
@@ -83,6 +83,7 @@ export const teamNavMorphIcons: Record<
   quote: { idle: FileText, active: Send },
   clients: { idle: Users, active: ContactRound },
   permissions: { idle: Lock, active: ShieldCheck },
+  previews: { idle: Video, active: CirclePlay },
 }
 
 export const notificationBellMorphIcons = {

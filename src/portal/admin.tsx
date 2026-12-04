@@ -99,6 +99,7 @@ import {
 import { EditableOrderTitle } from "./production"
 import { TeamConsoleLayout, type TeamNavKey } from "./team-console"
 import { V6AdminClientsDirectory } from "./v6-admin-clients"
+import { VideoStylePreviewSettings } from "./video-style-preview-settings"
 
 const clientDirectoryMeta: Record<
   string,
@@ -1521,11 +1522,11 @@ export function AdminOrdersPage() {
   )
 }
 
-type SettingsTabId = "pricing" | "quote" | "clients"
+type SettingsTabId = "pricing" | "quote" | "clients" | "previews"
 
 export function AdminSettingsPage() {
   const { t, href } = usePortal()
-  const { can } = useTeamAuth()
+  const { can, member } = useTeamAuth()
   const [query] = useSearchParams()
 
   const allTabs: {
@@ -1552,15 +1553,15 @@ export function AdminSettingsPage() {
 
   const allowedTabs = allTabs.filter((item) => can(item.permission))
   const requestedTab = query.get("tab") as SettingsTabId | null
-  const activeTab =
-    allowedTabs.find((item) => item.id === requestedTab)?.id ??
-    allowedTabs[0]?.id
+  const activeTab = requestedTab === "previews"
+    ? (member?.roleId === "admin" ? "previews" : undefined)
+    : allowedTabs.find((item) => item.id === requestedTab)?.id ?? allowedTabs[0]?.id
 
   if (!activeTab) {
     return (
       <TeamConsoleLayout
-        activeNav="pricing"
-        heading={<h1>{t("运营配置", "Operations")}</h1>}
+        activeNav={requestedTab === "previews" ? "previews" : "pricing"}
+        heading={<h1>{requestedTab === "previews" ? t("演示视频", "Demo videos") : t("运营配置", "Operations")}</h1>}
       >
         <main className="flex flex-1 items-center justify-center p-6">
           <Empty className="max-w-md border bg-card">
@@ -1573,8 +1574,8 @@ export function AdminSettingsPage() {
               </EmptyTitle>
               <EmptyDescription>
                 {t(
-                  "当前角色未被分配运营配置权限，请联系管理员开启。",
-                  "Your current role does not have permission to access operations settings."
+                  "当前角色无权访问此设置。",
+                  "Your current role cannot access these settings."
                 )}
               </EmptyDescription>
             </EmptyHeader>
@@ -1589,12 +1590,14 @@ export function AdminSettingsPage() {
     )
   }
 
-  const currentTabMeta = allowedTabs.find((item) => item.id === activeTab)!
+  const heading = activeTab === "previews"
+    ? t("演示视频", "Demo videos")
+    : allowedTabs.find((item) => item.id === activeTab)?.label
 
   return (
     <TeamConsoleLayout
       activeNav={activeTab as TeamNavKey}
-      heading={<h1>{currentTabMeta.label}</h1>}
+      heading={<h1>{heading}</h1>}
     >
       <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:gap-6 sm:px-8 sm:py-6">
         {activeTab === "pricing" && can("settings:pricing") && (
@@ -1607,6 +1610,7 @@ export function AdminSettingsPage() {
         {activeTab === "clients" && can("settings:clients") && (
           <V6AdminClientsDirectory />
         )}
+        {activeTab === "previews" && <VideoStylePreviewSettings />}
       </main>
     </TeamConsoleLayout>
   )

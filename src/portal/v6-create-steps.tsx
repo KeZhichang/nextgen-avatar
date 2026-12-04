@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router"
 import { AnimatePresence, LayoutGroup, motion } from "motion/react"
+import { startOfToday } from "date-fns"
 import {
   AlertCircle,
   Briefcase,
@@ -135,12 +136,7 @@ import {
   v6PhotoSlotMorphIcons,
   v6VoiceRecordMorphIcons,
 } from "./morph-icons"
-import {
-  V6_ACADEMY_PRESETS,
-  V6_CINEMATIC_PREVIEW_VIDEO,
-  V6_INDUSTRIES,
-  V6_PRESENTER_PREVIEW_VIDEO,
-} from "./v6-academy"
+import { V6_ACADEMY_PRESETS, V6_INDUSTRIES } from "./v6-academy"
 import { computeExtraRuntimeBlocks } from "./v6-entitlements"
 import {
   V6_PHOTO_QUALITY_REMINDER,
@@ -155,6 +151,12 @@ import {
   type UploadedMediaRef,
   type VideoProject,
 } from "./v6-types"
+import {
+  defaultVideoStylePreviews,
+  loadVideoStylePreviews,
+  useVideoStylePreview,
+  type VideoStylePreviews,
+} from "./video-style-previews"
 
 const PHOTO_MAX_BYTES = 15 * 1024 * 1024
 const VOICE_MAX_BYTES = 20 * 1024 * 1024
@@ -412,6 +414,18 @@ export function StepVideoStyle({
   const trialAvail = entitlementSummary.trial.available
   const presenterEverPurchased = entitlementSummary.presenter.granted > 0
   const cinematicEverPurchased = entitlementSummary.cinematic.granted > 0
+  const { authUser } = useDemo()
+  const demo = Boolean(authUser?.isDemo)
+  const [previews, setPreviews] = useState<VideoStylePreviews>()
+  const presenterPreview = useVideoStylePreview("presenter", previews?.presenter, demo)
+  const cinematicPreview = useVideoStylePreview("cinematic", previews?.cinematic, demo)
+  useEffect(() => {
+    let active = true
+    void loadVideoStylePreviews(demo).then((values) => {
+      if (active) setPreviews(values)
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [demo])
 
   const returnTo = href("workspace", {
     create: "1",
@@ -490,10 +504,9 @@ export function StepVideoStyle({
         >
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div
-              role="radio"
+              role={presenterAvail > 0 ? "radio" : undefined}
               tabIndex={presenterAvail > 0 ? 0 : -1}
-              aria-checked={entitlementType === "presenter" && presenterAvail > 0}
-              aria-disabled={presenterAvail <= 0}
+              aria-checked={presenterAvail > 0 ? entitlementType === "presenter" : undefined}
               onClick={() => {
                 if (presenterAvail > 0) onSelectType("presenter", "presenter")
               }}
@@ -534,7 +547,7 @@ export function StepVideoStyle({
                     className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
                   >
                     <MediaPlayerVideo
-                      src={V6_PRESENTER_PREVIEW_VIDEO}
+                      src={presenterPreview.url || defaultVideoStylePreviews.presenter}
                       muted
                       loop
                       playsInline
@@ -631,10 +644,9 @@ export function StepVideoStyle({
             </div>
 
             <div
-              role="radio"
+              role={cinematicAvail > 0 ? "radio" : undefined}
               tabIndex={cinematicAvail > 0 ? 0 : -1}
-              aria-checked={entitlementType === "cinematic" && cinematicAvail > 0}
-              aria-disabled={cinematicAvail <= 0}
+              aria-checked={cinematicAvail > 0 ? entitlementType === "cinematic" : undefined}
               onClick={() => {
                 if (cinematicAvail > 0) onSelectType("cinematic", "cinematic")
               }}
@@ -675,7 +687,7 @@ export function StepVideoStyle({
                     className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
                   >
                     <MediaPlayerVideo
-                      src={V6_CINEMATIC_PREVIEW_VIDEO}
+                      src={cinematicPreview.url || defaultVideoStylePreviews.cinematic}
                       muted
                       loop
                       playsInline
@@ -1000,15 +1012,18 @@ function V6PhotoUploadSlot({
   photos,
   onAddPhotos,
   onRemovePhoto,
+  onUploadActivity,
+  localOnly,
 }: {
   projectId: string
   slot: (typeof PHOTO_SLOTS)[number]
   photos: UploadedMediaRef[]
   onAddPhotos: (added: UploadedMediaRef[]) => void
   onRemovePhoto: (fileId: string, name: string) => void
+  onUploadActivity: (change: number) => void
+  localOnly: boolean
 }) {
   const { t } = usePortal()
-  const { authUser } = useDemo()
   const [entries, setEntries] = useState<UploadSlotEntry[]>(() =>
     buildInitialPhotoEntries(photos)
   )
@@ -1096,72 +1111,51 @@ function V6PhotoUploadSlot({
     }
   ) {
     if (acceptedFiles.length === 0) return
-    const uploadedRefs: UploadedMediaRef[] = []
-    const refByFile = new Map<File, UploadedMediaRef>()
-
+    onUploadActivity(1)
     try {
-      const remote = await uploadProjectFiles(
-        projectId,
-        "photos",
-        acceptedFiles,
-        {
-          localOnly: authUser?.isDemo,
-          onProgress: (percent) => {
-            acceptedFiles.forEach((f) => options.onProgress(f, percent))
-          },
-        }
-      )
-      acceptedFiles.forEach((file, idx) => {
-        const item = remote[idx]
-        if (!item) return
-        const ref: UploadedMediaRef = {
-          fileId: item.fileId,
-          name: item.name,
-          contentType: item.type || file.type,
-          size: item.size || file.size,
-          category: slot.category,
-          uploadedAt: new Date().toISOString(),
-        }
-        uploadedRefs.push(ref)
-        refByFile.set(file, ref)
-      })
-    } catch {
-      for (const file of acceptedFiles) {
-        try {
-          const dataUrl = await readAsDataUrl(file)
-          const ref: UploadedMediaRef = {
-            fileId: dataUrl,
-            name: file.name,
-            contentType: file.type,
-            size: file.size,
+      const results = await Promise.allSettled(
+        acceptedFiles.map(async (file): Promise<UploadedMediaRef> => {
+          const [item] = await uploadProjectFiles(projectId, "photos", [file], {
+            localOnly,
+            onProgress: (percent) => options.onProgress(file, percent),
+          })
+          return {
+            fileId: item.fileId,
+            name: item.name,
+            contentType: item.type || file.type,
+            size: item.size || file.size,
             category: slot.category,
             uploadedAt: new Date().toISOString(),
           }
-          uploadedRefs.push(ref)
-          refByFile.set(file, ref)
-        } catch {
-          options.onError(file, new Error("Upload failed"))
+        })
+      )
+      const refByFile = new Map<File, UploadedMediaRef>()
+      const failedFiles = new Set<File>()
+      results.forEach((result, index) => {
+        const file = acceptedFiles[index]
+        if (result.status === "fulfilled") {
+          refByFile.set(file, result.value)
+          options.onSuccess(file)
+        } else {
+          failedFiles.add(file)
+          const message = t("上传失败，请重新选择此照片。", "Upload failed. Please select this photo again.")
+          options.onError(file, new Error(message))
+          toast.error(`${file.name}: ${message}`)
         }
-      }
-    }
-
-    setEntries((prev) =>
-      prev.map((entry) => {
+      })
+      setEntries((prev) => prev.filter((entry) => !failedFiles.has(entry.file)).map((entry) => {
         const ref = refByFile.get(entry.file)
         if (!ref) return entry
-        const nextEntry: UploadSlotEntry = { ...entry, ref, uploading: false }
+        const nextEntry = { ...entry, ref, uploading: false }
         hydratedPhotoEntryCache.set(photoCacheKey(ref), nextEntry)
         return nextEntry
-      })
-    )
-
-    refByFile.forEach((_ref, file) => {
-      options.onSuccess(file)
-    })
-
-    if (uploadedRefs.length > 0) {
-      onAddPhotos(uploadedRefs)
-      toast.success(t("照片已上传", "Photo uploaded"))
+      }))
+      if (refByFile.size > 0) {
+        onAddPhotos([...refByFile.values()])
+        toast.success(t("照片已上传", "Photo uploaded"))
+      }
+    } finally {
+      onUploadActivity(-1)
     }
   }
 
@@ -1288,6 +1282,7 @@ function V6PhotoUploadSlot({
                             type="button"
                             size="icon-xs"
                             variant="secondary"
+                            disabled={entry.uploading}
                             aria-label={t("删除照片", "Remove photo")}
                             className="absolute top-1.5 right-1.5 rounded-full bg-card/90 shadow-xs backdrop-blur-xs hover:bg-card"
                           >
@@ -1314,6 +1309,7 @@ function V6PhotoUploadSlot({
                             type="button"
                             size="icon-xs"
                             variant="ghost"
+                            disabled={entry.uploading}
                             aria-label={t("删除照片", "Remove photo")}
                           >
                             <X aria-hidden="true" />
@@ -1341,28 +1337,28 @@ export function StepAppearance({
   projectId,
   materials,
   onChange,
+  onUploadActivity,
 }: {
   projectId: string
   materials: ProjectRawMaterials
-  onChange: (next: ProjectRawMaterials) => void
+  onChange: (update: (previous: ProjectRawMaterials) => ProjectRawMaterials) => void
+  onUploadActivity: (change: number) => void
   error?: string
 }) {
   const { t } = usePortal()
+  const { authUser } = useDemo()
 
   function addPhotos(added: UploadedMediaRef[]) {
-    onChange({
-      ...materials,
-      photos: [...materials.photos, ...added],
-    })
+    onChange((previous) => ({ ...previous, photos: [...previous.photos, ...added] }))
   }
 
   function removePhoto(fileId: string, name: string) {
-    onChange({
-      ...materials,
-      photos: materials.photos.filter(
+    onChange((previous) => ({
+      ...previous,
+      photos: previous.photos.filter(
         (p) => !(p.fileId === fileId && p.name === name)
       ),
-    })
+    }))
   }
 
   return (
@@ -1402,6 +1398,8 @@ export function StepAppearance({
             photos={materials.photos.filter((p) => p.category === slot.category)}
             onAddPhotos={addPhotos}
             onRemovePhoto={removePhoto}
+            onUploadActivity={onUploadActivity}
+            localOnly={Boolean(authUser?.isDemo)}
           />
         ))}
       </div>
@@ -1417,9 +1415,10 @@ export function StepAppearance({
                 id="v6-appearance-pref"
                 rows={2}
                 value={materials.appearancePreferences || ""}
-                onChange={(e) =>
-                  onChange({ ...materials, appearancePreferences: e.target.value })
-                }
+                onChange={(e) => {
+                  const appearancePreferences = e.target.value
+                  onChange((previous) => ({ ...previous, appearancePreferences }))
+                }}
                 placeholder={t(
                   "例如：深色西装外套、自然妆容、温暖室内背景…",
                   "e.g. Navy blazer, natural look, bright modern office lighting…"
@@ -1436,7 +1435,7 @@ export function StepAppearance({
                   </InputGroupText>
                   <InputGroupButton
                     onClick={() =>
-                      onChange({ ...materials, appearancePreferences: "" })
+                      onChange((previous) => ({ ...previous, appearancePreferences: "" }))
                     }
                   >
                     <X aria-hidden="true" />
@@ -3489,6 +3488,7 @@ export function StepVideoContent({
                   <PopoverContent className="w-auto p-0" align="start">
                     <Calendar
                       mode="single"
+                      disabled={{ before: startOfToday() }}
                       selected={parsedTargetDate}
                       onSelect={(date) => {
                         if (!date) {

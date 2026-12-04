@@ -411,6 +411,7 @@ export type StripePreviewReceipt = {
   total: number
   method: "card" | "apple" | "ach"
   status: "paid" | "processing" | "open" | "expired" | "failed"
+  orderId?: string
   receiptUrl?: string
   livemode?: boolean
 }

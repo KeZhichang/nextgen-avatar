@@ -239,8 +239,6 @@ export function StripePreviewPayment({
   extras,
   addons,
   addonIds,
-  clientId,
-  customerEmail,
   customQuoteId,
   draftId,
   projectName,
@@ -255,8 +253,6 @@ export function StripePreviewPayment({
   extras: CheckoutExtras
   addons?: { name: string; price: number }[]
   addonIds?: string[]
-  clientId?: string
-  customerEmail?: string
   customQuoteId?: string
   draftId?: string
   projectName?: string
@@ -281,8 +277,6 @@ export function StripePreviewPayment({
     },
     addons: addons?.length ? addons : undefined,
     addonIds: addonIds?.length ? addonIds : undefined,
-    clientId: clientId || undefined,
-    customerEmail: customerEmail || undefined,
     customQuoteId: customQuoteId || undefined,
     draftId: draftId || undefined,
     projectName: projectName || undefined,
@@ -409,13 +403,13 @@ export function StripePreviewStatus({
   reset,
 }: {
   sessionId: string
-  onPaid: (receipt: StripePreviewReceipt) => void
+  onPaid: (receipt: StripePreviewReceipt) => Promise<void>
   onNonPaid?: () => void
   reset: () => void
 }) {
   const { t } = usePortal()
   const [status, setStatus] = useState<StripePreviewReceipt["status"]>()
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const finish = useEffectEvent(onPaid)
   const notifyNonPaid = useEffectEvent(() => onNonPaid?.())
@@ -425,24 +419,33 @@ export function StripePreviewStatus({
     let timer: number | undefined
     async function check() {
       try {
+        const session = await getSupabaseClient()?.auth.getSession()
+        const token = session?.data.session?.access_token
         const response = await fetch(
           `/api/stripe-preview/session?id=${encodeURIComponent(sessionId)}`,
-          { signal: abort.signal }
+          {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            signal: abort.signal,
+          }
         )
-        if (!response.ok) throw new Error("Status request failed")
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { error?: string } | null
+          throw new Error(payload?.error ?? "status_failed")
+        }
         const receipt = (await response.json()) as StripePreviewReceipt
         if (abort.signal.aborted) return
         setStatus(receipt.status)
         if (receipt.status === "paid") {
-          finish(receipt)
+          if (!receipt.orderId) throw new Error("checkout_fulfillment_failed")
+          await finish(receipt)
         } else {
           notifyNonPaid()
           if (receipt.status === "processing")
             timer = window.setTimeout(() => void check(), 5000)
         }
-      } catch {
+      } catch (error) {
         if (!abort.signal.aborted) {
-          setFailed(true)
+          setFailed(error instanceof Error ? error.message : "status_failed")
           notifyNonPaid()
         }
       }
@@ -458,12 +461,19 @@ export function StripePreviewStatus({
     return (
       <Alert variant="destructive">
         <AlertDescription className="grid gap-3">
-          {t("暂时无法读取付款结果。", "Couldn't retrieve the payment status.")}
+          {failed === "checkout_fulfillment_failed"
+            ? t(
+                "已确认付款，额度暂未到账。请重新检查，无需再次付款。",
+                "Payment confirmed. Credits are still pending. Check again without making another payment."
+              )
+            : failed === "invalid_session"
+              ? t("当前账号无法关联这笔付款。", "This payment could not be linked to your account.")
+              : t("暂时无法读取付款结果。", "Couldn't retrieve the payment status.")}
           <Button
             variant="outline"
             className="justify-self-start"
             onClick={() => {
-              setFailed(false)
+              setFailed(null)
               setAttempt((value) => value + 1)
             }}
           >

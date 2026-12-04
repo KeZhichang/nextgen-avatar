@@ -81,6 +81,7 @@ import {
   stripePreviewConfigured,
 } from "./stripe-preview-payment"
 import { BackLink, PageWidth, TopBar } from "./layout"
+import { useV6Studio } from "./v6-store"
 import {
   AppMorphIcon,
   checkoutPlanMorphIcons,
@@ -655,13 +656,20 @@ export function AuthPage() {
 }
 
 export function CheckoutPage() {
+  const [query] = useSearchParams()
+  return <CheckoutForm key={JSON.stringify([query.get("plan"), query.get("quote")])} />
+}
+
+function CheckoutForm() {
   const { href, t, zh, locale } = usePortal()
+  const { refresh: refreshEntitlements } = useV6Studio()
   const navigate = useNavigate()
   const [query, setQuery] = useSearchParams()
   const {
     data,
     authUser,
     isLiveSupabase,
+    refreshFromSupabase,
     createOrder,
     loadCustomQuote,
     setPortalTransition,
@@ -741,12 +749,18 @@ export function CheckoutPage() {
       : undefined
   const rawRequestedPlanParam = query.get("plan")?.trim() || ""
   const rawReturnTo = query.get("returnTo")?.trim() || ""
+  const stripeSessionId = query.get("stripe_session")
+  const requestedReturnTo = rawReturnTo.startsWith(`/${locale}/`)
+    ? rawReturnTo
+    : null
   useEffect(() => {
     if (typeof window === "undefined") return
-    if (rawReturnTo && rawReturnTo.startsWith(`/${locale}/`)) {
-      window.sessionStorage.setItem("nextgen_checkout_return_to", rawReturnTo)
+    if (requestedReturnTo) {
+      window.sessionStorage.setItem("nextgen_checkout_return_to", requestedReturnTo)
+    } else if (!stripeSessionId) {
+      window.sessionStorage.removeItem("nextgen_checkout_return_to")
     }
-  }, [rawReturnTo, locale])
+  }, [requestedReturnTo, stripeSessionId])
   const {
     basePlanId: requestedPlanId,
     scriptOption: requestedScriptOption,
@@ -826,30 +840,11 @@ export function CheckoutPage() {
   )
 
   const [billing, setBilling] = useState<BillingPeriod>(requestedBilling)
-  const [choice, setChoice] = useState(() => {
-    if (quotedPlan) return "quote"
-    if (
-      requestedPlanId &&
-      selectablePlans.some((item) => item.id === requestedPlanId)
-    ) {
-      return requestedPlanId
-    }
-    return (
-      selectablePlans.find(
-        (item) =>
-          item.id === "presenter-4" ||
-          (!item.id.endsWith("-single") && !isYearlyPlanId(item.id))
-      )?.id ??
-      selectablePlans[0]?.id ??
-      plans[0]?.id ??
-      "presenter-4"
-    )
-  })
+  const [choice, setChoice] = useState<string>()
   const requestedTrialWhileRepeat =
     requestedPlanId === "trial" && isRepeatCustomer && !quotedPlan
-  const isMockCheckout = isTestEnvironment && (!isLiveSupabase || authUser?.isDemo)
-  const stripeSession =
-    stripePreviewConfigured && !isMockCheckout ? query.get("stripe_session") : null
+  const isDemoCheckout = isTestEnvironment && (!isLiveSupabase || authUser?.isDemo)
+  const stripeSession = stripePreviewConfigured ? stripeSessionId : null
   const [scriptOption, setScriptOption] = useState<ScriptOption>(() => {
     if (Boolean(stripeSession) && query.get("creative") === "1") {
       return "creative"
@@ -864,7 +859,13 @@ export function CheckoutPage() {
       duration: Boolean(stripeSession) && query.get("duration") === "1",
     })
   )
-  const [created, setCreated] = useState("")
+  const [completedPayment, setCompletedPayment] = useState<{
+    orderId: string
+    draftReturnTo: string | null
+  }>()
+  const created = completedPayment?.orderId
+  const draftReturnTo = completedPayment?.draftReturnTo
+  const paymentSuccessPath = draftReturnTo ?? href("workspace")
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [receipt, setReceipt] = useState<StripePreviewReceipt>()
@@ -872,7 +873,7 @@ export function CheckoutPage() {
   const redirectedOrderRef = useRef("")
 
   useEffect(() => {
-    if (!stripeSession || !stripePreviewConfigured || created) return
+    if (!stripeSession || isDemoCheckout || created) return
     if (startedConfirmRef.current === stripeSession) return
     startedConfirmRef.current = stripeSession
     setPortalTransition({
@@ -881,67 +882,47 @@ export function CheckoutPage() {
       captionZh: "正在确认付款结果…",
       captionEn: "Confirming your payment…",
     })
-    // Preload destination order-chat chunk while confirming payment so navigation never flashes
-    void import("./production").catch(() => undefined)
-  }, [stripeSession, created, setPortalTransition])
+  }, [stripeSession, isDemoCheckout, created, setPortalTransition])
 
   useEffect(() => {
     if (!created) return
     if (redirectedOrderRef.current === created) return
     redirectedOrderRef.current = created
-    const storedReturnTo =
-      typeof window !== "undefined"
-        ? window.sessionStorage.getItem("nextgen_checkout_return_to")
-        : null
-    const safeReturnTo =
-      rawReturnTo && rawReturnTo.startsWith(`/${locale}/`)
-        ? rawReturnTo
-        : storedReturnTo && storedReturnTo.startsWith(`/${locale}/`)
-          ? storedReturnTo
-          : null
-    if (safeReturnTo && typeof window !== "undefined") {
-      window.sessionStorage.removeItem("nextgen_checkout_return_to")
-    }
-    const targetPath =
-      safeReturnTo ||
-      (isMockCheckout
-        ? `/${locale}/workspace`
-        : `/${locale}/order-chat?order=${encodeURIComponent(created)}`)
     setPortalTransition({
       portal: "client",
       step: 1,
-      captionZh: safeReturnTo
+      captionZh: draftReturnTo
         ? "付款成功，正在返回视频创建步骤…"
-        : "付款成功，正在进入订单工作台…",
-      captionEn: safeReturnTo
+        : "付款成功，正在返回工作台…",
+      captionEn: draftReturnTo
         ? "Payment confirmed · Returning to your video draft…"
-        : "Payment confirmed · Opening your order workspace…",
+        : "Payment confirmed · Opening your workspace…",
     })
-    void Promise.all([
-      import("./production").catch(() => undefined),
-      new Promise((resolve) => window.setTimeout(resolve, 600)),
-    ]).then(() => {
-      void navigate(targetPath, { replace: true })
+    window.setTimeout(() => {
+      void navigate(paymentSuccessPath, { replace: true })
       finishPortalTransition("client", {
-        zh: safeReturnTo ? "权益已入账" : "订单已就绪",
-        en: safeReturnTo ? "Credits added" : "Order workspace ready",
+        zh: draftReturnTo ? "权益已入账" : "工作台已就绪",
+        en: draftReturnTo ? "Credits added" : "Workspace ready",
       })
-    })
+    }, 600)
   }, [
     created,
-    isMockCheckout,
-    locale,
-    rawReturnTo,
+    draftReturnTo,
+    paymentSuccessPath,
     navigate,
     setPortalTransition,
     finishPortalTransition,
   ])
   const locked = Boolean(created || stripeSession) || busy
-  const chosenPlan = plans.find((item) => item.id === choice)
   const selected =
-    (chosenPlan && !isTrialLocked(chosenPlan)
-      ? chosenPlan
-      : selectablePlans[0]) ?? plans[0]
+    selectablePlans.find((item) => item.id === choice) ??
+    quotedPlan ??
+    selectablePlans.find((item) => item.id === requestedPlanId) ??
+    selectablePlans.find(
+      (item) => item.id === "presenter-4" || (!item.id.endsWith("-single") && !isYearlyPlanId(item.id))
+    ) ??
+    selectablePlans[0] ??
+    plans[0]
   const plan =
     plans.find((item) => item.id === receipt?.planId) ??
     stripePreviewPlans.find((item) => item.id === receipt?.planId) ??
@@ -1016,46 +997,27 @@ export function CheckoutPage() {
       price: item.price,
     })),
   ]
-  const useStripe = stripePreviewConfigured && !isMockCheckout && total > 0
+  const useStripe = stripePreviewConfigured && !isDemoCheckout && total > 0
 
-  function recordPayment(paid: StripePreviewReceipt) {
-    const paidPlan =
-      plans.find((item) => item.id === paid.planId) ??
-      stripePreviewPlans.find((item) => item.id === paid.planId) ??
-      plan
+  function completeCheckout(orderId: string) {
+    const storedReturnTo = stripeSessionId
+      ? window.sessionStorage.getItem("nextgen_checkout_return_to")
+      : null
+    window.sessionStorage.removeItem("nextgen_checkout_return_to")
+    setCompletedPayment({
+      orderId,
+      draftReturnTo:
+        requestedReturnTo ??
+        (storedReturnTo?.startsWith(`/${locale}/`) ? storedReturnTo : null),
+    })
+  }
+
+  async function recordPayment(paid: StripePreviewReceipt) {
+    if (!paid.orderId) return
+    await refreshFromSupabase()
+    await refreshEntitlements()
     setReceipt(paid)
-    setChoice(paidPlan.id)
-    setBilling(isYearlyPlanId(paidPlan.id) ? "yearly" : "monthly")
-    setScriptOption(
-      paid.extras.creativeScript
-        ? "creative"
-        : paid.extras.script
-          ? "professional"
-          : "supplied"
-    )
-    setSelectedAddons({ duration: Boolean(paid.extras.duration) })
-    const paidAddonIds = [
-      ...(paid.extras.creativeScript
-        ? ["creative-script"]
-        : paid.extras.script
-          ? ["script"]
-          : []),
-      ...(paid.extras.duration ? ["duration"] : []),
-    ]
-    setCreated(
-      createOrder(paidPlan, paid.total, paid.method, {
-        paymentSession: paid.id,
-        projectName:
-          paidPlan.id === "quote"
-            ? resolvedQuoteName
-            : queryProject || activeDraftPayload?.topicTitle || undefined,
-        addonIds: paidAddonIds.length ? paidAddonIds : activeAddonIds,
-        customQuoteId: paidPlan.id === "quote" && quote ? quote : undefined,
-        receiptUrl: paid.receiptUrl,
-        draftId: draftId || undefined,
-        draftPayload: activeDraftPayload,
-      })
-    )
+    completeCheckout(paid.orderId)
   }
 
   function resumeCheckout() {
@@ -2385,19 +2347,31 @@ export function CheckoutPage() {
                   </div>
                 </div>
                 <p className="text-xs text-emerald-800/90">
-                  {t("正在进入订单工作台…", "Opening your order workspace…")}
+                  {draftReturnTo
+                    ? t("正在返回视频创建步骤…", "Returning to your video draft…")
+                    : t("正在返回工作台…", "Opening your workspace…")}
                 </p>
                 <Button asChild size="lg" className="w-full">
-                  <Link
-                    to={isMockCheckout ? href("workspace") : href("order-chat", { order: created })}
-                  >
-                    {isMockCheckout
-                      ? t("返回工作台查看额度", "View credits in workspace")
-                      : t("立即进入订单工作台", "Open order workspace now")}
+                  <Link to={paymentSuccessPath} replace>
+                    {draftReturnTo
+                      ? t("继续创建视频", "Continue creating your video")
+                      : t("返回工作台查看额度", "View credits in workspace")}
                   </Link>
                 </Button>
               </div>
-            ) : stripeSession && stripePreviewConfigured ? (
+            ) : stripeSession && isDemoCheckout ? (
+              <Alert>
+                <AlertDescription className="grid gap-3">
+                  {t(
+                    "这笔 Stripe 付款无法关联到演示账号。演示订单会使用模拟支付。",
+                    "This Stripe payment cannot be linked to a demo account. Demo orders use simulated payments."
+                  )}
+                  <Button variant="outline" className="justify-self-start" onClick={resumeCheckout}>
+                    {t("返回结算", "Back to checkout")}
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            ) : stripeSession ? (
               <StripePreviewStatus
                 key={stripeSession}
                 sessionId={stripeSession}
@@ -2415,8 +2389,6 @@ export function CheckoutPage() {
                 extras={stripeExtras}
                 addons={stripeAddonPayload}
                 addonIds={activeAddonIds}
-                clientId={authUser && !authUser.isDemo ? authUser.id : undefined}
-                customerEmail={authUser?.email || data.account.email || undefined}
                 customQuoteId={plan.id === "quote" && quote ? quote : undefined}
                 draftId={draftId || undefined}
                 projectName={
@@ -2428,16 +2400,14 @@ export function CheckoutPage() {
                 total={total}
                 setBusy={setBusy}
               />
-            ) : (
+            ) : isDemoCheckout ? (
               <div className="flex flex-col gap-3">
-                {isMockCheckout && (
-                  <p className="text-xs text-muted-foreground">
-                    {t(
-                      "演示支付将在当前浏览器创建示例订单并增加视频额度。",
-                      "Simulated payment creates a demo order and adds video credits in this browser."
-                    )}
-                  </p>
-                )}
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    "演示支付只更新当前浏览器的演示额度。要测试 Stripe，请使用测试客户账号登录。",
+                    "Simulated payments update demo credits in this browser. Sign in as a test customer to use Stripe."
+                  )}
+                </p>
                 <CheckoutPayment
                   total={total}
                   email={data.account.email}
@@ -2451,7 +2421,7 @@ export function CheckoutPage() {
                       )
                       return
                     }
-                    setCreated(
+                    completeCheckout(
                       createOrder(plan, total, method, {
                         projectName:
                           queryProject || activeDraftPayload?.topicTitle || undefined,
@@ -2463,12 +2433,18 @@ export function CheckoutPage() {
                   }}
                 />
               </div>
+            ) : (
+              <Alert variant="destructive">
+                <AlertDescription>
+                  {t("支付暂不可用，请稍后重试。", "Checkout is temporarily unavailable. Please try again later.")}
+                </AlertDescription>
+              </Alert>
             )}
           </CardContent>
           <CardFooter className="justify-center text-xs text-muted-foreground">
             {t(
-              "付款确认后自动建单，可随时在工作台下载收据。",
-              "Orders open automatically after payment. Receipts stay in Billing."
+              "付款确认后返回工作台，可在账单页下载收据。",
+              "After payment, return to your workspace. Download receipts from Billing."
             )}
           </CardFooter>
         </Card>

@@ -41,11 +41,7 @@ export default defineConfig(({ mode }) => {
   plugins: [
     react(),
     tailwindcss(),
-    stripePreviewPlugin(runtimeEnv.stripeSecretKey, {
-      supabaseUrl: runtimeEnv.supabaseUrl,
-      supabaseAnonKey: runtimeEnv.supabaseAnonKey,
-      supabaseServiceRoleKey: runtimeEnv.supabaseServiceRoleKey,
-    }),
+    stripePreviewPlugin(runtimeEnv, mergedEnv),
     r2StoragePlugin({
       ...mergedEnv,
       VITE_APP_ENV: runtimeEnv.appEnv,

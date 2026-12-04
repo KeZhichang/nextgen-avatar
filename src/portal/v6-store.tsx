@@ -876,6 +876,7 @@ export type V6StudioContextValue = {
   createProjectDraft: (
     initial?: Partial<VideoProject>
   ) => Promise<VideoProject>
+  loadProjectDraft: (projectId: string) => Promise<VideoProject | undefined>
   saveProjectDraft: (
     projectId: string,
     patch: Partial<VideoProject>
@@ -1111,7 +1112,6 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         actionsRes,
         notesRes,
         consentsRes,
-        ordersRes,
       ] = await Promise.all([
         sb
           .from("entitlement_buckets")
@@ -1150,10 +1150,6 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           .from("consent_records")
           .select("*")
           .order("accepted_at", { ascending: false }),
-        sb
-          .from("orders")
-          .select("id, client_id, plan_id, addon_ids, video_credits_total")
-          .eq("client_id", activeUserId),
       ])
 
       if (requestId !== refreshId.current) return
@@ -1161,79 +1157,9 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         setEntitlementsError(bucketsRes.error.message)
       }
 
-      let mappedBuckets = (bucketsRes.data ?? []).map((r) =>
-        mapBucketRow(r as AnyRow)
-      )
-      let mappedLedger = (ledgerRes.data ?? []).map((r) =>
-        mapLedgerRow(r as AnyRow)
-      )
-
-      // Self-healing idempotent backfill: if a paid order exists in public.orders
-      // without any corresponding entitlement_buckets (e.g. client-vs-webhook race),
-      // grant its typed entitlements idempotently and re-read buckets.
-      if (!bucketsRes.error && !ordersRes.error && ordersRes.data?.length) {
-        const grantedOrderIds = new Set(
-          mappedBuckets
-            .map((b) => b.sourceOrderId)
-            .filter((id): id is string => Boolean(id))
-        )
-        const ungrantedOrders = (ordersRes.data as AnyRow[]).filter(
-          (o) =>
-            typeof o.id === "string" &&
-            !grantedOrderIds.has(o.id) &&
-            Number(o.video_credits_total ?? 0) > 0
-        )
-        if (ungrantedOrders.length > 0) {
-          let grantedAny = false
-          for (const ord of ungrantedOrders) {
-            const ordId = String(ord.id)
-            const grants = resolveOrderEntitlementGrants({
-              orderId: ordId,
-              planId: (ord.plan_id as string | null) ?? null,
-              addonIds: Array.isArray(ord.addon_ids)
-                ? (ord.addon_ids as string[])
-                : [],
-              videoCount: Number(ord.video_credits_total ?? 1),
-            })
-            if (grants.length === 0) continue
-            const { error: rpcErr } = await sb.rpc("grant_order_entitlements", {
-              p_user_id: String(ord.client_id || activeUserId),
-              p_order_id: ordId,
-              p_grants: grants,
-              p_actor_id: activeUserId,
-            })
-            if (!rpcErr) grantedAny = true
-          }
-          if (grantedAny) {
-            const [freshBuckets, freshLedger] = await Promise.all([
-              sb
-                .from("entitlement_buckets")
-                .select("*")
-                .order("created_at", { ascending: false }),
-              sb
-                .from("entitlement_ledger")
-                .select("*")
-                .order("created_at", { ascending: false })
-                .limit(100),
-            ])
-            if (!freshBuckets.error && freshBuckets.data) {
-              mappedBuckets = freshBuckets.data.map((r) =>
-                mapBucketRow(r as AnyRow)
-              )
-            }
-            if (!freshLedger.error && freshLedger.data) {
-              mappedLedger = freshLedger.data.map((r) =>
-                mapLedgerRow(r as AnyRow)
-              )
-            }
-          }
-        }
-      }
-
-      if (requestId !== refreshId.current) return
       setState({
-        buckets: mappedBuckets,
-        ledger: mappedLedger,
+        buckets: (bucketsRes.data ?? []).map((r) => mapBucketRow(r as AnyRow)),
+        ledger: (ledgerRes.data ?? []).map((r) => mapLedgerRow(r as AnyRow)),
         avatars: (avatarsRes.data ?? []).map((r) => mapAvatarRow(r as AnyRow)),
         brandProfiles: (brandsRes.data ?? []).map((r) => mapBrandRow(r as AnyRow)),
         projects: (projectsRes.data ?? []).map((r) => mapProjectRow(r as AnyRow)),
@@ -1272,7 +1198,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     if (typeof window === "undefined") return
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<V6OrderGrantEventDetail>).detail
-      if (!detail) return
+      if (!detail || isLiveSupabase) return
       const grants = resolveOrderEntitlementGrants({
         orderId: detail.orderId,
         planId: detail.planId,
@@ -1280,22 +1206,6 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         videoCount: detail.videoCount,
       })
       const targetUserId = detail.userId || activeUserId
-      if (isLiveSupabase) {
-        const sb = getLiveClient()
-        if (sb && grants.length > 0) {
-          void sb
-            .rpc("grant_order_entitlements", {
-              p_user_id: targetUserId,
-              p_order_id: detail.orderId,
-              p_grants: grants,
-              p_actor_id: activeUserId,
-            })
-            .then(() => refresh())
-        } else {
-          void refresh()
-        }
-        return
-      }
       if (grants.length === 0) return
       const ts = nowIso()
       updateLocal((current) => {
@@ -1328,7 +1238,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     }
     window.addEventListener(V6_ORDER_GRANT_EVENT, handler)
     return () => window.removeEventListener(V6_ORDER_GRANT_EVENT, handler)
-  }, [isLiveSupabase, activeUserId, getLiveClient, refresh, updateLocal])
+  }, [isLiveSupabase, activeUserId, updateLocal])
 
   const myBuckets = useMemo(
     () =>
@@ -1433,6 +1343,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         const { data: inserted, error } = await sb
           .from("video_projects")
           .insert({
+            id: draft.id,
             client_id: activeUserId,
             entitlement_type: draft.entitlementType,
             video_style: draft.videoStyle,
@@ -1451,11 +1362,10 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           })
           .select("*")
           .single()
-        if (!error && inserted) {
-          const mapped = mapProjectRow(inserted as AnyRow)
-          updateLocal((c) => ({ ...c, projects: [mapped, ...c.projects] }))
-          return mapped
-        }
+        if (error) throw error
+        const mapped = mapProjectRow(inserted as AnyRow)
+        updateLocal((c) => ({ ...c, projects: [mapped, ...c.projects] }))
+        return mapped
       }
 
       updateLocal((c) => ({ ...c, projects: [draft, ...c.projects] }))
@@ -1472,13 +1382,36 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     ]
   )
 
-  const saveProjectDraft = useCallback(
+  const loadProjectDraft = useCallback(
+    async (projectId: string) => {
+      const cached = stateRef.current.projects.find((project) => project.id === projectId)
+      if (cached) return cached
+      const sb = getLiveClient()
+      if (!sb) return
+
+      const { data, error } = await sb
+        .from("video_projects")
+        .select("*")
+        .eq("id", projectId)
+        .single()
+      if (error) throw error
+      const project = mapProjectRow(data as AnyRow)
+      updateLocal((current) => ({
+        ...current,
+        projects: [project, ...current.projects.filter((item) => item.id !== projectId)],
+      }))
+      return project
+    },
+    [getLiveClient, updateLocal]
+  )
+
+  const persistProjectDraft = useCallback(
     async (
       projectId: string,
       patch: Partial<VideoProject>
     ): Promise<VideoProject | null> => {
       const existing = stateRef.current.projects.find((p) => p.id === projectId)
-      if (!existing) return null
+      if (!existing) throw new Error("project_not_found")
 
       const nextContentSpec = patch.contentSpec
         ? {
@@ -1500,9 +1433,10 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
 
       const sb = getLiveClient()
       if (sb) {
-        await sb
+        const { error } = await sb
           .from("video_projects")
           .update({
+            status: merged.status,
             entitlement_type: merged.entitlementType,
             video_style: merged.videoStyle,
             is_trial: merged.isTrial,
@@ -1519,6 +1453,10 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
             addon_payment_session_id: merged.addonPaymentSessionId,
           })
           .eq("id", projectId)
+          .in("status", ["draft", "payment_required"])
+          .select("id")
+          .single()
+        if (error) throw error
       }
 
       updateLocal((c) => ({
@@ -1528,6 +1466,22 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       return merged
     },
     [getLiveClient, updateLocal]
+  )
+
+  const pendingDraftSaves = useRef(new Map<string, Promise<VideoProject | null>>())
+  const saveProjectDraft = useCallback(
+    async (projectId: string, patch: Partial<VideoProject>) => {
+      const queue = pendingDraftSaves.current
+      const save = (queue.get(projectId)?.catch(() => null) ?? Promise.resolve())
+        .then(() => persistProjectDraft(projectId, patch))
+      queue.set(projectId, save)
+      try {
+        return await save
+      } finally {
+        if (queue.get(projectId) === save) queue.delete(projectId)
+      }
+    },
+    [persistProjectDraft]
   )
 
   const saveBrandProfile = useCallback(
@@ -1656,95 +1610,20 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       const sb = getLiveClient()
 
       if (sb) {
-        // Reserve typed entitlement atomically via DB RPC
-        const { data: reserveData, error: reserveErr } = await sb.rpc(
-          "reserve_project_entitlement",
-          {
-            p_project_id: project.id,
-            p_entitlement_type: project.entitlementType,
-          }
-        )
-        if (reserveErr) {
-          return { ok: false, error: reserveErr.message }
-        }
-        const reserveJson = reserveData as {
-          ok?: boolean
-          error?: string
-          bucket_id?: string
-        }
-        if (!reserveJson?.ok) {
-          return {
-            ok: false,
-            error: reserveJson?.error || "insufficient_entitlement",
-          }
+        const { data: submittedRow, error } = await sb.rpc("submit_video_project", {
+          p_project_id: project.id,
+          p_brand_id: brandId,
+          p_consents: params.consents,
+          p_signer_name: params.signerName,
+          p_terms_version: V6_TERMS_VERSION,
+        })
+        if (error || !submittedRow) {
+          console.error("[video project] submission failed", error)
+          return { ok: false, error: error?.message || "submit_failed" }
         }
 
-        // Persist independent consent records
-        const assetRefs = [
-          ...project.rawMaterials.photos.map((p) => p.fileId),
-          ...(project.rawMaterials.voice ? [project.rawMaterials.voice.fileId] : []),
-        ]
-        if (params.consents.length > 0) {
-          await sb.from("consent_records").insert(
-            params.consents.map((item) => ({
-              user_id: activeUserId,
-              project_id: project.id,
-              avatar_profile_id: project.avatarProfileId,
-              consent_type: item.consentType,
-              terms_version: V6_TERMS_VERSION,
-              signer_name: params.signerName,
-              asset_refs: assetRefs,
-              accepted: item.accepted,
-              accepted_at: ts,
-            }))
-          )
-        }
-
-        // Create draft avatar profile if first-time user without active avatar
-        let avatarProfileId = project.avatarProfileId
-        if (!project.usesExistingAvatar && !avatarProfileId) {
-          const { data: avatarRow } = await sb
-            .from("avatar_profiles")
-            .insert({
-              user_id: activeUserId,
-              version_number: stateRef.current.avatars.length + 1,
-              display_name: `${project.aboutSnapshot.fullName || activeUserName} Avatar`,
-              status: "preparing_candidates",
-              source_photos: project.rawMaterials.photos,
-              voice_sample: project.rawMaterials.voice ?? null,
-              appearance_preferences:
-                project.rawMaterials.appearancePreferences ?? "",
-              is_active: false,
-            })
-            .select("*")
-            .single()
-          if (avatarRow) avatarProfileId = String((avatarRow as AnyRow).id)
-        }
-
-        const { data: updatedRow, error: updateErr } = await sb
-          .from("video_projects")
-          .update({
-            status: "submitted",
-            brand_profile_id: brandId,
-            avatar_profile_id: avatarProfileId,
-            submitted_at: ts,
-            approved_script_text:
-              project.contentSpec.entryMode === "own_script"
-                ? project.contentSpec.scriptText
-                : null,
-            script_approved_at:
-              project.contentSpec.entryMode === "own_script" ? ts : null,
-          })
-          .eq("id", project.id)
-          .select("*")
-          .single()
-
-        if (updateErr || !updatedRow) {
-          return { ok: false, error: updateErr?.message || "submit_failed" }
-        }
-
+        const submittedLive = mapProjectRow(submittedRow as AnyRow)
         await refresh()
-        const submittedLive = mapProjectRow(updatedRow as AnyRow)
         notifyV6Event({
           kind: "project_submitted",
           projectId: submittedLive.id,
@@ -1862,7 +1741,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
 
       return { ok: true, project: updatedProject }
     },
-    [activeUserId, activeUserName, getLiveClient, notifyV6Event, refresh, saveBrandProfile, updateLocal]
+    [getLiveClient, notifyV6Event, refresh, saveBrandProfile, updateLocal]
   )
 
   const cancelProject = useCallback(
@@ -3054,6 +2933,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       consents: state.consents,
       refresh,
       createProjectDraft,
+      loadProjectDraft,
       saveProjectDraft,
       submitProject,
       cancelProject,
@@ -3083,6 +2963,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       defaultBrandProfile,
       refresh,
       createProjectDraft,
+      loadProjectDraft,
       saveProjectDraft,
       submitProject,
       cancelProject,

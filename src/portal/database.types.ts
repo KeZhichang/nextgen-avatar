@@ -20,6 +20,12 @@ export type ReviewAction = "approved" | "revision_requested"
 export interface Database {
   public: {
     Tables: {
+      video_style_previews: {
+        Row: { video_style: "presenter" | "cinematic"; video_url: string; storage_path: string | null }
+        Insert: { video_style: "presenter" | "cinematic"; video_url: string; storage_path?: string | null }
+        Update: { video_url?: string; storage_path?: string | null }
+        Relationships: []
+      }
       profiles: {
         Row: {
           id: string

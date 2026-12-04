@@ -57,11 +57,6 @@ export const V6_INDUSTRIES: readonly V6IndustryOption[] = [
   { id: "other", zh: "其他行业", en: "Other" },
 ] as const
 
-export const V6_PRESENTER_PREVIEW_VIDEO =
-  "/marketing/assets/media/6a985fcdcf28d63365089e91.mp4"
-export const V6_CINEMATIC_PREVIEW_VIDEO =
-  "/marketing/assets/media/6a96128a276f28ee53998d8f.mp4"
-
 export type V6AcademyPreset = {
   id: string
   industryId: string

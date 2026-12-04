@@ -143,7 +143,7 @@ import {
 } from "./workbench-layout"
 
 export type TeamNavKey =
-  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions"
+  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions" | "previews"
 
 export function RequireTeamAuth() {
   const { isAuthenticated, authLoading } = useTeamAuth()
@@ -177,6 +177,7 @@ function resolveActiveNav(pathname: string, tab: string | null): TeamNavKey {
   if (pathname.includes("/admin-settings")) {
     if (tab === "quote") return "quote"
     if (tab === "clients") return "clients"
+    if (tab === "previews") return "previews"
     return "pricing"
   }
   return "orders"
@@ -241,6 +242,8 @@ function TeamConsoleShell() {
         return <h1>{t("客户管理与档案", "Clients & profiles")}</h1>
       case "permissions":
         return <h1>{t("权限与成员", "Roles & access")}</h1>
+      case "previews":
+        return <h1>{t("演示视频", "Demo videos")}</h1>
       default:
         return (
           <h1>
@@ -324,6 +327,15 @@ function TeamConsoleShell() {
         },
       ]
     : []
+  if (member?.roleId === "admin") {
+    systemItems.push({
+      id: "previews",
+      label: t("演示视频", "Demo videos"),
+      morph: teamNavMorphIcons.previews,
+      active: activeNav === "previews",
+      to: href("admin-settings", { tab: "previews" }),
+    })
+  }
 
   const groups: WorkbenchNavGroup[] = [
     { label: t("制作中心", "Studio"), items: workItems },
