@@ -509,7 +509,7 @@ export function V6AdminClientsDirectory() {
                         <span className="font-mono text-xs font-semibold text-primary tabular-nums">
                           {t(`余 ${creditsLeft} 条`, `${creditsLeft} left`)}
                         </span>
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                        <span className="text-[0.6875rem] text-muted-foreground tabular-nums">
                           {t(`${projectCount} 项目`, `${projectCount} proj`)}
                         </span>
                       </div>
@@ -600,7 +600,7 @@ export function V6AdminClientsDirectory() {
                       key={typeKey}
                       className="flex flex-col gap-1 rounded-xl border border-border/80 bg-muted/25 px-3 py-2.5"
                     >
-                      <span className="truncate text-[11px] text-muted-foreground">
+                      <span className="truncate text-[0.6875rem] text-muted-foreground">
                         {zh
                           ? ENTITLEMENT_LABELS[typeKey].zh
                           : ENTITLEMENT_LABELS[typeKey].en}
@@ -610,7 +610,7 @@ export function V6AdminClientsDirectory() {
                           {slot.available}
                         </span>
                         {slot.reserved > 0 && (
-                          <span className="font-mono text-[11px] text-amber-700 tabular-nums">
+                          <span className="font-mono text-[0.6875rem] text-amber-700 tabular-nums">
                             ({t(`预占 ${slot.reserved}`, `${slot.reserved} res`)})
                           </span>
                         )}
@@ -791,7 +791,7 @@ export function V6AdminClientsDirectory() {
                                   <span className="text-sm font-semibold text-foreground">
                                     {avatar.displayName || activeClient.name}
                                   </span>
-                                  <Badge variant="outline" className="font-mono text-[11px]">
+                                  <Badge variant="outline" className="font-mono text-[0.6875rem]">
                                     v{avatar.versionNumber}
                                   </Badge>
                                   <Badge
@@ -800,7 +800,7 @@ export function V6AdminClientsDirectory() {
                                         ? "default"
                                         : "secondary"
                                     }
-                                    className="text-[11px]"
+                                    className="text-[0.6875rem]"
                                   >
                                     {avatar.status === "ready"
                                       ? t("已定稿可复用", "Ready & Reusable")
@@ -808,7 +808,7 @@ export function V6AdminClientsDirectory() {
                                   </Badge>
                                 </div>
                                 {avatar.confirmedAt && (
-                                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                                  <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
                                     {t("确认于", "Confirmed")}{" "}
                                     {formatDateTime(avatar.confirmedAt, zh)}
                                   </span>
@@ -907,7 +907,7 @@ export function V6AdminClientsDirectory() {
                               <span className="text-sm font-semibold text-foreground">
                                 {brand.displayName || brand.label}
                               </span>
-                              <Badge variant="outline" className="text-[11px]">
+                              <Badge variant="outline" className="text-[0.6875rem]">
                                 {brand.includeEndingCard
                                   ? t("开启结尾卡", "Ending Card ON")
                                   : t("无结尾卡", "Ending Card OFF")}
@@ -926,12 +926,12 @@ export function V6AdminClientsDirectory() {
                               {brand.website && <span>Web: {brand.website}</span>}
                             </div>
                             <div className="flex flex-wrap gap-2 pt-1">
-                              <Badge variant="secondary" className="text-[11px]">
+                              <Badge variant="secondary" className="text-[0.6875rem]">
                                 {t("默认字幕", "Subtitles")}:{" "}
                                 {brand.includeSubtitles ? "ON" : "OFF"}
                               </Badge>
                               {brand.includeLogo && brand.logoFileName && (
-                                <Badge variant="secondary" className="text-[11px]">
+                                <Badge variant="secondary" className="text-[0.6875rem]">
                                   Logo: {brand.logoFileName}
                                 </Badge>
                               )}
@@ -1082,7 +1082,7 @@ export function V6AdminClientsDirectory() {
                                           : "secondary"
                                       }
                                       className={cn(
-                                        "text-[11px]",
+                                        "text-[0.6875rem]",
                                         record.accepted &&
                                           !record.revokedAt &&
                                           "border-emerald-200 bg-emerald-50 text-emerald-700"

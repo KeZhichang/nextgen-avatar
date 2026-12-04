@@ -351,7 +351,7 @@ export function ClientConsoleShell() {
                   }
                 />
                 {!notifOpen && unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-primary font-mono text-[10px] font-semibold text-primary-foreground">
+                  <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-primary font-mono text-[0.625rem] font-semibold text-primary-foreground">
                     {unreadCount > 9 ? "9+" : unreadCount}
                   </span>
                 )}
@@ -370,7 +370,7 @@ export function ClientConsoleShell() {
                   {unreadCount > 0 && (
                     <Badge
                       variant="secondary"
-                      className="h-5 rounded-full px-1.5 font-mono text-[11px] tabular-nums"
+                      className="h-5 rounded-full px-1.5 font-mono text-[0.6875rem] tabular-nums"
                     >
                       {unreadCount}
                     </Badge>
@@ -442,7 +442,7 @@ export function ClientConsoleShell() {
                             </span>
                             <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
                               {timeText && (
-                                <span className="font-mono text-[10px] text-muted-foreground/80 tabular-nums">
+                                <span className="font-mono text-[0.625rem] text-muted-foreground/80 tabular-nums">
                                   {timeText}
                                 </span>
                               )}
@@ -604,7 +604,7 @@ function ProfileSettingsView({
           <div className="absolute top-3.5 right-4">
             <Badge
               variant="outline"
-              className="border-white/20 bg-brand-navy/65 text-[11px] font-medium text-white backdrop-blur-md"
+              className="border-white/20 bg-brand-navy/65 text-[0.6875rem] font-medium text-white backdrop-blur-md"
             >
               <span
                 className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-400"
@@ -811,7 +811,7 @@ export function WorkspacePage() {
                 </div>
                 <Badge
                   variant="outline"
-                  className="bg-muted/30 font-mono text-[11px] font-medium text-muted-foreground"
+                  className="bg-muted/30 font-mono text-[0.6875rem] font-medium text-muted-foreground"
                 >
                   USD · Stripe
                 </Badge>

@@ -359,7 +359,7 @@ export function StepAboutYou({
                   align="block-end"
                   className="justify-between border-t border-border/50 py-1.5"
                 >
-                  <InputGroupText className="font-mono text-[11px]">
+                  <InputGroupText className="font-mono text-[0.6875rem]">
                     {t(
                       `${about.businessSummary.length} 字`,
                       `${about.businessSummary.length} chars`
@@ -562,7 +562,7 @@ export function StepVideoStyle({
                           aria-label={t("播放或暂停", "Play or pause")}
                         />
                         <MediaPlayerVolume />
-                        <MediaPlayerTime className="shrink-0 font-mono text-[11px]" />
+                        <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
                       </div>
                     </MediaPlayerControls>
                   </MediaPlayer>
@@ -594,7 +594,7 @@ export function StepVideoStyle({
                 </CardHeader>
                 <CardFooter className="mt-auto justify-between gap-2 bg-transparent">
                   <div className="flex flex-col">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[0.6875rem] text-muted-foreground">
                       {t("可用额度", "Balance")}
                     </span>
                     <span className="font-mono text-sm font-semibold">
@@ -702,7 +702,7 @@ export function StepVideoStyle({
                           aria-label={t("播放或暂停", "Play or pause")}
                         />
                         <MediaPlayerVolume />
-                        <MediaPlayerTime className="shrink-0 font-mono text-[11px]" />
+                        <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
                       </div>
                     </MediaPlayerControls>
                   </MediaPlayer>
@@ -731,7 +731,7 @@ export function StepVideoStyle({
                 </CardHeader>
                 <CardFooter className="mt-auto justify-between gap-2 bg-transparent">
                   <div className="flex flex-col">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[0.6875rem] text-muted-foreground">
                       {t("可用额度", "Balance")}
                     </span>
                     <span className="font-mono text-sm font-semibold">
@@ -1166,7 +1166,7 @@ function V6PhotoUploadSlot({
         <CardAction>
           <Badge
             variant={photos.length > 0 ? "default" : "outline"}
-            className="gap-1 font-mono text-[11px]"
+            className="gap-1 font-mono text-[0.6875rem]"
           >
             <AppMorphIcon
               icon={
@@ -1298,7 +1298,7 @@ function V6PhotoUploadSlot({
                           <span className="truncate text-xs font-medium text-foreground">
                             {entry.file.name}
                           </span>
-                          <span className="truncate text-[11px] text-muted-foreground">
+                          <span className="truncate text-[0.6875rem] text-muted-foreground">
                             {formatFileSizeLabel(
                               entry.file.size || entry.ref?.size || 0
                             )}
@@ -1429,7 +1429,7 @@ export function StepAppearance({
                   align="block-end"
                   className="justify-between border-t border-border/50 py-1"
                 >
-                  <InputGroupText className="font-mono text-[11px]">
+                  <InputGroupText className="font-mono text-[0.6875rem]">
                     {(materials.appearancePreferences || "").length}{" "}
                     {t("字", "chars")}
                   </InputGroupText>
@@ -2093,7 +2093,7 @@ export function StepVoice({
                   )}
                 </div>
                 {activeMicLabel && (
-                  <span className="max-w-full truncate text-[11px] text-muted-foreground">
+                  <span className="max-w-full truncate text-[0.6875rem] text-muted-foreground">
                     {t(`当前输入设备：${activeMicLabel}`, `Input: ${activeMicLabel}`)}
                   </span>
                 )}
@@ -2158,13 +2158,13 @@ export function StepVoice({
                       {materials.voice.durationSec ? (
                         <Badge
                           variant="outline"
-                          className="font-mono text-[11px]"
+                          className="font-mono text-[0.6875rem]"
                         >
                           {materials.voice.durationSec}s
                         </Badge>
                       ) : null}
                       {materials.voice.size ? (
-                        <span className="font-mono text-[11px] font-normal text-muted-foreground">
+                        <span className="font-mono text-[0.6875rem] font-normal text-muted-foreground">
                           {formatFileSizeLabel(materials.voice.size)}
                         </span>
                       ) : null}
@@ -2172,7 +2172,7 @@ export function StepVoice({
                         <Badge
                           variant="outline"
                           className={cn(
-                            "text-[11px]",
+                            "text-[0.6875rem]",
                             audioCheck.hasSound
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                               : "border-amber-200 bg-amber-50 text-amber-800"
@@ -2336,7 +2336,7 @@ function FileImagePreviewPopover({
             <span className="truncate text-xs font-medium text-foreground">
               {title}
             </span>
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+            <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">
               {formatFileSizeLabel(file.size)}
             </span>
           </div>
@@ -2611,7 +2611,7 @@ function V6AuxiliaryFilesField({
                 <span className="truncate text-xs font-medium text-foreground">
                   {entry.file.name}
                 </span>
-                <span className="truncate text-[11px] text-muted-foreground">
+                <span className="truncate text-[0.6875rem] text-muted-foreground">
                   {formatFileSizeLabel(
                     entry.file.size || entry.ref?.size || 0
                   ) || t("已上传", "Uploaded")}
@@ -2810,7 +2810,7 @@ function V6BrandLogoUpload({
               <span className="truncate text-xs font-medium text-foreground">
                 {displayLogoName}
               </span>
-              <span className="truncate text-[11px] text-muted-foreground">
+              <span className="truncate text-[0.6875rem] text-muted-foreground">
                 {formatFileSizeLabel(activeFile.size) ||
                   t("已上传 · 点击右侧预览", "Uploaded · preview")}
               </span>
@@ -3115,7 +3115,7 @@ export function StepVideoContent({
                         className="justify-between border-t border-border/50 py-1.5"
                       >
                         <div className="flex items-center gap-2">
-                          <InputGroupText className="font-mono text-[11px]">
+                          <InputGroupText className="font-mono text-[0.6875rem]">
                             {t(
                               `${contentSpec.scriptText.length} 字`,
                               `${contentSpec.scriptText.length} chars`
@@ -3124,7 +3124,7 @@ export function StepVideoContent({
                           {estimatedSeconds > 0 && (
                             <Badge
                               variant="secondary"
-                              className="font-mono text-[11px]"
+                              className="font-mono text-[0.6875rem]"
                             >
                               ~{estimatedSeconds}s (estimated)
                             </Badge>
@@ -3197,7 +3197,7 @@ export function StepVideoContent({
                       align="block-end"
                       className="justify-between border-t border-border/50 py-1.5"
                     >
-                      <InputGroupText className="font-mono text-[11px]">
+                      <InputGroupText className="font-mono text-[0.6875rem]">
                         {t(
                           `${contentSpec.ideaBrief.length} 字`,
                           `${contentSpec.ideaBrief.length} chars`
@@ -3304,7 +3304,7 @@ export function StepVideoContent({
                       align="block-end"
                       className="justify-between border-t border-border/50 py-1.5"
                     >
-                      <InputGroupText className="font-mono text-[11px]">
+                      <InputGroupText className="font-mono text-[0.6875rem]">
                         {t(
                           `${contentSpec.ideaBrief.length} 字`,
                           `${contentSpec.ideaBrief.length} chars`
@@ -3555,7 +3555,7 @@ export function StepVideoContent({
                     align="block-end"
                     className="justify-between border-t border-border/50 py-1"
                   >
-                    <InputGroupText className="font-mono text-[11px]">
+                    <InputGroupText className="font-mono text-[0.6875rem]">
                       {contentSpec.additionalNotes.length} {t("字", "chars")}
                     </InputGroupText>
                     <InputGroupButton
@@ -3800,7 +3800,7 @@ export function StepBranding({
                         ) : (
                           <Badge
                             variant="secondary"
-                            className="mb-2 bg-white/15 text-[10px] text-white"
+                            className="mb-2 bg-white/15 text-[0.625rem] text-white"
                           >
                             LOGO · {branding.logoFileName}
                           </Badge>
@@ -3819,7 +3819,7 @@ export function StepBranding({
                       {(branding.phone ||
                         branding.publicEmail ||
                         branding.website) && (
-                        <div className="mt-2.5 flex flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[11px] text-white/65">
+                        <div className="mt-2.5 flex flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[0.6875rem] text-white/65">
                           {branding.phone && <span>{branding.phone}</span>}
                           {branding.publicEmail && (
                             <span>{branding.publicEmail}</span>
@@ -3934,7 +3934,7 @@ export function StepBranding({
                     align="block-end"
                     className="justify-between border-t border-border/50 py-1"
                   >
-                    <InputGroupText className="font-mono text-[11px]">
+                    <InputGroupText className="font-mono text-[0.6875rem]">
                       {branding.teamNote.length} {t("字", "chars")}
                     </InputGroupText>
                     <InputGroupButton
@@ -4204,7 +4204,7 @@ export function StepFinalReview({
               {project.addonPaymentSessionId && dueToday > 0 && (
                 <Badge
                   variant="outline"
-                  className="border-emerald-200 bg-emerald-50 text-[11px] text-emerald-700"
+                  className="border-emerald-200 bg-emerald-50 text-[0.6875rem] text-emerald-700"
                 >
                   {t("已支付", "Paid")}
                 </Badge>
@@ -4253,7 +4253,7 @@ export function StepFinalReview({
                 <div className="flex items-center gap-1.5">
                   <Badge
                     variant={allRequiredChecked ? "default" : "secondary"}
-                    className="font-mono text-[11px]"
+                    className="font-mono text-[0.6875rem]"
                   >
                     {t(
                       `必选 ${requiredConsentCount}/3`,

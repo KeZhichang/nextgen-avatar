@@ -213,7 +213,7 @@ function WorkbenchSidebar({
                             badge !== "" && (
                               <SidebarMenuBadge
                                 className={cn(
-                                  "z-10 rounded-full px-1.5 font-mono text-[11px] transition-colors duration-200",
+                                  "z-10 rounded-full px-1.5 font-mono text-[0.6875rem] transition-colors duration-200",
                                   team
                                     ? active
                                       ? "bg-white/25 text-white"

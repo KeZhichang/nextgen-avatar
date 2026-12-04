@@ -156,16 +156,22 @@
 
 @layer base {
   html {
+    --desktop-type-scale: 1.25;
     scrollbar-gutter: stable;
+  }
+  @media (min-width: 1280px) {
+    html {
+      font-size: calc(100% * var(--desktop-type-scale));
+    }
   }
   @media (min-width: 1920px) {
     html {
-      font-size: 17px;
+      font-size: calc(106.25% * var(--desktop-type-scale));
     }
   }
   @media (min-width: 2400px) {
     html {
-      font-size: 18px;
+      font-size: calc(112.5% * var(--desktop-type-scale));
     }
   }
   * {

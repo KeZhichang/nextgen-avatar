@@ -45,7 +45,7 @@ const Toaster = ({
         unstyled: true,
         classNames: {
           toast:
-            "flex w-full max-w-sm items-center gap-2.5 rounded-xl border border-border/90 bg-card/95 px-3.5 py-2.5 text-[13px] font-medium text-foreground shadow-[0_12px_32px_-6px_rgb(15,33,66,0.14)] backdrop-blur-md",
+            "flex w-full max-w-sm items-center gap-2.5 rounded-xl border border-border/90 bg-card/95 px-3.5 py-2.5 text-[0.8125rem] font-medium text-foreground shadow-[0_12px_32px_-6px_rgb(15,33,66,0.14)] backdrop-blur-md",
           title: "leading-snug text-foreground",
           description: "mt-0.5 text-xs font-normal text-muted-foreground",
           actionButton:

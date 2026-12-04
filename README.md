@@ -24,6 +24,7 @@ npm run lint
 npm run build
 ```
 
+- 客户端和后台共用相对字号。1280 CSS px 起，桌面字号按各断点的原基准放大 25%；更窄的窗口按原比例显示。后台任务队列和额度台账的标签按文字分配宽度，窄屏可换行。
 - 常用入口为 `/en`、`/zh/auth`、`/zh/checkout?plan=ent`、`/zh/workspace` 和 `/zh/admin-orders`。客户工作台和后台可进入同一笔订单的聊天、审核和制作页面。
 - 管理员可在「系统管理 → 演示视频」上传并预览 MP4 或 WebM（每个最多 50 MB），也可填写 HTTPS 视频直链。保存后客户创建视频时会看到新片源。上线前需依次应用 `202612040001_video_creation_workflow.sql` 和 `202612040002_video_style_preview_uploads.sql`。
 - 本地 Stripe 预览使用 `localhost` 或 `127.0.0.1`，测试密钥按 [环境变量示例](.env.example) 写入 `.env.local`。已用测试卡验证加项计价、付款与建单。测试时可取消 Link 的保存付款资料选项。Apple Pay 与独立 ACH 待在客户沙箱及兼容设备上验收。

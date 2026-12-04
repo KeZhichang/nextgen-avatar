@@ -227,12 +227,12 @@ function SavedVoicePreview({ voice }: { voice: UploadedMediaRef }) {
             {voice.name}
           </span>
           {voice.durationSec ? (
-            <Badge variant="secondary" className="font-mono text-[10px]">
+            <Badge variant="secondary" className="font-mono text-[0.625rem]">
               {voice.durationSec}s
             </Badge>
           ) : null}
         </div>
-        <Badge variant="outline" className="text-[10px]">
+        <Badge variant="outline" className="text-[0.625rem]">
           {t("已保存声音样本", "Saved voice sample")}
         </Badge>
       </div>
@@ -246,7 +246,7 @@ function SavedVoicePreview({ voice }: { voice: UploadedMediaRef }) {
           <MediaPlayerControls className="static flex items-center gap-1.5 bg-transparent p-0 text-foreground">
             <MediaPlayerPlay aria-label={t("播放或暂停", "Play or pause")} />
             <MediaPlayerSeek className="flex-1" />
-            <MediaPlayerTime className="shrink-0 font-mono text-[11px]" />
+            <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
           </MediaPlayerControls>
         </MediaPlayer>
       )}
@@ -363,7 +363,7 @@ export function V6MyAvatarSection() {
                   <CardTitle className="text-base">
                     {featuredAvatar.displayName}
                   </CardTitle>
-                  <Badge variant="secondary" className="font-mono text-[11px]">
+                  <Badge variant="secondary" className="font-mono text-[0.6875rem]">
                     v{featuredAvatar.versionNumber}
                   </Badge>
                   <Badge
@@ -575,12 +575,12 @@ export function V6MyAvatarSection() {
                       <span className="font-mono">v{av.versionNumber}</span>
                       <span>{av.displayName}</span>
                       {av.isActive && (
-                        <Badge variant="default" className="text-[10px]">
+                        <Badge variant="default" className="text-[0.625rem]">
                           {t("当前默认", "Active")}
                         </Badge>
                       )}
                     </ItemTitle>
-                    <ItemDescription className="text-[11px]">
+                    <ItemDescription className="text-[0.6875rem]">
                       {zh
                         ? AVATAR_STATUS_META[av.status].zh
                         : AVATAR_STATUS_META[av.status].en}{" "}
@@ -922,7 +922,7 @@ export function V6BrandAndConsentsSection() {
                         </p>
                       )}
                       {(phone || publicEmail || website) && (
-                        <div className="mt-2.5 flex flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[11px] text-white/65">
+                        <div className="mt-2.5 flex flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[0.6875rem] text-white/65">
                           {phone && <span>{phone}</span>}
                           {publicEmail && <span>{publicEmail}</span>}
                           {website && <span>{website}</span>}
@@ -1099,7 +1099,7 @@ export function V6BrandAndConsentsSection() {
             )}
           </CardDescription>
           <CardAction>
-            <Badge variant="secondary" className="font-mono text-[11px]">
+            <Badge variant="secondary" className="font-mono text-[0.6875rem]">
               {consents.length}
             </Badge>
           </CardAction>
@@ -1122,21 +1122,21 @@ export function V6BrandAndConsentsSection() {
                         <span>{zh ? label.zh : label.en}</span>
                         <Badge
                           variant={rec.accepted ? "default" : "secondary"}
-                          className="text-[10px]"
+                          className="text-[0.625rem]"
                         >
                           {rec.accepted
                             ? t("已同意", "Accepted")
                             : t("未勾选", "Declined")}
                         </Badge>
                       </ItemTitle>
-                      <ItemDescription className="font-mono text-[11px]">
+                      <ItemDescription className="font-mono text-[0.6875rem]">
                         {rec.signerName} · v{rec.termsVersion} ·{" "}
                         {formatDateTime(rec.acceptedAt, zh)}
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions>
                       {rec.revokedAt && (
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-[0.625rem]">
                           {t("已撤回", "Revoked")}
                         </Badge>
                       )}

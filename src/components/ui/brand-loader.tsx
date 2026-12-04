@@ -81,7 +81,7 @@ export function BrandLoader({
               <div className="relative z-10 flex flex-col text-left leading-none">
                 <span
                   className={cn(
-                    "font-serif text-[26px] font-bold tracking-tight",
+                    "font-serif text-[1.625rem] font-bold tracking-tight",
                     dark ? "text-[#ffe8d1]" : "text-foreground"
                   )}
                 >

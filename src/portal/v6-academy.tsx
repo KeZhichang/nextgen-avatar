@@ -268,7 +268,7 @@ export function V6ContentAcademyPage() {
                 <div className="absolute inset-0 bg-black/15 transition-colors group-hover:bg-black/30" />
                 <Badge
                   variant="secondary"
-                  className="pointer-events-none absolute top-2.5 left-2.5 bg-background/90 text-[11px] backdrop-blur-xs"
+                  className="pointer-events-none absolute top-2.5 left-2.5 bg-background/90 text-[0.6875rem] backdrop-blur-xs"
                 >
                   {item.style === "cinematic" ? "AI Cinematic" : "AI Presenter"}
                 </Badge>
@@ -285,7 +285,7 @@ export function V6ContentAcademyPage() {
                   {zh ? item.titleZh : item.titleEn}
                 </CardTitle>
                 <CardAction>
-                  <Badge variant="outline" className="font-mono text-[11px]">
+                  <Badge variant="outline" className="font-mono text-[0.6875rem]">
                     <Clock className="size-3" aria-hidden="true" />
                     {item.durationSeconds}s
                   </Badge>

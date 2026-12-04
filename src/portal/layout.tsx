@@ -76,7 +76,7 @@ export function BrandMark({
       <span className="flex flex-col leading-none">
         <span
           className={cn(
-            "font-serif text-[15px] font-bold tracking-tight",
+            "font-serif text-[0.9375rem] font-bold tracking-tight",
             dark ? "text-[#ffe8d1]" : "text-foreground"
           )}
         >
@@ -84,7 +84,7 @@ export function BrandMark({
         </span>
         <span
           className={cn(
-            "mt-0.5 text-[10px] font-medium tracking-normal",
+            "mt-0.5 text-[0.625rem] font-medium tracking-normal",
             dark ? "text-white/65" : "text-muted-foreground"
           )}
         >

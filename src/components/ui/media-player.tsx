@@ -3124,7 +3124,7 @@ function MediaPlayerTooltip(props: MediaPlayerTooltipProps) {
             {shortcut.map((shortcutKey) => (
               <kbd
                 key={shortcutKey}
-                className="rounded border bg-secondary px-1.5 py-0.5 font-mono text-[11.2px] text-foreground shadow-xs select-none"
+                className="rounded border bg-secondary px-1.5 py-0.5 font-mono text-[0.7rem] text-foreground shadow-xs select-none"
               >
                 <abbr title={shortcutKey} className="no-underline">
                   {shortcutKey}
@@ -3136,7 +3136,7 @@ function MediaPlayerTooltip(props: MediaPlayerTooltipProps) {
           shortcut && (
             <kbd
               key={shortcut}
-              className="rounded border bg-secondary px-1.5 py-px font-mono text-[11.2px] text-foreground shadow-xs select-none"
+              className="rounded border bg-secondary px-1.5 py-px font-mono text-[0.7rem] text-foreground shadow-xs select-none"
             >
               <abbr title={shortcut} className="no-underline">
                 {shortcut}

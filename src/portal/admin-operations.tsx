@@ -682,7 +682,7 @@ export function PricingCatalogView() {
                                 </span>
                                 <Badge
                                   variant="outline"
-                                  className="h-5 px-1.5 font-mono text-[10px] font-normal text-muted-foreground"
+                                  className="h-5 px-1.5 font-mono text-[0.625rem] font-normal text-muted-foreground"
                                 >
                                   {plan.id}
                                 </Badge>
@@ -1064,7 +1064,7 @@ export function PricingCatalogView() {
               {/* Live storefront card preview */}
               <div className="rounded-xl border border-border/80 bg-card p-4 shadow-2xs">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                  <span className="text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase">
                     {t("前台卡片预览", "Storefront preview")}
                   </span>
                   {(zh ? planDraft.tagZh : planDraft.tagEn).trim() && (
@@ -1834,10 +1834,10 @@ export function CustomQuotesView() {
                     className="h-7 w-auto shrink-0 object-contain drop-shadow-xs"
                   />
                   <div className="flex flex-col leading-tight">
-                    <span className="font-serif text-[15px] font-bold tracking-tight text-[#ffe8d1]">
+                    <span className="font-serif text-[0.9375rem] font-bold tracking-tight text-[#ffe8d1]">
                       NextGen Avatar
                     </span>
-                    <span className="mt-0.5 text-[10px] font-medium tracking-wide text-white/75">
+                    <span className="mt-0.5 text-[0.625rem] font-medium tracking-wide text-white/75">
                       {t(
                         "by 2301 Pictures · 专属定制报价单",
                         "by 2301 Pictures · Cinematic Custom"
@@ -1855,14 +1855,14 @@ export function CustomQuotesView() {
 
               <div className="flex items-end justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-[11px] text-white/70">
+                  <div className="text-[0.6875rem] text-white/70">
                     {t("应付总额 (USD)", "Amount due (USD)")}
                   </div>
                   <div className="mt-0.5 text-3xl font-bold tracking-tight text-white tabular-nums">
                     {formatDollars(amountNum)}
                   </div>
                 </div>
-                <span className="shrink-0 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-xs">
+                <span className="shrink-0 rounded-full border border-white/20 bg-white/10 px-2.5 py-0.5 text-[0.6875rem] font-medium text-white/90 backdrop-blur-xs">
                   {t("一次性付清", "One-time")}
                 </span>
               </div>
@@ -1946,7 +1946,7 @@ export function CustomQuotesView() {
                       type="button"
                       variant="ghost"
                       size="xs"
-                      className="mt-1.5 h-6 w-full gap-1 px-1 text-[11px] text-muted-foreground hover:text-foreground"
+                      className="mt-1.5 h-6 w-full gap-1 px-1 text-[0.6875rem] text-muted-foreground hover:text-foreground"
                     >
                       <Download className="size-3" aria-hidden="true" />
                       {t("保存二维码", "Save QR")}

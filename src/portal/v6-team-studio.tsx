@@ -248,7 +248,7 @@ function ResolvedVoicePlayer({ voice }: { voice: UploadedMediaRef }) {
             {voice.name}
           </span>
           {voice.durationSec ? (
-            <Badge variant="secondary" className="font-mono text-[10px]">
+            <Badge variant="secondary" className="font-mono text-[0.625rem]">
               {voice.durationSec}s
             </Badge>
           ) : null}
@@ -275,7 +275,7 @@ function ResolvedVoicePlayer({ voice }: { voice: UploadedMediaRef }) {
           <MediaPlayerControls className="static flex items-center gap-1.5 bg-transparent p-0 text-foreground">
             <MediaPlayerPlay aria-label={t("播放或暂停", "Play or pause")} />
             <MediaPlayerSeek className="flex-1" />
-            <MediaPlayerTime className="shrink-0 font-mono text-[11px]" />
+            <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
           </MediaPlayerControls>
         </MediaPlayer>
       )}
@@ -543,18 +543,28 @@ export function V6AdminProjectsPage() {
           value={topView}
           onValueChange={(v) => setTopView(v as "tasks" | "ledger")}
         >
-          <TabsList>
-            <TabsTrigger value="tasks" className="gap-1.5">
+          <TabsList className="w-full max-w-full sm:w-fit">
+            <TabsTrigger
+              value="tasks"
+              className="min-w-0 whitespace-normal sm:flex-auto"
+            >
               <Clapperboard className="size-3.5" aria-hidden="true" />
-              {t("制作任务队列", "Production Tasks")}
-              <Badge variant="secondary" className="font-mono text-[10px]">
+              <span className="min-w-0 wrap-anywhere">
+                {t("制作任务队列", "Production Tasks")}
+              </span>
+              <Badge variant="secondary" className="font-mono text-[0.625rem]">
                 {counts.all}
               </Badge>
             </TabsTrigger>
-            <TabsTrigger value="ledger" className="gap-1.5">
+            <TabsTrigger
+              value="ledger"
+              className="min-w-0 whitespace-normal sm:flex-auto"
+            >
               <Layers className="size-3.5" aria-hidden="true" />
-              {t("额度台账与人工调账", "Entitlement Ledger")}
-              <Badge variant="secondary" className="font-mono text-[10px]">
+              <span className="min-w-0 wrap-anywhere">
+                {t("额度台账与人工调账", "Entitlement Ledger")}
+              </span>
+              <Badge variant="secondary" className="font-mono text-[0.625rem]">
                 {ledger.length}
               </Badge>
             </TabsTrigger>
@@ -619,7 +629,7 @@ export function V6AdminProjectsPage() {
               <Table className="min-w-[840px] table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-[34%] px-6">
+                    <TableHead className="w-[34%] px-6 min-[1280px]:w-auto">
                       {t("视频项目与规格", "Project & Specs")}
                     </TableHead>
                     <TableHead className="w-[18%]">
@@ -631,7 +641,7 @@ export function V6AdminProjectsPage() {
                     <TableHead className="w-[16%]">
                       {t("负责人", "Assignee")}
                     </TableHead>
-                    <TableHead className="w-[14%] px-6 text-right">
+                    <TableHead className="w-[14%] px-6 text-right min-[1280px]:w-36 min-[1280px]:px-3">
                       {t("操作", "Action")}
                     </TableHead>
                   </TableRow>
@@ -679,7 +689,7 @@ export function V6AdminProjectsPage() {
                                       <span>·</span>
                                       <Badge
                                         variant="outline"
-                                        className="h-4 px-1 font-mono text-[10px]"
+                                        className="h-4 px-1 font-mono text-[0.625rem]"
                                       >
                                         {latestDelivery.versionCode}
                                       </Badge>
@@ -744,7 +754,7 @@ export function V6AdminProjectsPage() {
                                 </span>
                               )}
                             </TableCell>
-                            <TableCell className="px-6 py-3.5 text-right">
+                            <TableCell className="px-6 py-3.5 text-right min-[1280px]:px-3">
                               <ActionLink
                                 size="sm"
                                 variant={
@@ -824,7 +834,7 @@ export function V6AdminProjectsPage() {
                       {slot.available}
                     </CardTitle>
                   </CardHeader>
-                  <CardFooter className="justify-between text-[11px] text-muted-foreground">
+                  <CardFooter className="justify-between text-[0.6875rem] text-muted-foreground">
                     <span>
                       {t(`预留 ${slot.reserved}`, `Res ${slot.reserved}`)}
                     </span>
@@ -968,7 +978,7 @@ export function V6AdminProjectsPage() {
                             : ENTITLEMENT_LABELS[row.entitlementType]?.en}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline" className="text-[11px]">
+                          <Badge variant="outline" className="text-[0.6875rem]">
                             {zh ? ev.zh : ev.en}
                           </Badge>
                         </TableCell>
@@ -1261,7 +1271,7 @@ function StudioCandidateManager({
                       )}
                     />
                     <span>{zh ? cat.zh : cat.en}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
+                    <span className="font-mono text-[0.6875rem] text-muted-foreground">
                       {count}/6
                     </span>
                   </TabsTrigger>
@@ -1370,7 +1380,7 @@ function StudioCandidateManager({
                                 </Badge>
                               )}
                             </div>
-                            <div className="flex items-center justify-between px-1 pt-1.5 text-[11px] text-muted-foreground">
+                            <div className="flex items-center justify-between px-1 pt-1.5 text-[0.6875rem] text-muted-foreground">
                               <span className="font-mono">#{idx + 1}</span>
                               <span className="truncate">{img.fileName}</span>
                             </div>
@@ -1897,7 +1907,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                             />
                           </div>
                           <div className="flex items-center justify-between gap-1 px-1 pt-1.5">
-                            <span className="truncate text-[11px] font-medium">
+                            <span className="truncate text-[0.6875rem] font-medium">
                               {photo.category || "photo"} · {photo.name}
                             </span>
                             <Button
@@ -2116,7 +2126,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                     </CardTitle>
                     <Badge
                       variant={scriptReady ? "default" : "secondary"}
-                      className="text-[11px]"
+                      className="text-[0.6875rem]"
                     >
                       {scriptReady
                         ? t("已确认", "Approved")
@@ -2139,7 +2149,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                       align="block-end"
                       className="justify-between border-t border-border/50 py-1.5"
                     >
-                      <InputGroupText className="font-mono text-[11px]">
+                      <InputGroupText className="font-mono text-[0.6875rem]">
                         {scriptDraft.length} {t("字", "chars")}
                       </InputGroupText>
                       <InputGroupButton
@@ -2331,7 +2341,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                                 {ver.fileName}
                               </span>
                             </ItemTitle>
-                            <ItemDescription className="text-[11px]">
+                            <ItemDescription className="text-[0.6875rem]">
                               {ver.uploadedBy} · {formatDateTime(ver.createdAt, zh)}
                               {ver.notes ? ` · ${ver.notes}` : ""}
                             </ItemDescription>
@@ -2392,7 +2402,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                           <ItemContent>
                             <ItemTitle className="flex-wrap gap-1.5 text-xs">
                               <span>{note.authorName}</span>
-                              <Badge variant="secondary" className="text-[10px]">
+                              <Badge variant="secondary" className="text-[0.625rem]">
                                 {note.authorSide === "studio"
                                   ? t("制作团队", "Studio")
                                   : t("客户", "Client")}
@@ -2400,13 +2410,13 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                               {note.timecode && (
                                 <Badge
                                   variant="outline"
-                                  className="gap-1 font-mono text-[10px]"
+                                  className="gap-1 font-mono text-[0.625rem]"
                                 >
                                   <Clock className="size-2.5" aria-hidden="true" />
                                   {note.timecode}
                                 </Badge>
                               )}
-                              <span className="ml-auto font-mono text-[11px] font-normal text-muted-foreground">
+                              <span className="ml-auto font-mono text-[0.6875rem] font-normal text-muted-foreground">
                                 {formatDateTime(note.createdAt, zh)}
                               </span>
                             </ItemTitle>
@@ -2547,10 +2557,10 @@ export function V6StudioWorkbench() {
               onValueChange={(v) => setQueueFilter(v as "all" | "team")}
             >
               <TabsList className="h-7 p-0.5">
-                <TabsTrigger value="all" className="h-6 px-2 text-[11px]">
+                <TabsTrigger value="all" className="h-6 px-2 text-[0.6875rem]">
                   {t("全部", "All")} ({visibleProjects.length})
                 </TabsTrigger>
-                <TabsTrigger value="team" className="h-6 px-2 text-[11px]">
+                <TabsTrigger value="team" className="h-6 px-2 text-[0.6875rem]">
                   {t("待处理", "Team")}
                   {teamPendingCount > 0 ? ` (${teamPendingCount})` : ""}
                 </TabsTrigger>
@@ -2604,7 +2614,7 @@ export function V6StudioWorkbench() {
                       </motion.span>
                     )}
                     <div className="relative z-10 flex items-center justify-between gap-2">
-                      <span className="truncate text-[11px] font-medium text-muted-foreground">
+                      <span className="truncate text-[0.6875rem] font-medium text-muted-foreground">
                         {proj.aboutSnapshot.fullName || proj.clientName || "Client"}
                       </span>
                       <V6ProjectStatusBadge status={proj.status} zh={zh} />

@@ -208,7 +208,7 @@ export function V6DashboardHome() {
               )
             : t("工作台", "Workspace")}
         </h2>
-        <p className="text-[13px] text-muted-foreground">
+        <p className="text-[0.8125rem] text-muted-foreground">
           {[
             t("您的下一条专属视频从这里开始", "Your next video starts here"),
             t(`${inProgressCount} 条进行中`, `${inProgressCount} in progress`),
@@ -290,7 +290,7 @@ export function V6DashboardHome() {
         >
           <Card className="@container/card shadow-xs">
             <CardHeader>
-              <CardDescription className="flex items-center gap-1.5 text-[13px]">
+              <CardDescription className="flex items-center gap-1.5 text-[0.8125rem]">
                 <AppMorphIcon
                   icon={
                     presenterAvail > 0
@@ -315,7 +315,7 @@ export function V6DashboardHome() {
                 </Button>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-wrap justify-between gap-2 text-[13px] text-muted-foreground">
+            <CardFooter className="flex-wrap justify-between gap-2 text-[0.8125rem] text-muted-foreground">
               <span>
                 {t(
                   `已预留 ${entitlementSummary.presenter.reserved} · 已交付 ${entitlementSummary.presenter.used}`,
@@ -328,7 +328,7 @@ export function V6DashboardHome() {
 
           <Card className="@container/card shadow-xs">
             <CardHeader>
-              <CardDescription className="flex items-center gap-1.5 text-[13px]">
+              <CardDescription className="flex items-center gap-1.5 text-[0.8125rem]">
                 <AppMorphIcon
                   icon={
                     cinematicAvail > 0
@@ -353,7 +353,7 @@ export function V6DashboardHome() {
                 </Button>
               </CardAction>
             </CardHeader>
-            <CardFooter className="flex-wrap justify-between gap-2 text-[13px] text-muted-foreground">
+            <CardFooter className="flex-wrap justify-between gap-2 text-[0.8125rem] text-muted-foreground">
               <span>
                 {t(
                   `已预留 ${entitlementSummary.cinematic.reserved} · 已交付 ${entitlementSummary.cinematic.used}`,
@@ -367,7 +367,7 @@ export function V6DashboardHome() {
           {showTrial && (
             <Card className="@container/card shadow-xs">
               <CardHeader>
-                <CardDescription className="flex items-center gap-1.5 text-[13px]">
+                <CardDescription className="flex items-center gap-1.5 text-[0.8125rem]">
                   <AppMorphIcon
                     icon={
                       trialAvail > 0
@@ -385,7 +385,7 @@ export function V6DashboardHome() {
                   {trialAvail}
                 </CardTitle>
               </CardHeader>
-              <CardFooter className="flex-wrap justify-between gap-2 text-[13px] text-muted-foreground">
+              <CardFooter className="flex-wrap justify-between gap-2 text-[0.8125rem] text-muted-foreground">
                 <span>
                   {t(
                     `已预留 ${entitlementSummary.trial.reserved} · 已用 ${entitlementSummary.trial.used}`,
@@ -428,7 +428,7 @@ export function V6DashboardHome() {
             <ItemTitle>
               <span>{zh ? openV6Action.titleZh : openV6Action.titleEn}</span>
             </ItemTitle>
-            <ItemDescription className="text-[13px]">
+            <ItemDescription className="text-[0.8125rem]">
               {zh ? openV6Action.instructionsZh : openV6Action.instructionsEn}
             </ItemDescription>
           </ItemContent>
@@ -454,7 +454,7 @@ export function V6DashboardHome() {
             </CardTitle>
             <Badge
               variant="secondary"
-              className="font-mono text-[11px] tabular-nums"
+              className="font-mono text-[0.6875rem] tabular-nums"
             >
               {activeProjects.length}
             </Badge>
@@ -536,7 +536,7 @@ export function V6DashboardHome() {
                               {latestDelivery && (
                                 <Badge
                                   variant="outline"
-                                  className="h-5 px-1.5 font-mono text-[10px] font-normal text-muted-foreground uppercase"
+                                  className="h-5 px-1.5 font-mono text-[0.625rem] font-normal text-muted-foreground uppercase"
                                 >
                                   {latestDelivery.versionCode}
                                 </Badge>
@@ -666,7 +666,7 @@ export function V6DashboardHome() {
               </h3>
               <Badge
                 variant="secondary"
-                className="font-mono text-[11px] tabular-nums"
+                className="font-mono text-[0.6875rem] tabular-nums"
               >
                 {deliveredTotal}
               </Badge>
@@ -698,7 +698,7 @@ export function V6DashboardHome() {
                   <div className="absolute inset-0 bg-brand-navy/0 transition-colors duration-200 group-hover:bg-brand-navy/20" />
                   <Badge
                     variant="outline"
-                    className="pointer-events-none absolute top-2.5 left-2.5 border-white/15 bg-brand-navy/75 font-mono text-[10px] font-medium text-white backdrop-blur-xs"
+                    className="pointer-events-none absolute top-2.5 left-2.5 border-white/15 bg-brand-navy/75 font-mono text-[0.625rem] font-medium text-white backdrop-blur-xs"
                   >
                     1080P · {proj.contentSpec.aspectRatio}
                   </Badge>
@@ -805,7 +805,7 @@ export function V6BillingBalanceSummary() {
     <Card size="sm" className="shadow-xs">
       <CardHeader className="border-b">
         <CardTitle>{t("当前可用权益余额", "Current Video Entitlements")}</CardTitle>
-        <CardDescription className="text-[13px]">
+        <CardDescription className="text-[0.8125rem]">
           {t(
             "按视频类型独立记账；未用额度按规则顺延，预留额度仅在首次交付后扣减。",
             "Tracked separately per video type. Credits are reserved on submission and consumed on first delivery."

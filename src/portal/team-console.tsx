@@ -554,7 +554,7 @@ export function AdminLoginPage() {
           <BrandMark studio dark />
           <Badge
             variant="outline"
-            className="hidden border-white/20 bg-white/10 text-[11px] text-white/85 sm:inline-flex"
+            className="hidden border-white/20 bg-white/10 text-[0.6875rem] text-white/85 sm:inline-flex"
           >
             {t("内部制作与管理后台", "Internal Console")}
           </Badge>
@@ -714,7 +714,7 @@ export function AdminLoginPage() {
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
                         <Avatar className="size-7">
-                          <AvatarFallback className="bg-brand-navy text-[11px] font-semibold text-white">
+                          <AvatarFallback className="bg-brand-navy text-[0.6875rem] font-semibold text-white">
                             {item.name.slice(0, 1)}
                           </AvatarFallback>
                         </Avatar>
@@ -722,7 +722,7 @@ export function AdminLoginPage() {
                           <span className="truncate text-sm font-medium">
                             {item.name}
                           </span>
-                          <span className="truncate font-mono text-[11px] text-muted-foreground">
+                          <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
                             {item.email}
                           </span>
                         </span>
@@ -762,7 +762,7 @@ export function AdminLoginPage() {
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
                           <Avatar className="size-7">
-                            <AvatarFallback className="bg-brand-navy text-[11px] font-semibold text-white">
+                            <AvatarFallback className="bg-brand-navy text-[0.6875rem] font-semibold text-white">
                               {item.name.slice(0, 1)}
                             </AvatarFallback>
                           </Avatar>
@@ -770,7 +770,7 @@ export function AdminLoginPage() {
                             <span className="truncate text-sm font-medium">
                               {item.name}
                             </span>
-                            <span className="truncate font-mono text-[11px] text-muted-foreground">
+                            <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
                               {item.email}
                             </span>
                           </span>
@@ -1237,7 +1237,7 @@ export function AdminPermissionsPage() {
                           >
                             <TableCell
                               colSpan={data.teamRoles.length + 1}
-                              className="px-5 py-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+                              className="px-5 py-2 text-[0.6875rem] font-semibold tracking-wider text-muted-foreground uppercase"
                             >
                               {zh ? group.zh : group.en}
                             </TableCell>

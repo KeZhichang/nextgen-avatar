@@ -382,7 +382,7 @@ function VersionRefCard({
             </span>
             <Badge
               variant="secondary"
-              className="px-1.5 py-0 font-mono text-[10px]"
+              className="px-1.5 py-0 font-mono text-[0.625rem]"
             >
               {badgeText}
             </Badge>
@@ -435,7 +435,7 @@ function VersionRefCard({
         <DialogHeader className="min-w-0 pe-6">
           <DialogTitle className="flex flex-wrap items-center gap-2">
             <span>{label}</span>
-            <Badge variant="secondary" className="font-mono text-[11px]">
+            <Badge variant="secondary" className="font-mono text-[0.6875rem]">
               {badgeText}
             </Badge>
           </DialogTitle>
@@ -765,7 +765,7 @@ function ChatPanel({
                                 alt={t("制作团队", "Production team")}
                                 className="object-contain"
                               />
-                              <AvatarFallback className="bg-brand-navy text-[10px] font-semibold text-[#ffe8d1]">
+                              <AvatarFallback className="bg-brand-navy text-[0.625rem] font-semibold text-[#ffe8d1]">
                                 NG
                               </AvatarFallback>
                             </>
@@ -774,7 +774,7 @@ function ChatPanel({
                       </MessageAvatar>
                       <MessageContent>
                         {showStudioIdentity ? (
-                          <div className="mb-1 flex items-center justify-end gap-1.5 text-[11px]">
+                          <div className="mb-1 flex items-center justify-end gap-1.5 text-[0.6875rem]">
                             <span className="font-medium text-foreground/85">
                               {studioSenderName}
                               {isSelfStudio && (
@@ -785,7 +785,7 @@ function ChatPanel({
                             </span>
                             <span
                               className={cn(
-                                "inline-flex items-center rounded-full border px-1.5 py-0 text-[10px] font-medium leading-4",
+                                "inline-flex items-center rounded-full border px-1.5 py-0 text-[0.625rem] font-medium leading-4",
                                 studioRoleBadgeClass
                               )}
                             >
@@ -958,10 +958,10 @@ function ClientOrderHubPage() {
               onValueChange={(v) => setListFilter(v as "all" | "action")}
             >
               <TabsList className="h-7 p-0.5">
-                <TabsTrigger value="all" className="h-6 px-2 text-[11px]">
+                <TabsTrigger value="all" className="h-6 px-2 text-[0.6875rem]">
                   {t("全部", "All")} ({v6Projects.length})
                 </TabsTrigger>
-                <TabsTrigger value="action" className="h-6 px-2 text-[11px]">
+                <TabsTrigger value="action" className="h-6 px-2 text-[0.6875rem]">
                   {t("待处理", "Action")}
                   {pendingActionCount > 0 ? ` (${pendingActionCount})` : ""}
                 </TabsTrigger>
@@ -1014,7 +1014,7 @@ function ClientOrderHubPage() {
                       </motion.span>
                     )}
                     <div className="relative z-10 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-muted-foreground">
+                      <span className="text-[0.6875rem] font-medium text-muted-foreground">
                         {styleText} · {proj.contentSpec.durationSeconds}s
                       </span>
                       <V6ProjectStatusBadge status={proj.status} zh={zh} />
@@ -1024,7 +1024,7 @@ function ClientOrderHubPage() {
                         {proj.title || t("未命名视频项目", "Untitled Video")}
                       </span>
                       {proj.deliveries.length > 0 && (
-                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                        <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">
                           {proj.deliveries[proj.deliveries.length - 1]?.versionCode}
                         </span>
                       )}
@@ -1165,7 +1165,7 @@ function StudioVersionHistoryItem({
             <Badge
               variant={version.type === "final" ? "default" : "secondary"}
               className={cn(
-                "px-1.5 py-0 font-mono text-[10px]",
+                "px-1.5 py-0 font-mono text-[0.625rem]",
                 version.type === "final" &&
                   "bg-emerald-600 text-white hover:bg-emerald-600"
               )}
@@ -1174,7 +1174,7 @@ function StudioVersionHistoryItem({
             </Badge>
           </div>
           {(version.note || version.file) && (
-            <span className="truncate text-[11px] text-muted-foreground">
+            <span className="truncate text-[0.6875rem] text-muted-foreground">
               {version.note || version.file}
             </span>
           )}
@@ -1208,7 +1208,7 @@ function StudioVersionHistoryItem({
         <DialogHeader className="min-w-0 pe-6">
           <DialogTitle className="flex flex-wrap items-center gap-2">
             <span>{label}</span>
-            <Badge variant="secondary" className="font-mono text-[11px]">
+            <Badge variant="secondary" className="font-mono text-[0.6875rem]">
               {badgeText}
             </Badge>
           </DialogTitle>
@@ -1827,7 +1827,7 @@ export function StudioWorkspacePage() {
                       </h2>
                       <Badge
                         variant="secondary"
-                        className="px-1.5 py-0 font-mono text-[10px]"
+                        className="px-1.5 py-0 font-mono text-[0.625rem]"
                       >
                         {t(
                           `成片 ${deliveredCount}/${order.count}`,
@@ -1835,7 +1835,7 @@ export function StudioWorkspacePage() {
                         )}
                       </Badge>
                     </div>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[0.6875rem] text-muted-foreground">
                       {t(
                         "推送至客户审片页；交付成片不会强制关闭聊天",
                         "Publishes to client review without closing chat"
@@ -2109,7 +2109,7 @@ export function StudioWorkspacePage() {
                       {order.versions.length}
                     </Badge>
                   </div>
-                  <span className="font-mono text-[11px] text-muted-foreground">
+                  <span className="font-mono text-[0.6875rem] text-muted-foreground">
                     {t(
                       `配额 ${deliveredCount}/${order.count}`,
                       `${deliveredCount}/${order.count} final`

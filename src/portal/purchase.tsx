@@ -607,7 +607,7 @@ export function AuthPage() {
                               <span className="truncate text-sm font-medium">
                                 {testEnvAccounts.client.name}
                               </span>
-                              <span className="truncate font-mono text-[11px] text-muted-foreground">
+                              <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
                                 {testEnvAccounts.client.email}
                               </span>
                             </span>
@@ -1242,7 +1242,7 @@ function CheckoutForm() {
                       "Prepared materials from website attached"
                     )}
                   </CardTitle>
-                  <Badge variant="outline" className="bg-card text-[11px]">
+                  <Badge variant="outline" className="bg-card text-[0.6875rem]">
                     {t("付款后自动带入订单", "Auto-attached after payment")}
                   </Badge>
                 </div>
@@ -1337,26 +1337,26 @@ function CheckoutForm() {
                         className="h-6 w-auto shrink-0 object-contain"
                       />
                       <div className="flex flex-col leading-none">
-                        <span className="font-serif text-[14px] font-bold tracking-tight text-[#ffe8d1]">
+                        <span className="font-serif text-[0.875rem] font-bold tracking-tight text-[#ffe8d1]">
                           NextGen Avatar
                         </span>
-                        <span className="mt-0.5 text-[10px] font-medium tracking-wide text-white/65">
+                        <span className="mt-0.5 text-[0.625rem] font-medium tracking-wide text-white/65">
                           by 2301 Pictures
                         </span>
                       </div>
                     </div>
 
-                    <span className="inline-flex items-center rounded-md border border-[#f8cfaa]/25 bg-[#0a1322]/70 px-2.5 py-1 font-mono text-[11px] font-medium tracking-[0.08em] text-[#ffe8d1]/95 backdrop-blur-md">
+                    <span className="inline-flex items-center rounded-md border border-[#f8cfaa]/25 bg-[#0a1322]/70 px-2.5 py-1 font-mono text-[0.6875rem] font-medium tracking-[0.08em] text-[#ffe8d1]/95 backdrop-blur-md">
                       #{quote}
                     </span>
                   </div>
 
                   {/* Proposal Title & Amount (anchored on left clean space, never collides with lens) */}
                   <div className="flex max-w-md flex-col gap-2">
-                    <span className="text-[10px] font-semibold tracking-[0.18em] text-[#f8cfaa]/85 uppercase">
+                    <span className="text-[0.625rem] font-semibold tracking-[0.18em] text-[#f8cfaa]/85 uppercase">
                       {t("专属定制报价单 · PRODUCTION PROPOSAL", "PRODUCTION PROPOSAL · CUSTOM QUOTE")}
                     </span>
-                    <h1 className="font-serif text-2xl leading-[1.2] font-bold tracking-tight text-white sm:text-[28px]">
+                    <h1 className="font-serif text-2xl leading-[1.2] font-bold tracking-tight text-white sm:text-[1.75rem]">
                       {resolvedQuoteName}
                     </h1>
                     <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -1380,7 +1380,7 @@ function CheckoutForm() {
                 {/* Issued-to / Issued-by Ledger Meta */}
                 <div className="grid grid-cols-1 gap-4 border-b border-border/80 pb-5 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                    <span className="text-[0.625rem] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
                       {t("致客户 · PREPARED FOR", "PREPARED FOR")}
                     </span>
                     <span className="truncate font-mono text-sm font-medium text-foreground">
@@ -1396,7 +1396,7 @@ function CheckoutForm() {
                     </span>
                   </div>
                   <div className="flex flex-col gap-1 sm:items-end sm:text-right">
-                    <span className="text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                    <span className="text-[0.625rem] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
                       {t("签发出品 · ISSUED BY", "ISSUED BY")}
                     </span>
                     <span className="text-sm font-semibold text-foreground">
@@ -1410,7 +1410,7 @@ function CheckoutForm() {
 
                 {/* Formal Line-Item Schedule */}
                 <div className="flex flex-col">
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 border-b border-border/80 pb-2 text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-4 border-b border-border/80 pb-2 text-[0.625rem] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
                     <span>{t("交付项目明细", "Deliverable")}</span>
                     <span className="text-right">{t("数量", "Qty")}</span>
                     <span className="w-20 text-right">{t("小计", "Amount")}</span>
@@ -1445,7 +1445,7 @@ function CheckoutForm() {
                       <span className="text-lg font-bold tracking-tight text-foreground">
                         {formatDollars(quotedPlan.price)}
                       </span>
-                      <span className="font-mono text-[11px] font-medium text-muted-foreground">
+                      <span className="font-mono text-[0.6875rem] font-medium text-muted-foreground">
                         USD
                       </span>
                     </div>
@@ -1482,7 +1482,7 @@ function CheckoutForm() {
                       },
                     ].map((term) => (
                       <li key={term.num} className="flex items-baseline gap-2.5">
-                        <span className="shrink-0 font-mono text-[11px] font-semibold text-primary/85">
+                        <span className="shrink-0 font-mono text-[0.6875rem] font-semibold text-primary/85">
                           {term.num}
                         </span>
                         <span className="leading-relaxed text-muted-foreground">
@@ -1528,6 +1528,7 @@ function CheckoutForm() {
                         stroke="currentColor"
                         strokeWidth="0.7"
                       />
+                      {/* ViewBox units keep the seal lettering proportional to the graphic. */}
                       <text
                         fill="currentColor"
                         fontSize="7.4"
@@ -1793,7 +1794,7 @@ function CheckoutForm() {
                                   <span className="relative z-10">
                                     {t("年付套餐", "Yearly")}
                                   </span>
-                                  <span className="relative z-10 rounded bg-brand-gold/25 px-1.5 py-0.2 text-[10px] font-semibold text-accent-foreground">
+                                  <span className="relative z-10 rounded bg-brand-gold/25 px-1.5 py-0.2 text-[0.625rem] font-semibold text-accent-foreground">
                                     {t("送 1 个月", "1 mo free")}
                                   </span>
                                 </button>
@@ -1887,7 +1888,7 @@ function CheckoutForm() {
                                       {showPopularBadge && (
                                         <Badge
                                           variant="outline"
-                                          className="shrink-0 border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[10px] text-amber-900"
+                                          className="shrink-0 border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[0.625rem] text-amber-900"
                                         >
                                           {isHybridSpecial
                                             ? t("特惠", "Special")
@@ -1910,7 +1911,7 @@ function CheckoutForm() {
                                         </span>
                                       )}
                                       {isYearly && itemSaving > 0 && (
-                                        <span className="text-[11px] font-medium text-emerald-700">
+                                        <span className="text-[0.6875rem] font-medium text-emerald-700">
                                           {t(
                                             `省 ${formatDollars(itemSaving)}`,
                                             `Save ${formatDollars(itemSaving)}`
@@ -1918,7 +1919,7 @@ function CheckoutForm() {
                                         </span>
                                       )}
                                     </div>
-                                    <div className="relative z-10 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[11px] text-muted-foreground tabular-nums">
+                                    <div className="relative z-10 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[0.6875rem] text-muted-foreground tabular-nums">
                                       <span className="truncate">
                                         {isHybridSpecial
                                           ? t(
@@ -1968,7 +1969,7 @@ function CheckoutForm() {
                                   </span>
                                   <Badge
                                     variant="secondary"
-                                    className="px-1.5 py-0 text-[10px] font-medium"
+                                    className="px-1.5 py-0 text-[0.625rem] font-medium"
                                   >
                                     {t("无建档费", "No setup fee")}
                                   </Badge>
@@ -2029,7 +2030,7 @@ function CheckoutForm() {
                                     </span>
                                     <Badge
                                       variant="outline"
-                                      className="border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[10px] text-amber-900"
+                                      className="border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[0.625rem] text-amber-900"
                                     >
                                       {t("新客首单专享", "New customers")}
                                     </Badge>
@@ -2124,7 +2125,7 @@ function CheckoutForm() {
                               {opt.title}
                             </span>
                             <div className="relative z-10 flex items-baseline justify-between gap-2">
-                              <span className="text-[11px] leading-snug text-muted-foreground">
+                              <span className="text-[0.6875rem] leading-snug text-muted-foreground">
                                 {opt.desc}
                               </span>
                               <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground tabular-nums">

@@ -1094,10 +1094,10 @@ function V6CreateWizardBody({
               className="not-last:flex-1"
             >
               <StepperTrigger className="gap-1.5 px-1 py-0.5">
-                <StepperIndicator className="size-5 border text-[11px] font-mono">
+                <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
                   {idx + 1}
                 </StepperIndicator>
-                <StepperTitle className="hidden text-[11px] font-medium whitespace-nowrap md:inline">
+                <StepperTitle className="hidden text-[0.6875rem] font-medium whitespace-nowrap md:inline">
                   {zh ? step.shortZh : step.shortEn}
                 </StepperTitle>
               </StepperTrigger>
@@ -1199,11 +1199,11 @@ function V6CreateWizardBody({
               <DialogTitle className="text-base font-semibold text-foreground">
                 {zh ? currentStep.zh : currentStep.en}
               </DialogTitle>
-              <Badge variant="secondary" className="font-mono text-[11px]">
+              <Badge variant="secondary" className="font-mono text-[0.6875rem]">
                 {stepMetaLabel}
               </Badge>
               {usesExistingAvatar && (
-                <Badge variant="outline" className="text-[11px]">
+                <Badge variant="outline" className="text-[0.6875rem]">
                   <UserCheck className="size-3" aria-hidden="true" />
                   {t("已复用数字人", "Avatar Reused")}
                 </Badge>
@@ -1275,7 +1275,7 @@ function V6CreateWizardBody({
               <span>·</span>
               <span>{zh ? currentStep.zh : currentStep.en}</span>
               {usesExistingAvatar && (
-                <Badge variant="secondary" className="text-[11px]">
+                <Badge variant="secondary" className="text-[0.6875rem]">
                   <UserCheck className="size-3" aria-hidden="true" />
                   {t("已复用数字人", "Avatar Reused")}
                 </Badge>

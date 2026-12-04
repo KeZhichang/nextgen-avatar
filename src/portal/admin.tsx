@@ -450,7 +450,7 @@ function OrderDetailInspector({
                       />
                       <span
                         className={cn(
-                          "flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold transition-colors",
+                          "flex size-5 shrink-0 items-center justify-center rounded-full border text-[0.625rem] font-semibold transition-colors",
                           done
                             ? "border-primary bg-primary text-primary-foreground"
                             : warn
@@ -481,7 +481,7 @@ function OrderDetailInspector({
                     </div>
                     <span
                       className={cn(
-                        "text-center text-[11px] leading-tight",
+                        "text-center text-[0.6875rem] leading-tight",
                         done || active
                           ? warn
                             ? "font-semibold text-amber-800"
@@ -670,7 +670,7 @@ function OrderDetailInspector({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="rounded-lg bg-muted/40 px-3 py-2">
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-[0.6875rem] text-muted-foreground">
                     {t("所选套餐", "Package")}
                   </div>
                   <div className="mt-0.5 truncate text-xs font-semibold text-foreground">
@@ -678,7 +678,7 @@ function OrderDetailInspector({
                   </div>
                 </div>
                 <div className="rounded-lg bg-muted/40 px-3 py-2">
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-[0.6875rem] text-muted-foreground">
                     {t("已交付 / 总配额", "Delivered / total")}
                   </div>
                   <div className="mt-0.5 font-mono text-xs font-semibold text-foreground tabular-nums">
@@ -713,7 +713,7 @@ function OrderDetailInspector({
                         t("已复制交易号", "Stripe session copied")
                       )
                     }
-                    className="inline-flex max-w-52 items-center gap-1 truncate font-mono text-[11px] text-foreground hover:text-primary"
+                    className="inline-flex max-w-52 items-center gap-1 truncate font-mono text-[0.6875rem] text-foreground hover:text-primary"
                   >
                     <span className="truncate">{order.paymentSession}</span>
                     {copiedKey === "stripe-session" ? (
@@ -740,14 +740,14 @@ function OrderDetailInspector({
                 <TabsTrigger value="deliverables" className="gap-1.5 text-xs">
                   <Film className="size-3.5" aria-hidden="true" />
                   {t("交付版本", "Deliverables")}
-                  <span className="font-mono text-[11px] opacity-70">
+                  <span className="font-mono text-[0.6875rem] opacity-70">
                     ({order.versions.length})
                   </span>
                 </TabsTrigger>
                 <TabsTrigger value="activity" className="gap-1.5 text-xs">
                   <Paperclip className="size-3.5" aria-hidden="true" />
                   {t("素材与动态", "Assets & activity")}
-                  <span className="font-mono text-[11px] opacity-70">
+                  <span className="font-mono text-[0.6875rem] opacity-70">
                     ({uploadedAssets.length + recentEntries.length})
                   </span>
                 </TabsTrigger>
@@ -769,7 +769,7 @@ function OrderDetailInspector({
                               {itemIdx > 1 && (
                                 <Badge
                                   variant="outline"
-                                  className="h-5 px-1.5 font-mono text-[10px]"
+                                  className="h-5 px-1.5 font-mono text-[0.625rem]"
                                 >
                                   #{itemIdx}
                                 </Badge>
@@ -778,7 +778,7 @@ function OrderDetailInspector({
                                 variant={
                                   ver.type === "final" ? "default" : "secondary"
                                 }
-                                className="h-5 px-1.5 font-mono text-[10px] uppercase"
+                                className="h-5 px-1.5 font-mono text-[0.625rem] uppercase"
                               >
                                 {ver.type === "final"
                                   ? t("正式版", "Final")
@@ -861,7 +861,7 @@ function OrderDetailInspector({
 
                 {uploadedAssets.length > 0 && (
                   <div className="flex flex-col gap-1.5">
-                    <div className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                    <div className="text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase">
                       {t("客户上传文件", "Uploaded files")}
                     </div>
                     {uploadedAssets.slice(0, 4).map((asset) => (
@@ -896,7 +896,7 @@ function OrderDetailInspector({
 
                 {recentEntries.length > 0 ? (
                   <div className="flex flex-col gap-1.5">
-                    <div className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                    <div className="text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase">
                       {t("最新沟通摘要", "Recent activity")}
                     </div>
                     {recentEntries.map((entry) => (

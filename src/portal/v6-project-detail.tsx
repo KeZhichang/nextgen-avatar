@@ -424,7 +424,7 @@ function V6StatusTimeline({ project }: { project: VideoProject }) {
                     className="pointer-events-none gap-1.5 px-0.5 py-0.5"
                     tabIndex={-1}
                   >
-                    <StepperIndicator className="size-5 border text-[11px] font-mono">
+                    <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
                       {completed ? (
                         <Check className="size-3" aria-hidden="true" />
                       ) : (
@@ -726,7 +726,7 @@ function V6IdentitySelectionCard({
                                   )}
                                 </div>
                                 <div className="relative z-10 flex items-center justify-between px-1 pt-1.5 text-xs">
-                                  <span className="font-mono text-[11px] text-muted-foreground">
+                                  <span className="font-mono text-[0.6875rem] text-muted-foreground">
                                     #{idx + 1}
                                   </span>
                                   <span
@@ -802,7 +802,7 @@ function V6IdentitySelectionCard({
                       align="block-end"
                       className="justify-between border-t border-border/50 py-1.5"
                     >
-                      <InputGroupText className="text-[11px]">
+                      <InputGroupText className="text-[0.6875rem]">
                         {t(
                           `仅针对「${IDENTITY_CATEGORIES.find((c) => c.id === activeCategory)?.titleZh}」`,
                           `For ${IDENTITY_CATEGORIES.find((c) => c.id === activeCategory)?.titleEn}`
@@ -1498,10 +1498,10 @@ function V6DeliverySection({
               <CardTitle className="text-base">
                 {activeVersion.fileName}
               </CardTitle>
-              <Badge variant="secondary" className="font-mono text-[11px]">
+              <Badge variant="secondary" className="font-mono text-[0.6875rem]">
                 {activeVersion.versionCode}
               </Badge>
-              <Badge variant="outline" className="font-mono text-[11px]">
+              <Badge variant="outline" className="font-mono text-[0.6875rem]">
                 {activeVersion.resolution} · {activeVersion.aspectRatio}
               </Badge>
             </div>
@@ -1626,12 +1626,12 @@ function V6DeliverySection({
                           {ver.fileName}
                         </span>
                         {idx === 0 && (
-                          <Badge variant="secondary" className="text-[10px]">
+                          <Badge variant="secondary" className="text-[0.625rem]">
                             {t("最新", "Latest")}
                           </Badge>
                         )}
                       </ItemTitle>
-                      <ItemDescription className="text-[11px]">
+                      <ItemDescription className="text-[0.6875rem]">
                         {formatDateTime(ver.createdAt, zh)} · {ver.resolution} ·{" "}
                         {ver.aspectRatio}
                       </ItemDescription>
@@ -1840,7 +1840,7 @@ function V6ProjectNotesCard({
               )}
             </CardDescription>
           </div>
-          <Badge variant="secondary" className="font-mono text-[11px]">
+          <Badge variant="secondary" className="font-mono text-[0.6875rem]">
             {projectNotes.length}
           </Badge>
         </div>
@@ -1870,18 +1870,18 @@ function V6ProjectNotesCard({
                   <ItemContent>
                     <ItemTitle className="flex-wrap gap-1.5 text-xs">
                       <span>{note.authorName}</span>
-                      <Badge variant="secondary" className="text-[10px]">
+                      <Badge variant="secondary" className="text-[0.625rem]">
                         {zh ? stageMeta.zh : stageMeta.en}
                       </Badge>
                       {note.timecode && (
                         <Badge
                           variant="outline"
-                          className="font-mono text-[10px]"
+                          className="font-mono text-[0.625rem]"
                         >
                           {note.timecode}
                         </Badge>
                       )}
-                      <span className="ml-auto font-mono text-[11px] font-normal text-muted-foreground">
+                      <span className="ml-auto font-mono text-[0.6875rem] font-normal text-muted-foreground">
                         {formatDateTime(note.createdAt, zh)}
                       </span>
                     </ItemTitle>
@@ -1916,7 +1916,7 @@ function V6ProjectNotesCard({
             align="block-end"
             className="justify-between border-t border-border/50 py-1.5"
           >
-            <InputGroupText className="text-[11px]">
+            <InputGroupText className="text-[0.6875rem]">
               {t(
                 `当前归档阶段：${NOTE_STAGE_LABEL[defaultNoteStageForStatus(project.status)].zh}`,
                 `Stage: ${NOTE_STAGE_LABEL[defaultNoteStageForStatus(project.status)].en}`
