@@ -27,6 +27,7 @@ import {
   type AvatarCandidateImage,
   type AvatarCandidateSet,
   type AvatarProfile,
+  type ProjectRawMaterials,
   type BrandProfile,
   type CandidateCategory,
   type ConsentRecord,
@@ -929,7 +930,7 @@ export type V6StudioContextValue = {
   saveBrandProfile: (
     profile: Partial<BrandProfile> & { id?: string }
   ) => Promise<BrandProfile | null>
-  requestNewAvatarVersion: (displayName?: string) => Promise<AvatarProfile | null>
+  saveAvatarDraft: (materials: ProjectRawMaterials) => Promise<AvatarProfile | null>
   // Studio / Team mutations
   studioUpdateProjectStatus: (
     projectId: string,
@@ -1279,7 +1280,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
   const createProjectDraft = useCallback(
     async (initial?: Partial<VideoProject>): Promise<VideoProject> => {
       const ts = nowIso()
-      const hasReadyAvatar = Boolean(activeAvatar)
+      const usesExistingAvatar = initial?.usesExistingAvatar ?? Boolean(activeAvatar)
       const entitlementType = initial?.entitlementType ?? "presenter"
       const videoStyle =
         initial?.videoStyle ??
@@ -1294,8 +1295,8 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         entitlementType,
         videoStyle,
         isTrial: entitlementType === "trial",
-        avatarProfileId: initial?.avatarProfileId ?? activeAvatar?.id ?? null,
-        usesExistingAvatar: initial?.usesExistingAvatar ?? hasReadyAvatar,
+        avatarProfileId: initial?.avatarProfileId ?? (usesExistingAvatar ? activeAvatar?.id ?? null : null),
+        usesExistingAvatar,
         brandProfileId:
           initial?.brandProfileId ?? defaultBrandProfile?.id ?? null,
         assignedMemberId: null,
@@ -2240,53 +2241,63 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     [addProjectNote, getLiveClient, notifyV6Event, refresh, updateLocal]
   )
 
-  const requestNewAvatarVersion = useCallback(
-    async (displayName?: string): Promise<AvatarProfile | null> => {
+  const saveAvatarDraft = useCallback(
+    async (materials: ProjectRawMaterials): Promise<AvatarProfile | null> => {
+      const avatars = stateRef.current.avatars.filter((avatar) => avatar.userId === activeUserId)
+      const existing = avatars.find((avatar) => avatar.status === "draft" && !avatar.isActive)
       const ts = nowIso()
-      const nextVersion =
-        stateRef.current.avatars.reduce(
-          (max, a) => Math.max(max, a.versionNumber),
-          0
-        ) + 1
+      const nextVersion = avatars.reduce((max, avatar) => Math.max(max, avatar.versionNumber), 0) + 1
       const draft: AvatarProfile = {
-        id: makeId("avatar"),
+        id: existing?.id ?? crypto.randomUUID(),
         userId: activeUserId,
-        versionNumber: nextVersion,
-        displayName: displayName?.trim() || `Digital Avatar v${nextVersion}`,
+        versionNumber: existing?.versionNumber ?? nextVersion,
+        displayName: existing?.displayName ?? `Digital Avatar v${nextVersion}`,
         status: "draft",
-        sourcePhotos: [],
-        voiceSample: null,
-        appearancePreferences: "",
+        sourcePhotos: materials.photos,
+        voiceSample: materials.voice,
+        appearancePreferences: materials.appearancePreferences?.trim() ?? "",
         confirmedImages: {},
         confirmedAt: null,
         isActive: false,
-        createdAt: ts,
+        createdAt: existing?.createdAt ?? ts,
         updatedAt: ts,
       }
 
       const sb = getLiveClient()
+      let saved = draft
       if (sb) {
-        const { data: row, error } = await sb
-          .from("avatar_profiles")
-          .insert({
-            user_id: activeUserId,
-            version_number: draft.versionNumber,
-            display_name: draft.displayName,
-            status: "draft",
-            is_active: false,
-          })
-          .select("*")
-          .single()
-        if (!error && row) {
-          const mapped = mapAvatarRow(row as AnyRow)
-          updateLocal((c) => ({ ...c, avatars: [mapped, ...c.avatars] }))
-          return mapped
+        const fields = {
+          source_photos: draft.sourcePhotos,
+          voice_sample: draft.voiceSample ?? null,
+          appearance_preferences: draft.appearancePreferences,
         }
-        return null
+        const query = existing
+          ? sb
+              .from("avatar_profiles")
+              .update(fields)
+              .eq("id", existing.id)
+              .eq("user_id", activeUserId)
+              .eq("status", "draft")
+              .eq("is_active", false)
+          : sb.from("avatar_profiles").insert({
+              ...fields,
+              id: draft.id,
+              user_id: activeUserId,
+              version_number: draft.versionNumber,
+              display_name: draft.displayName,
+              status: "draft",
+              is_active: false,
+            })
+        const { data: row, error } = await query.select("*").single()
+        if (error || !row) return null
+        saved = mapAvatarRow(row as AnyRow)
       }
 
-      updateLocal((c) => ({ ...c, avatars: [draft, ...c.avatars] }))
-      return draft
+      updateLocal((state) => ({
+        ...state,
+        avatars: [saved, ...state.avatars.filter((avatar) => avatar.id !== saved.id)],
+      }))
+      return saved
     },
     [activeUserId, getLiveClient, updateLocal]
   )
@@ -2945,7 +2956,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       addProjectNote,
       requestRevision,
       saveBrandProfile,
-      requestNewAvatarVersion,
+      saveAvatarDraft,
       studioUpdateProjectStatus,
       studioRequestMissingInfo,
       studioUpsertCandidateSet,
@@ -2975,7 +2986,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       addProjectNote,
       requestRevision,
       saveBrandProfile,
-      requestNewAvatarVersion,
+      saveAvatarDraft,
       studioUpdateProjectStatus,
       studioRequestMissingInfo,
       studioUpsertCandidateSet,

@@ -17,6 +17,7 @@ export type PublicClientEnv = {
   stripePublishableKey: string
   stripeKeyWarning?: StripeKeyMismatchReason
   marketingSiteUrl: string
+  supportEmail: string
 }
 
 export type ResolvedR2Env = {
@@ -318,6 +319,10 @@ export function resolveRuntimeEnv(
     endpoint: pickScoped(env, appEnv, ["R2_ENDPOINT"]),
   }
 
+  const supportEmail =
+    pickScoped(env, appEnv, ["VITE_SUPPORT_EMAIL", "SUPPORT_EMAIL"]) ||
+    "support@nextgenavatar.com"
+
   const client: PublicClientEnv = {
     appEnv,
     isTestEnvironment,
@@ -330,6 +335,7 @@ export function resolveRuntimeEnv(
       ? { stripeKeyWarning: validatedPublishable.error }
       : {}),
     marketingSiteUrl,
+    supportEmail,
   }
 
   return {

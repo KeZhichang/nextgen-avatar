@@ -13,6 +13,7 @@ export type PublicClientEnv = {
     | "test_key_in_production"
     | "invalid_key_format"
   marketingSiteUrl: string
+  supportEmail: string
 }
 
 declare const __APP_RUNTIME_ENV__: PublicClientEnv | undefined
@@ -101,6 +102,7 @@ function normalizeFallbackEnv(): PublicClientEnv {
     supabaseUrl,
     supabasePublishableKey,
     stripePublishableKey,
+    supportEmail: import.meta.env.VITE_SUPPORT_EMAIL?.trim() || "support@nextgenavatar.com",
     marketingSiteUrl: (
       (import.meta.env.VITE_MARKETING_SITE_URL as string | undefined)?.trim() ??
       ""

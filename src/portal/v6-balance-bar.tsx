@@ -67,7 +67,15 @@ import {
 import { V6CreateWizardDialog } from "./v6-create"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
-import type { VideoProject } from "./v6-types"
+import type { EntitlementSummaryMap, VideoProject } from "./v6-types"
+
+function presenterBalance({ presenter, trial }: EntitlementSummaryMap) {
+  return {
+    available: presenter.available + trial.available,
+    reserved: presenter.reserved + trial.reserved,
+    used: presenter.used + trial.used,
+  }
+}
 
 /**
  * Refined Editorial Dashboard Home (Pure V6):
@@ -134,10 +142,8 @@ export function V6DashboardHome() {
   }
 
   const firstName = (data.account.name || "").trim().split(/\s+/)[0] || ""
-  const presenterAvail = entitlementSummary.presenter.available
+  const presenter = presenterBalance(entitlementSummary)
   const cinematicAvail = entitlementSummary.cinematic.available
-  const trialAvail = entitlementSummary.trial.available
-  const showTrial = entitlementSummary.trial.granted > 0 || trialAvail > 0
 
   const activeProjects = useMemo(
     () =>
@@ -281,19 +287,13 @@ export function V6DashboardHome() {
           </AlertAction>
         </Alert>
       ) : (
-        <div
-          className={
-            showTrial
-              ? "grid grid-cols-1 gap-4 sm:grid-cols-3"
-              : "grid grid-cols-1 gap-4 sm:grid-cols-2"
-          }
-        >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Card className="@container/card shadow-xs">
             <CardHeader>
               <CardDescription className="flex items-center gap-1.5 text-[0.8125rem]">
                 <AppMorphIcon
                   icon={
-                    presenterAvail > 0
+                    presenter.available > 0
                       ? v6BalancePoolMorphIcons.presenter.active
                       : v6BalancePoolMorphIcons.presenter.idle
                   }
@@ -305,7 +305,7 @@ export function V6DashboardHome() {
                 {t("AI 标准口播 · 可用额度", "AI Presenter · available")}
               </CardDescription>
               <CardTitle className="font-mono text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                {presenterAvail}
+                {presenter.available}
               </CardTitle>
               <CardAction>
                 <Button variant="outline" size="xs" asChild>
@@ -318,8 +318,8 @@ export function V6DashboardHome() {
             <CardFooter className="flex-wrap justify-between gap-2 text-[0.8125rem] text-muted-foreground">
               <span>
                 {t(
-                  `已预留 ${entitlementSummary.presenter.reserved} · 已交付 ${entitlementSummary.presenter.used}`,
-                  `Reserved ${entitlementSummary.presenter.reserved} · Used ${entitlementSummary.presenter.used}`
+                  `已预留 ${presenter.reserved} · 已交付 ${presenter.used}`,
+                  `Reserved ${presenter.reserved} · Used ${presenter.used}`
                 )}
               </span>
               <span>{t("固定机位自然口播", "Single-angle presenter")}</span>
@@ -364,40 +364,6 @@ export function V6DashboardHome() {
             </CardFooter>
           </Card>
 
-          {showTrial && (
-            <Card className="@container/card shadow-xs">
-              <CardHeader>
-                <CardDescription className="flex items-center gap-1.5 text-[0.8125rem]">
-                  <AppMorphIcon
-                    icon={
-                      trialAvail > 0
-                        ? v6BalancePoolMorphIcons.trial.active
-                        : v6BalancePoolMorphIcons.trial.idle
-                    }
-                    spring={statusMorphSpring}
-                    size={14}
-                    strokeWidth={1.9}
-                    className="size-3.5 shrink-0"
-                  />
-                  {t("尝鲜体验 · 独立额度", "Trial Video · available")}
-                </CardDescription>
-                <CardTitle className="font-mono text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-                  {trialAvail}
-                </CardTitle>
-              </CardHeader>
-              <CardFooter className="flex-wrap justify-between gap-2 text-[0.8125rem] text-muted-foreground">
-                <span>
-                  {t(
-                    `已预留 ${entitlementSummary.trial.reserved} · 已用 ${entitlementSummary.trial.used}`,
-                    `Reserved ${entitlementSummary.trial.reserved} · Used ${entitlementSummary.trial.used}`
-                  )}
-                </span>
-                <span>
-                  {t("限账号 1 次 · 按标准口播制作", "Limit 1 · Standard")}
-                </span>
-              </CardFooter>
-            </Card>
-          )}
         </div>
       )}
 
@@ -778,7 +744,7 @@ export function V6BillingBalanceSummary() {
       key: "presenter" as const,
       morph: v6BalancePoolMorphIcons.presenter,
       label: t("AI 标准口播", "AI Presenter"),
-      slot: entitlementSummary.presenter,
+      slot: presenterBalance(entitlementSummary),
       plan: "presenter-4",
     },
     {
@@ -788,17 +754,6 @@ export function V6BillingBalanceSummary() {
       slot: entitlementSummary.cinematic,
       plan: "cinematic-4",
     },
-    ...(entitlementSummary.trial.granted > 0
-      ? [
-          {
-            key: "trial" as const,
-            morph: v6BalancePoolMorphIcons.trial,
-            label: t("尝鲜体验（独立）", "Trial Credit"),
-            slot: entitlementSummary.trial,
-            plan: "trial",
-          },
-        ]
-      : []),
   ]
 
   return (
@@ -821,7 +776,7 @@ export function V6BillingBalanceSummary() {
         </CardAction>
       </CardHeader>
       <CardContent>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {pools.map(({ key, morph, label, slot, plan }) => (
             <Item key={key} variant="muted" size="sm">
               <ItemMedia variant="icon">
@@ -841,7 +796,7 @@ export function V6BillingBalanceSummary() {
                   )}
                 </ItemDescription>
               </ItemContent>
-              {slot.available === 0 && key !== "trial" && (
+              {slot.available === 0 && (
                 <ItemActions>
                   <Button size="xs" variant="outline" asChild>
                     <Link to={href("checkout", { plan })}>

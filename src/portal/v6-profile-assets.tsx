@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
 import { Link } from "react-router"
 import {
   ArrowRight,
   Briefcase,
   Building2,
-  CheckCircle2,
   Eye,
   FileAudio,
   Globe,
@@ -12,6 +12,7 @@ import {
   Mail,
   Maximize2,
   Phone,
+  Pencil,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -23,7 +24,6 @@ import {
 import { cn } from "cn"
 import { toast } from "sonner"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -46,6 +46,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog"
 import {
   Empty,
@@ -55,7 +56,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import {
   FileUpload,
   FileUploadDropzone,
@@ -68,11 +69,9 @@ import {
 } from "@/components/ui/input-group"
 import {
   Item,
-  ItemActions,
   ItemContent,
   ItemDescription,
   ItemGroup,
-  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
 import {
@@ -91,19 +90,23 @@ import {
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { usePortal } from "./demo"
-import { resolveFileSource, uploadProjectFiles } from "./files"
-import {
-  AppMorphIcon,
-  statusMorphSpring,
-  v6AvatarReadyMorphIcons,
-} from "./morph-icons"
+import { useDemo, usePortal } from "./demo"
+import { SmoothHeight } from "./layout"
+import { resolveFileSource, uploadAvatarMaterial, uploadProjectFiles } from "./files"
 import { V6CreateWizardDialog } from "./v6-create"
+import {
+  VOICE_MAX_BYTES,
+  VOICE_MAX_SECONDS,
+  V6AvatarAppearanceFields,
+  probeAudioDuration,
+} from "./v6-create-steps"
 import { useV6Studio } from "./v6-store"
 import type {
+  AvatarProfile,
   AvatarStatus,
   CandidateCategory,
   ConsentRecord,
+  ProjectRawMaterials,
   UploadedMediaRef,
 } from "./v6-types"
 
@@ -321,277 +324,354 @@ const CONSENT_TYPE_LABELS: Record<
   },
 }
 
-// ============================================================================
-// 1. My Avatar Assets Section
-// ============================================================================
-export function V6MyAvatarSection() {
+function AvatarConsentDetails({ records }: { records: ConsentRecord[] }) {
+  const { t, zh } = usePortal()
+
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm">
+          <ShieldCheck data-icon="inline-start" aria-hidden="true" />
+          {t("查看授权", "View consent")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t("当前形象的授权", "Consent for this avatar")}</DialogTitle>
+          <DialogDescription>
+            {t("查看此形象对应的签署记录。", "View the signed records for this avatar.")}
+          </DialogDescription>
+        </DialogHeader>
+        <ItemGroup className="gap-2">
+          {records.map((record) => {
+            const label = CONSENT_TYPE_LABELS[record.consentType]
+            return (
+              <Item key={record.id} variant="outline" size="sm">
+                <ItemContent>
+                  <ItemTitle className="flex-wrap">
+                    {zh ? label.zh : label.en}
+                    <Badge variant="secondary">
+                      {record.revokedAt
+                        ? t("已撤回", "Revoked")
+                        : record.accepted
+                          ? t("已同意", "Accepted")
+                          : t("未同意", "Declined")}
+                    </Badge>
+                  </ItemTitle>
+                  <ItemDescription className="line-clamp-none wrap-anywhere">
+                    {record.signerName} · v{record.termsVersion} · {formatDateTime(record.acceptedAt, zh)}
+                  </ItemDescription>
+                </ItemContent>
+              </Item>
+            )
+          })}
+        </ItemGroup>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AvatarEditorDialog({
+  open,
+  source,
+  onClose,
+  onReturnFocus,
+}: {
+  open: boolean
+  source?: AvatarProfile | null
+  onClose: () => void
+  onReturnFocus: () => void
+}) {
+  const { t } = usePortal()
+  const { authUser } = useDemo()
+  const { saveAvatarDraft } = useV6Studio()
+  const [materials, setMaterials] = useState<ProjectRawMaterials>(() => ({
+    photos: source?.sourcePhotos ?? [],
+    voice: source?.voiceSample ?? null,
+    appearancePreferences: source?.appearancePreferences ?? "",
+  }))
+  const [photoUploads, setPhotoUploads] = useState(0)
+  const [voiceUploading, setVoiceUploading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const busy = photoUploads > 0 || voiceUploading || saving
+  const localOnly = Boolean(authUser?.isDemo)
+  const hasMaterials = Boolean(materials.photos.length || materials.voice || materials.appearancePreferences?.trim())
+
+  async function uploadVoice(file: File) {
+    setVoiceUploading(true)
+    try {
+      const duration = await probeAudioDuration(file)
+      if (duration === null || duration <= 0 || duration > VOICE_MAX_SECONDS) {
+        toast.error(t("请选择可播放且不超过 15 秒的录音。", "Choose a playable recording up to 15 seconds."))
+        return
+      }
+      const uploaded = await uploadAvatarMaterial("voice", file, { localOnly })
+      setMaterials((current) => ({
+        ...current,
+        voice: {
+          fileId: uploaded.fileId,
+          name: uploaded.name,
+          contentType: uploaded.type,
+          size: uploaded.size,
+          durationSec: Math.round(duration * 10) / 10,
+          uploadedAt: new Date().toISOString(),
+        },
+      }))
+    } catch {
+      toast.error(t("录音上传失败，请重试。", "Could not upload the recording. Try again."))
+    } finally {
+      setVoiceUploading(false)
+    }
+  }
+
+  async function save() {
+    if (busy || !hasMaterials) return
+    setSaving(true)
+    try {
+      const saved = await saveAvatarDraft(materials)
+      if (!saved) throw new Error("Avatar draft was not saved")
+      toast.success(t("形象草稿已保存", "Avatar draft saved"))
+      onClose()
+    } catch {
+      toast.error(t("形象草稿保存失败，请重试。", "Could not save the avatar draft. Try again."))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen && !busy) onClose() }}>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          onReturnFocus()
+        }}
+        showCloseButton={false}
+        className="grid max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-3xl"
+      >
+        <DialogHeader className="border-b p-4 sm:p-5">
+          <DialogTitle>{t("更新形象", "Update avatar")}</DialogTitle>
+          <DialogDescription>
+            {t("照片、声音和造型偏好保存为形象草稿，当前数字人仍可使用。", "Save photos, voice, and preferences as an avatar draft. Your current avatar stays available.")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-5">
+          <FieldSet>
+            <FieldLegend>{t("人物照片", "Portrait photos")}</FieldLegend>
+            <V6AvatarAppearanceFields
+              materials={materials}
+              requireAllViews={false}
+              onChange={setMaterials}
+              onUploadActivity={(change) => setPhotoUploads((count) => count + change)}
+              uploadPhoto={(file, onProgress) =>
+                uploadAvatarMaterial("photos", file, { localOnly, onProgress })
+              }
+            />
+          </FieldSet>
+          <FieldSet className="gap-2">
+            <FieldLegend>{t("声音样本", "Voice sample")}</FieldLegend>
+            {materials.voice && <SavedVoicePreview voice={materials.voice} />}
+            <FileUpload
+              accept="audio/*"
+              maxFiles={1}
+              maxSize={VOICE_MAX_BYTES}
+              disabled={voiceUploading || saving}
+              onAccept={([file]) => { if (file) void uploadVoice(file) }}
+              onFileReject={(file, message) => toast.error(`${file.name}: ${message}`)}
+            >
+              <FileUploadTrigger asChild>
+                <Button type="button" variant="outline" size="sm" disabled={voiceUploading || saving}>
+                  {voiceUploading ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" aria-hidden="true" />}
+                  {materials.voice ? t("更换录音", "Replace recording") : t("上传录音", "Upload recording")}
+                </Button>
+              </FileUploadTrigger>
+            </FileUpload>
+            <FieldDescription>{t("最长 15 秒，文件不超过 20 MB。", "Up to 15 seconds and 20 MB.")}</FieldDescription>
+          </FieldSet>
+        </div>
+        <DialogFooter className="mx-0 mb-0 border-t p-4 sm:p-5">
+          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>
+            {t("取消", "Cancel")}
+          </Button>
+          <Button type="button" onClick={() => void save()} disabled={busy || !hasMaterials}>
+            {saving && <Spinner data-icon="inline-start" />}
+            {t("保存形象草稿", "Save avatar draft")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function V6AvatarPreview() {
   const { t, zh, href } = usePortal()
-  const { avatars, activeAvatar, projects } = useV6Studio()
-  const [wizardOpen, setWizardOpen] = useState(false)
-  const [forceNewAvatar, setForceNewAvatar] = useState(false)
+  const { authUser } = useDemo()
+  const { avatars, activeAvatar, projects, consents } = useV6Studio()
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorSession, setEditorSession] = useState(0)
+  const editorTrigger = useRef<HTMLButtonElement>(null)
+  const [wizardMode, setWizardMode] = useState<"current" | "draft" | null>(null)
   const [lightbox, setLightbox] = useState<{
     title: string
     fileId: string
   } | null>(null)
 
-  const featuredAvatar = activeAvatar ?? avatars[0] ?? null
-  const pendingIdentityProject = useMemo(
-    () => projects.find((p) => p.status === "awaiting_identity"),
-    [projects]
-  )
-
-  const fallbackVoice = useMemo(() => {
-    if (featuredAvatar?.voiceSample) return featuredAvatar.voiceSample
-    const withVoice = projects.find((p) => Boolean(p.rawMaterials.voice))
-    return withVoice?.rawMaterials.voice ?? null
-  }, [featuredAvatar, projects])
-
+  const myAvatars = avatars.filter((avatar) => !authUser || avatar.userId === authUser.id)
+  const avatarDraft = myAvatars.find((avatar) => avatar.status === "draft" && !avatar.isActive)
+  const featuredAvatar = activeAvatar ?? myAvatars.find((avatar) => avatar.status !== "draft") ?? null
+  const myProjects = projects.filter((project) => !authUser || project.clientId === authUser.id)
+  const pendingIdentityProject = myProjects.find((project) => project.status === "awaiting_identity")
+  const needsIdentity = Boolean(pendingIdentityProject && featuredAvatar?.status !== "ready")
+  const voice =
+    featuredAvatar?.voiceSample ??
+    myProjects.find((project) => project.rawMaterials.voice)?.rawMaterials.voice
   const confirmedEntries = AVATAR_VIEWS.map((view) => ({
     ...view,
     image: featuredAvatar?.confirmedImages[view.id],
   }))
   const hasConfirmedImages = confirmedEntries.some((item) => Boolean(item.image))
+  const avatarConsents = featuredAvatar
+    ? consents.filter(
+        (record) =>
+          record.avatarProfileId === featuredAvatar.id &&
+          record.consentType !== "service_terms" &&
+          record.consentType !== "public_showcase"
+      )
+    : []
 
   return (
-    <div className="flex flex-col gap-5">
-      {featuredAvatar ? (
-        <Card>
-          <CardHeader className="border-b">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-col gap-0.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <CardTitle className="text-base">
-                    {featuredAvatar.displayName}
-                  </CardTitle>
-                  <Badge variant="secondary" className="font-mono text-[0.6875rem]">
-                    v{featuredAvatar.versionNumber}
-                  </Badge>
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "gap-1.5 text-xs font-medium",
-                      AVATAR_STATUS_META[featuredAvatar.status].tone
+    <Card role="region" aria-labelledby="profile-avatar-title">
+      <CardHeader>
+        <CardTitle>
+          <h2 id="profile-avatar-title">{t("我的数字人", "My Avatar")}</h2>
+        </CardTitle>
+        {avatarDraft && (
+          <CardDescription className="text-xs">
+            {t("已保存新的形象草稿。", "New avatar materials saved as a draft.")}
+          </CardDescription>
+        )}
+        <CardAction>
+          <Button
+            ref={editorTrigger}
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setEditorSession((session) => session + 1)
+              setEditorOpen(true)
+            }}
+          >
+            <RefreshCw data-icon="inline-start" aria-hidden="true" />
+            {t("更新形象", "Update avatar")}
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent className={cn(
+        "grid items-start gap-4",
+        (voice || featuredAvatar?.appearancePreferences) && "md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
+      )}>
+        {hasConfirmedImages ? (
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            {confirmedEntries.map(({ id, image, zh: titleZh, en: titleEn }) => {
+              const title = zh ? titleZh : titleEn
+              return (
+                <figure key={id} className="min-w-0">
+                  <div className="relative aspect-[4/5] overflow-hidden rounded-lg bg-muted">
+                    {image ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        aria-label={t(`放大查看${titleZh}`, `Inspect ${titleEn}`)}
+                        className="size-full rounded-none p-0 focus-visible:ring-inset"
+                        onClick={() => setLightbox({ title, fileId: image.fileId })}
+                      >
+                        <ResolvedPortrait fileId={image.fileId} alt="" className="size-full object-cover object-top" />
+                        <span className="absolute end-1.5 top-1.5 rounded-sm bg-card p-1 shadow-xs">
+                          <Maximize2 aria-hidden="true" />
+                        </span>
+                      </Button>
+                    ) : (
+                      <div className="flex size-full items-center justify-center p-1 text-center text-xs text-muted-foreground">
+                        {t("待确认", "Pending")}
+                      </div>
                     )}
-                  >
-                    <AppMorphIcon
-                      icon={
-                        featuredAvatar.status === "ready"
-                          ? v6AvatarReadyMorphIcons.active
-                          : v6AvatarReadyMorphIcons.idle
-                      }
-                      spring={statusMorphSpring}
-                      size={13}
-                      className="size-3.5"
-                    />
-                    {zh
-                      ? AVATAR_STATUS_META[featuredAvatar.status].zh
-                      : AVATAR_STATUS_META[featuredAvatar.status].en}
-                  </Badge>
-                </div>
-                <CardDescription className="text-xs">
-                  {featuredAvatar.status === "ready"
-                    ? t(
-                        `确认时间：${formatDateTime(featuredAvatar.confirmedAt, true)} · 创建新视频时自动复用，套餐用尽不影响资产保存。`,
-                        `Confirmed ${formatDateTime(featuredAvatar.confirmedAt, false)} · Automatically reused for future videos.`
-                      )
-                    : t(
-                        "完成三视角候选图挑选确认后，这里将展示您的正式专属数字人定妆资产。",
-                        "Once you confirm your 3-view identity options, your reusable avatar will appear here."
-                      )}
-                </CardDescription>
-              </div>
-              {pendingIdentityProject && featuredAvatar.status !== "ready" && (
-                <Button size="sm" asChild>
-                  <Link
-                    to={href("video-review", {
-                      project: pendingIdentityProject.id,
-                    })}
-                  >
-                    {t("前往完成 18 选 3", "Choose Identity")}
-                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                  </Link>
-                </Button>
-              )}
-            </div>
-          </CardHeader>
-
-          <CardContent className="flex flex-col gap-4 pt-4">
-            {hasConfirmedImages ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {confirmedEntries.map((item) => (
-                  <div
-                    key={item.id}
-                    className="group flex flex-col gap-1.5 rounded-xl border bg-card p-2"
-                  >
-                    <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg bg-muted/40">
-                      {item.image ? (
-                        <>
-                          <ResolvedPortrait
-                            fileId={item.image.fileId}
-                            alt={zh ? item.zh : item.en}
-                            className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
-                          />
-                          <Button
-                            type="button"
-                            size="icon-xs"
-                            variant="secondary"
-                            aria-label={t("放大查看", "Inspect")}
-                            className="absolute top-2 right-2 bg-card/90 shadow-xs backdrop-blur-xs"
-                            onClick={() =>
-                              setLightbox({
-                                title: zh ? item.zh : item.en,
-                                fileId: item.image!.fileId,
-                              })
-                            }
-                          >
-                            <Maximize2 aria-hidden="true" />
-                          </Button>
-                        </>
-                      ) : (
-                        <div className="flex size-full items-center justify-center text-xs text-muted-foreground">
-                          {t("待确认", "Pending")}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between px-0.5 text-xs">
-                      <span className="font-medium text-foreground">
-                        {zh ? item.zh : item.en}
-                      </span>
-                      {item.image && (
-                        <CheckCircle2
-                          className="size-3.5 text-emerald-600"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </div>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <Alert>
+                  <figcaption className="mt-1.5 text-xs text-muted-foreground">{title}</figcaption>
+                </figure>
+              )
+            })}
+          </div>
+        ) : (
+          <Empty className="gap-3 border bg-card p-4">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
                 <UserCheck aria-hidden="true" />
-                <AlertTitle>
-                  {t("三视角数字人尚未定妆确认", "3-view avatar pending confirmation")}
-                </AlertTitle>
-                <AlertDescription className="text-xs">
-                  {t(
-                    "提交首个视频需求并完成正脸、侧脸与半身三视角选图确认后，您的 3 张定妆照将自动归档至此。",
-                    "Your 3 confirmed avatar portraits will be saved here after your first identity confirmation."
-                  )}
-                </AlertDescription>
-              </Alert>
+              </EmptyMedia>
+              <EmptyTitle>
+                {featuredAvatar
+                  ? t("三视角数字人尚未定妆确认", "3-view avatar pending confirmation")
+                  : t("尚未建立专属数字人资产", "No digital avatar yet")}
+              </EmptyTitle>
+              <EmptyDescription>
+                {t(
+                  "选定三视角照片后，即可在这里查看并复用数字人。",
+                  "Confirm your front, side, and half-body portraits to view and reuse your avatar here."
+                )}
+              </EmptyDescription>
+            </EmptyHeader>
+            {!featuredAvatar && (
+              <EmptyContent>
+                <Button size="sm" onClick={() => setWizardMode(avatarDraft ? "draft" : "current")}>
+                  <Plus data-icon="inline-start" aria-hidden="true" />
+                  {t("开始创建第一条视频", "Start First Video")}
+                </Button>
+              </EmptyContent>
             )}
+          </Empty>
+        )}
 
-            {fallbackVoice && <SavedVoicePreview voice={fallbackVoice} />}
-
-            {featuredAvatar.appearancePreferences && (
-              <div className="rounded-lg border bg-muted/20 px-3.5 py-2.5 text-xs">
-                <span className="font-medium text-foreground">
-                  {t("默认外观与造型偏好：", "Appearance preferences: ")}
-                </span>
-                <span className="text-muted-foreground">
-                  {featuredAvatar.appearancePreferences}
-                </span>
-              </div>
+        {(voice || featuredAvatar?.appearancePreferences) && (
+          <div className="flex min-w-0 flex-col gap-3">
+            {voice && <SavedVoicePreview voice={voice} />}
+            {featuredAvatar?.appearancePreferences && (
+              <p className="text-xs text-muted-foreground wrap-anywhere">
+                <span className="font-medium text-foreground">{t("造型偏好", "Appearance preferences")}</span>
+                {" · "}{featuredAvatar.appearancePreferences}
+              </p>
             )}
-          </CardContent>
-
-          <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20">
+          </div>
+        )}
+      </CardContent>
+      {(featuredAvatar || avatarDraft) && (
+        <CardFooter className="flex-wrap gap-2">
+          {pendingIdentityProject && needsIdentity && (
+            <Button size="sm" asChild>
+              <Link to={href("video-review", { project: pendingIdentityProject.id })}>
+                {t("前往完成 18 选 3", "Choose Identity")}
+                <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              </Link>
+            </Button>
+          )}
+          {featuredAvatar && (
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              onClick={() => {
-                setForceNewAvatar(true)
-                setWizardOpen(true)
-              }}
-            >
-              <RefreshCw data-icon="inline-start" aria-hidden="true" />
-              {t("申请创建 / 更新新形象版本", "Create / Update Avatar Version")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setForceNewAvatar(false)
-                setWizardOpen(true)
-              }}
+              variant={needsIdentity ? "outline" : "default"}
+              onClick={() => setWizardMode("current")}
             >
               <Plus data-icon="inline-start" aria-hidden="true" />
-              {t("使用此数字人制作新视频", "Create Video with Avatar")}
+              {featuredAvatar.status === "ready"
+                ? t("使用此数字人制作视频", "Create video with avatar")
+                : t("新建视频", "New video")}
             </Button>
-          </CardFooter>
-        </Card>
-      ) : (
-        <Empty className="border bg-card py-12">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <UserCheck aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>
-              {t("尚未建立专属数字人资产", "No digital avatar yet")}
-            </EmptyTitle>
-            <EmptyDescription>
-              {t(
-                "创建您的第一条视频并完成三视角选图确认后，专属数字人与声音将长期保存在此供一键复用。",
-                "Start your first video and confirm your 3-view identity to save your reusable avatar here."
-              )}
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button
-              size="sm"
-              onClick={() => {
-                setForceNewAvatar(true)
-                setWizardOpen(true)
-              }}
-            >
-              <Plus data-icon="inline-start" aria-hidden="true" />
-              {t("开始创建第一条视频", "Start First Video")}
+          )}
+          {avatarDraft && featuredAvatar && (
+            <Button type="button" size="sm" variant="outline" onClick={() => setWizardMode("draft")}>
+              {t("使用草稿素材制作视频", "Create video with draft materials")}
             </Button>
-          </EmptyContent>
-        </Empty>
-      )}
-
-      {avatars.length > 1 && (
-        <Card size="sm">
-          <CardHeader className="border-b">
-            <CardTitle className="text-sm">
-              {t("历史数字人版本记录", "Avatar Version History")}
-            </CardTitle>
-            <CardDescription className="text-xs">
-              {t(
-                "新版本确认前不会覆盖已生效旧版，历史项目引用的版本保持不变。",
-                "Confirmed versions stay preserved until a new version is explicitly approved."
-              )}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-4">
-            <ItemGroup>
-              {avatars.map((av) => (
-                <Item key={av.id} variant="outline" size="sm">
-                  <ItemContent>
-                    <ItemTitle className="text-xs">
-                      <span className="font-mono">v{av.versionNumber}</span>
-                      <span>{av.displayName}</span>
-                      {av.isActive && (
-                        <Badge variant="default" className="text-[0.625rem]">
-                          {t("当前默认", "Active")}
-                        </Badge>
-                      )}
-                    </ItemTitle>
-                    <ItemDescription className="text-[0.6875rem]">
-                      {zh
-                        ? AVATAR_STATUS_META[av.status].zh
-                        : AVATAR_STATUS_META[av.status].en}{" "}
-                      · {formatDateTime(av.confirmedAt || av.createdAt, zh)}
-                    </ItemDescription>
-                  </ItemContent>
-                </Item>
-              ))}
-            </ItemGroup>
-          </CardContent>
-        </Card>
+          )}
+          {avatarConsents.length > 0 && <AvatarConsentDetails records={avatarConsents} />}
+        </CardFooter>
       )}
 
       <Dialog
@@ -630,21 +710,183 @@ export function V6MyAvatarSection() {
         </DialogContent>
       </Dialog>
 
-      <V6CreateWizardDialog
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
-        forceNewAvatar={forceNewAvatar}
+      <AvatarEditorDialog
+        key={editorSession}
+        open={editorOpen}
+        source={avatarDraft ?? featuredAvatar}
+        onClose={() => setEditorOpen(false)}
+        onReturnFocus={() => editorTrigger.current?.focus({ preventScroll: true })}
       />
-    </div>
+      {wizardMode && (
+        <V6CreateWizardDialog
+          open
+          onOpenChange={(open) => { if (!open) setWizardMode(null) }}
+          forceNewAvatar={wizardMode === "draft"}
+        />
+      )}
+    </Card>
+  )
+}
+
+export function V6AvatarVersionHistory() {
+  const { t, zh } = usePortal()
+  const { avatars } = useV6Studio()
+  const versions = avatars.filter((avatar) => avatar.status !== "draft")
+  if (versions.length < 2) return null
+
+  return (
+    <Card size="sm">
+      <CardHeader className="border-b">
+        <CardTitle className="text-sm">
+          {t("历史数字人版本记录", "Avatar Version History")}
+        </CardTitle>
+        <CardDescription className="text-xs">
+          {t(
+            "新版本确认前不会覆盖已生效旧版，历史项目引用的版本保持不变。",
+            "Confirmed versions stay preserved until a new version is explicitly approved."
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="pt-4">
+        <ItemGroup>
+          {versions.map((av) => (
+            <Item key={av.id} variant="outline" size="sm">
+              <ItemContent>
+                <ItemTitle className="text-xs">
+                  <span className="font-mono">v{av.versionNumber}</span>
+                  <span>{av.displayName}</span>
+                  {av.isActive && (
+                    <Badge variant="default" className="text-[0.625rem]">
+                      {t("当前默认", "Active")}
+                    </Badge>
+                  )}
+                </ItemTitle>
+                <ItemDescription className="text-[0.6875rem]">
+                  {zh
+                    ? AVATAR_STATUS_META[av.status].zh
+                    : AVATAR_STATUS_META[av.status].en}{" "}
+                  · {formatDateTime(av.confirmedAt || av.createdAt, zh)}
+                </ItemDescription>
+              </ItemContent>
+            </Item>
+          ))}
+        </ItemGroup>
+      </CardContent>
+    </Card>
   )
 }
 
 // ============================================================================
-// 2. Default Brand Profile Editor & Electronic Consent Records
+// 2. Default Brand Profile Editor
 // ============================================================================
-export function V6BrandAndConsentsSection() {
-  const { t, zh } = usePortal()
-  const { defaultBrandProfile, saveBrandProfile, consents } = useV6Studio()
+export function V6BrandProfileSection() {
+  const { t } = usePortal()
+  const { defaultBrandProfile: brand } = useV6Studio()
+  const [editing, setEditing] = useState(false)
+  const editTrigger = useRef<HTMLButtonElement>(null)
+  const prefersReducedMotion = useReducedMotion()
+  const transition = { duration: prefersReducedMotion ? 0 : 0.18, ease: "easeOut" as const }
+  const brandFields = [
+    [t("姓名", "Name"), brand?.displayName],
+    [t("职位", "Title"), brand?.titleOrRole],
+    [t("公司 / 品牌", "Company / brand"), brand?.company],
+    [t("公开电话", "Public phone"), brand?.phone],
+    [t("公开邮箱", "Public email"), brand?.publicEmail],
+    [t("官网", "Website"), brand?.website],
+  ].filter(([, value]) => Boolean(value?.trim()))
+
+  function closeEditor() {
+    setEditing(false)
+    requestAnimationFrame(() => editTrigger.current?.focus({ preventScroll: true }))
+  }
+
+  return (
+    <Card className="@container/brand" role="region" aria-labelledby="profile-brand-title">
+      <CardHeader>
+        <CardTitle><h2 id="profile-brand-title">{t("默认品牌名片", "Default Brand Profile")}</h2></CardTitle>
+        <CardDescription className="text-xs">
+          {t("创建新视频时会自动带入这里的品牌与字幕设置。", "These brand and subtitle preferences prefill new videos.")}
+        </CardDescription>
+        {!editing && (
+          <CardAction>
+            <Button
+              ref={editTrigger}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("编辑品牌名片", "Edit brand profile")}
+              onClick={() => setEditing(true)}
+            >
+              <Pencil aria-hidden="true" />
+            </Button>
+          </CardAction>
+        )}
+      </CardHeader>
+      <SmoothHeight className="relative">
+        <AnimatePresence initial={false} mode="popLayout">
+          {editing ? (
+            <motion.div
+              key="edit"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={transition}
+            >
+              <BrandProfileEditor onExit={closeEditor} />
+            </motion.div>
+          ) : (
+            <motion.div
+              key="summary"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={transition}
+            >
+              <CardContent className="flex flex-col gap-4">
+                {brandFields.length ? (
+                  <dl className="grid gap-x-6 gap-y-4 @sm/brand:grid-cols-2 @[36rem]/brand:grid-cols-3">
+                    {brandFields.map(([label, value]) => (
+                      <div key={label} className="min-w-0">
+                        <dt className="text-xs text-muted-foreground">{label}</dt>
+                        <dd className="mt-1 text-sm wrap-anywhere">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {t("尚未填写品牌联系信息。", "No brand contact details yet.")}
+                  </p>
+                )}
+                {brand?.includeLogo && brand.logoFileId && (
+                  <ResolvedPortrait
+                    fileId={brand.logoFileId}
+                    alt={t("品牌标志", "Brand logo")}
+                    className="h-14 w-28 object-contain object-left"
+                  />
+                )}
+                <dl className="flex flex-wrap gap-x-6 gap-y-2 border-t pt-3 text-xs">
+                  <div className="flex items-baseline gap-2">
+                    <dt className="text-muted-foreground">{t("片尾名片", "Ending card")}</dt>
+                    <dd>{brand?.includeEndingCard === false ? t("关闭", "Off") : t("开启", "On")}</dd>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <dt className="text-muted-foreground">{t("屏幕字幕", "On-screen captions")}</dt>
+                    <dd>{brand?.includeSubtitles === false ? t("关闭", "Off") : t("开启", "On")}</dd>
+                  </div>
+                </dl>
+              </CardContent>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </SmoothHeight>
+    </Card>
+  )
+}
+
+function BrandProfileEditor({ onExit }: { onExit: () => void }) {
+  const { t } = usePortal()
+  const isPresent = useIsPresent()
+  const { defaultBrandProfile, saveBrandProfile } = useV6Studio()
 
   const [includeEndingCard, setIncludeEndingCard] = useState(
     defaultBrandProfile?.includeEndingCard ?? true
@@ -734,6 +976,7 @@ export function V6BrandAndConsentsSection() {
   }
 
   async function handleSaveBrand() {
+    if (!isPresent || savingBrand) return
     setSavingBrand(true)
     try {
       const saved = await saveBrandProfile({
@@ -755,6 +998,7 @@ export function V6BrandAndConsentsSection() {
         toast.success(
           t("默认品牌名片已保存，后续新建视频将自动带入。", "Brand profile saved.")
         )
+        onExit()
       } else {
         toast.error(t("保存失败，请重试", "Could not save brand profile"))
       }
@@ -764,407 +1008,316 @@ export function V6BrandAndConsentsSection() {
   }
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Default Brand Profile Card */}
-      <Card>
-        <CardHeader className="border-b">
-          <CardTitle className="text-base">
-            {t("默认品牌名片（Brand Profile）", "Default Brand Profile")}
-          </CardTitle>
-          <CardDescription className="text-xs">
-            {t(
-              "此处保存的片尾名片、Logo 与字幕偏好会在创建新视频时自动带入，仍可按单条视频自由微调。",
-              "Saved ending card, logo, and subtitle preferences prefill automatically in new videos."
-            )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="pt-5">
-          <FieldGroup>
-            <Field orientation="horizontal">
-              <Switch
-                id="prof-ending-card"
-                checked={includeEndingCard}
-                onCheckedChange={setIncludeEndingCard}
-              />
-              <FieldContent>
-                <FieldLabel htmlFor="prof-ending-card">
-                  {t("默认添加片尾名片（Ending Card）", "Include ending card by default")}
-                </FieldLabel>
-                <FieldDescription className="text-xs">
-                  {t(
-                    "仅展示您主动填写的公开信息，不会自动暴露账号邮箱。",
-                    "Shows only public details you enter below."
-                  )}
-                </FieldDescription>
-              </FieldContent>
-            </Field>
+    <div inert={!isPresent}>
+      <CardContent>
+        <FieldGroup>
+          <Field orientation="horizontal">
+            <Switch
+              id="prof-ending-card"
+              autoFocus
+              checked={includeEndingCard}
+              onCheckedChange={setIncludeEndingCard}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="prof-ending-card">
+                {t("默认添加片尾名片（Ending Card）", "Include ending card by default")}
+              </FieldLabel>
+              <FieldDescription className="text-xs">
+                {t(
+                  "仅展示您主动填写的公开信息，不会自动暴露账号邮箱。",
+                  "Shows only public details you enter below."
+                )}
+              </FieldDescription>
+            </FieldContent>
+          </Field>
 
-            <Collapsible open={includeEndingCard}>
-              <CollapsibleContent className="-mx-1">
-                <div className="grid grid-cols-1 gap-5 px-1 pt-2 pb-1.5 lg:grid-cols-5">
-                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:col-span-3">
-                    <Field>
-                      <FieldLabel htmlFor="prof-brand-name">
-                        {t("展示姓名", "Display name")}
-                      </FieldLabel>
-                      <InputGroup>
-                        <InputGroupAddon>
-                          <User aria-hidden="true" />
-                        </InputGroupAddon>
-                        <InputGroupInput
-                          id="prof-brand-name"
-                          value={displayName}
-                          onChange={(e) => setDisplayName(e.target.value)}
-                          placeholder="Sarah Lin"
-                        />
-                      </InputGroup>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="prof-brand-role">
-                        {t("头衔 / 职业", "Title or role")}
-                      </FieldLabel>
-                      <InputGroup>
-                        <InputGroupAddon>
-                          <Briefcase aria-hidden="true" />
-                        </InputGroupAddon>
-                        <InputGroupInput
-                          id="prof-brand-role"
-                          value={titleOrRole}
-                          onChange={(e) => setTitleOrRole(e.target.value)}
-                          placeholder={t("管理合伙人", "Managing Partner")}
-                        />
-                      </InputGroup>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="prof-brand-company">
-                        {t("公司 / 品牌", "Company")}
-                      </FieldLabel>
-                      <InputGroup>
-                        <InputGroupAddon>
-                          <Building2 aria-hidden="true" />
-                        </InputGroupAddon>
-                        <InputGroupInput
-                          id="prof-brand-company"
-                          value={company}
-                          onChange={(e) => setCompany(e.target.value)}
-                          placeholder="Northstar Advisory"
-                        />
-                      </InputGroup>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="prof-brand-phone">
-                        {t("公开联系电话", "Public phone")}
-                      </FieldLabel>
-                      <InputGroup>
-                        <InputGroupAddon>
-                          <Phone aria-hidden="true" />
-                        </InputGroupAddon>
-                        <InputGroupInput
-                          id="prof-brand-phone"
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder="(415) 555-0194"
-                        />
-                      </InputGroup>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="prof-brand-email">
-                        {t("公开联系邮箱", "Public email")}
-                      </FieldLabel>
-                      <InputGroup>
-                        <InputGroupAddon>
-                          <Mail aria-hidden="true" />
-                        </InputGroupAddon>
-                        <InputGroupInput
-                          id="prof-brand-email"
-                          value={publicEmail}
-                          onChange={(e) => setPublicEmail(e.target.value)}
-                          placeholder="hello@company.com"
-                        />
-                      </InputGroup>
-                    </Field>
-                    <Field>
-                      <FieldLabel htmlFor="prof-brand-web">
-                        {t("官网 / 链接", "Website")}
-                      </FieldLabel>
-                      <InputGroup>
-                        <InputGroupAddon>
-                          <Globe aria-hidden="true" />
-                        </InputGroupAddon>
-                        <InputGroupInput
-                          id="prof-brand-web"
-                          value={website}
-                          onChange={(e) => setWebsite(e.target.value)}
-                          placeholder="yourcompany.com"
-                        />
-                      </InputGroup>
-                    </Field>
-                  </div>
+          <Collapsible open={includeEndingCard}>
+            <CollapsibleContent className="-mx-1">
+              <div className="grid grid-cols-1 gap-5 px-1 pt-2 pb-1.5 lg:grid-cols-5">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:col-span-3">
+                  <Field>
+                    <FieldLabel htmlFor="prof-brand-name">
+                      {t("展示姓名", "Display name")}
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>
+                        <User aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        id="prof-brand-name"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="Sarah Lin"
+                      />
+                    </InputGroup>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="prof-brand-role">
+                      {t("头衔 / 职业", "Title or role")}
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>
+                        <Briefcase aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        id="prof-brand-role"
+                        value={titleOrRole}
+                        onChange={(e) => setTitleOrRole(e.target.value)}
+                        placeholder={t("管理合伙人", "Managing Partner")}
+                      />
+                    </InputGroup>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="prof-brand-company">
+                      {t("公司 / 品牌", "Company")}
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>
+                        <Building2 aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        id="prof-brand-company"
+                        value={company}
+                        onChange={(e) => setCompany(e.target.value)}
+                        placeholder="Northstar Advisory"
+                      />
+                    </InputGroup>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="prof-brand-phone">
+                      {t("公开联系电话", "Public phone")}
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>
+                        <Phone aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        id="prof-brand-phone"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="(415) 555-0194"
+                      />
+                    </InputGroup>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="prof-brand-email">
+                      {t("公开联系邮箱", "Public email")}
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>
+                        <Mail aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        id="prof-brand-email"
+                        value={publicEmail}
+                        onChange={(e) => setPublicEmail(e.target.value)}
+                        placeholder="hello@company.com"
+                      />
+                    </InputGroup>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="prof-brand-web">
+                      {t("官网 / 链接", "Website")}
+                    </FieldLabel>
+                    <InputGroup>
+                      <InputGroupAddon>
+                        <Globe aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        id="prof-brand-web"
+                        value={website}
+                        onChange={(e) => setWebsite(e.target.value)}
+                        placeholder="yourcompany.com"
+                      />
+                    </InputGroup>
+                  </Field>
+                </div>
 
-                  <div className="flex flex-col gap-2 lg:col-span-2">
-                    <span className="text-xs text-muted-foreground">
-                      {t("片尾名片示意", "Ending card preview")}
-                    </span>
-                    <div className="flex aspect-video flex-col items-center justify-center rounded-xl bg-foreground px-5 py-6 text-center text-background">
-                      {includeLogo && logoPreviewUrl && (
-                        <img
-                          src={logoPreviewUrl}
-                          alt={logoFileName || "Logo"}
-                          className="mb-2.5 max-h-9 max-w-28 object-contain"
-                        />
-                      )}
-                      <p className="text-lg font-semibold">
-                        {displayName || t("展示姓名", "Display Name")}
+                <div className="flex flex-col gap-2 lg:col-span-2">
+                  <span className="text-xs text-muted-foreground">
+                    {t("片尾名片示意", "Ending card preview")}
+                  </span>
+                  <div className="flex aspect-video flex-col items-center justify-center rounded-xl bg-foreground px-5 py-6 text-center text-background">
+                    {includeLogo && logoPreviewUrl && (
+                      <img
+                        src={logoPreviewUrl}
+                        alt={logoFileName || "Logo"}
+                        className="mb-2.5 max-h-9 max-w-28 object-contain"
+                      />
+                    )}
+                    <p className="text-lg font-semibold">
+                      {displayName || t("展示姓名", "Display Name")}
+                    </p>
+                    {(titleOrRole || company) && (
+                      <p className="mt-0.5 text-xs text-white/75">
+                        {[titleOrRole, company].filter(Boolean).join(" · ")}
                       </p>
-                      {(titleOrRole || company) && (
-                        <p className="mt-0.5 text-xs text-white/75">
-                          {[titleOrRole, company].filter(Boolean).join(" · ")}
-                        </p>
-                      )}
-                      {(phone || publicEmail || website) && (
-                        <div className="mt-2.5 flex flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[0.6875rem] text-white/65">
-                          {phone && <span>{phone}</span>}
-                          {publicEmail && <span>{publicEmail}</span>}
-                          {website && <span>{website}</span>}
-                        </div>
-                      )}
-                    </div>
+                    )}
+                    {(phone || publicEmail || website) && (
+                      <div className="mt-2.5 flex flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[0.6875rem] text-white/65">
+                        {phone && <span>{phone}</span>}
+                        {publicEmail && <span>{publicEmail}</span>}
+                        {website && <span>{website}</span>}
+                      </div>
+                    )}
                   </div>
                 </div>
-              </CollapsibleContent>
-            </Collapsible>
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
 
-            <Separator />
+          <Separator />
 
-            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-3 rounded-lg border p-3.5">
-                <Field orientation="horizontal">
-                  <Switch
-                    id="prof-logo-switch"
-                    checked={includeLogo}
-                    onCheckedChange={setIncludeLogo}
-                  />
-                  <FieldLabel htmlFor="prof-logo-switch">
-                    {t("默认展示品牌 Logo", "Include brand logo")}
-                  </FieldLabel>
-                </Field>
-                <Collapsible open={includeLogo}>
-                  <CollapsibleContent className="-mx-1">
-                    <div className="flex flex-col gap-2 px-1 pb-1">
-                      {logoFileName && (
-                        <div className="flex items-center gap-2 rounded-lg border bg-card p-2">
-                          <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded border bg-muted/30 p-1">
-                            {logoPreviewUrl ? (
-                              <img
-                                src={logoPreviewUrl}
-                                alt={logoFileName}
-                                className="size-full object-contain"
-                              />
-                            ) : (
-                              <ImagePlus
-                                className="size-4 text-muted-foreground"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </div>
-                          <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                            {logoFileName}
-                          </span>
-                          {logoPreviewUrl && (
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <Button
-                                  type="button"
-                                  size="icon-xs"
-                                  variant="ghost"
-                                  aria-label={t("预览 Logo", "Preview logo")}
-                                >
-                                  <Eye aria-hidden="true" />
-                                </Button>
-                              </PopoverTrigger>
-                              <PopoverContent align="end" className="w-64 p-2.5">
-                                <div className="grid grid-cols-2 gap-2">
-                                  <div className="flex h-20 items-center justify-center rounded-lg border bg-card p-2">
-                                    <img
-                                      src={logoPreviewUrl}
-                                      alt={logoFileName}
-                                      className="max-h-full max-w-full object-contain"
-                                    />
-                                  </div>
-                                  <div className="flex h-20 items-center justify-center rounded-lg border bg-foreground p-2">
-                                    <img
-                                      src={logoPreviewUrl}
-                                      alt={logoFileName}
-                                      className="max-h-full max-w-full object-contain"
-                                    />
-                                  </div>
-                                </div>
-                              </PopoverContent>
-                            </Popover>
+          <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-3 rounded-lg border p-3.5">
+              <Field orientation="horizontal">
+                <Switch
+                  id="prof-logo-switch"
+                  checked={includeLogo}
+                  onCheckedChange={setIncludeLogo}
+                />
+                <FieldLabel htmlFor="prof-logo-switch">
+                  {t("默认展示品牌 Logo", "Include brand logo")}
+                </FieldLabel>
+              </Field>
+              <Collapsible open={includeLogo}>
+                <CollapsibleContent className="-mx-1">
+                  <div className="flex flex-col gap-2 px-1 pb-1">
+                    {logoFileName && (
+                      <div className="flex items-center gap-2 rounded-lg border bg-card p-2">
+                        <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded border bg-muted/30 p-1">
+                          {logoPreviewUrl ? (
+                            <img
+                              src={logoPreviewUrl}
+                              alt={logoFileName}
+                              className="size-full object-contain"
+                            />
+                          ) : (
+                            <ImagePlus
+                              className="size-4 text-muted-foreground"
+                              aria-hidden="true"
+                            />
                           )}
+                        </div>
+                        <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                          {logoFileName}
+                        </span>
+                        {logoPreviewUrl && (
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={t("预览 Logo", "Preview logo")}
+                              >
+                                <Eye aria-hidden="true" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="w-64 p-2.5">
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="flex h-20 items-center justify-center rounded-lg border bg-card p-2">
+                                  <img
+                                    src={logoPreviewUrl}
+                                    alt={logoFileName}
+                                    className="max-h-full max-w-full object-contain"
+                                  />
+                                </div>
+                                <div className="flex h-20 items-center justify-center rounded-lg border bg-foreground p-2">
+                                  <img
+                                    src={logoPreviewUrl}
+                                    alt={logoFileName}
+                                    className="max-h-full max-w-full object-contain"
+                                  />
+                                </div>
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                        )}
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={t("移除 Logo", "Remove logo")}
+                          onClick={() => {
+                            setLogoFileId(null)
+                            setLogoFileName(null)
+                            setResolvedLogo(null)
+                          }}
+                        >
+                          <X aria-hidden="true" />
+                        </Button>
+                      </div>
+                    )}
+                    <FileUpload
+                      accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                      disabled={uploadingLogo}
+                      onAccept={(files) => void handleLogoUpload(files)}
+                    >
+                      <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2">
+                        <span className="truncate text-xs text-muted-foreground">
+                          PNG / SVG / WebP
+                        </span>
+                        <FileUploadTrigger asChild>
                           <Button
                             type="button"
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label={t("移除 Logo", "Remove logo")}
-                            onClick={() => {
-                              setLogoFileId(null)
-                              setLogoFileName(null)
-                              setResolvedLogo(null)
-                            }}
+                            size="xs"
+                            variant="outline"
+                            disabled={uploadingLogo}
                           >
-                            <X aria-hidden="true" />
+                            <Upload
+                              data-icon="inline-start"
+                              aria-hidden="true"
+                            />
+                            {logoFileName
+                              ? t("更换 Logo", "Replace")
+                              : t("上传 Logo", "Upload")}
                           </Button>
-                        </div>
-                      )}
-                      <FileUpload
-                        accept="image/png,image/svg+xml,image/webp,image/jpeg"
-                        disabled={uploadingLogo}
-                        onAccept={(files) => void handleLogoUpload(files)}
-                      >
-                        <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2">
-                          <span className="truncate text-xs text-muted-foreground">
-                            PNG / SVG / WebP
-                          </span>
-                          <FileUploadTrigger asChild>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              disabled={uploadingLogo}
-                            >
-                              <Upload
-                                data-icon="inline-start"
-                                aria-hidden="true"
-                              />
-                              {logoFileName
-                                ? t("更换 Logo", "Replace")
-                                : t("上传 Logo", "Upload")}
-                            </Button>
-                          </FileUploadTrigger>
-                        </FileUploadDropzone>
-                      </FileUpload>
-                    </div>
-                  </CollapsibleContent>
-                </Collapsible>
-              </div>
-
-              <div className="flex flex-col gap-2 rounded-lg border p-3.5">
-                <Field orientation="horizontal">
-                  <Switch
-                    id="prof-subtitles-switch"
-                    checked={includeSubtitles}
-                    onCheckedChange={setIncludeSubtitles}
-                  />
-                  <FieldContent>
-                    <FieldLabel htmlFor="prof-subtitles-switch">
-                      {t("默认开启屏幕字幕", "Include subtitles by default")}
-                    </FieldLabel>
-                    <FieldDescription className="text-xs">
-                      {t(
-                        "开启后团队会为成片自动匹配品牌风格字幕。",
-                        "Studio adds clean on-screen captions matching your brand."
-                      )}
-                    </FieldDescription>
-                  </FieldContent>
-                </Field>
-              </div>
+                        </FileUploadTrigger>
+                      </FileUploadDropzone>
+                    </FileUpload>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
             </div>
-          </FieldGroup>
-        </CardContent>
-        <CardFooter className="justify-end border-t bg-muted/20">
-          <Button
-            type="button"
-            size="sm"
-            disabled={savingBrand}
-            onClick={() => void handleSaveBrand()}
-          >
-            {savingBrand && <Spinner data-icon="inline-start" />}
-            {t("保存默认品牌名片", "Save Brand Profile")}
-          </Button>
-        </CardFooter>
-      </Card>
 
-      {/* Electronic Consent Records Card */}
-      <Card>
-        <CardHeader className="border-b">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldCheck className="size-4" aria-hidden="true" />
-            {t("电子肖像与声音授权记录", "Electronic Consent Records")}
-          </CardTitle>
-          <CardDescription className="text-xs">
-            {t(
-              "您每次提交制作需求时独立勾选的授权条款、签署人与时间均留痕保存。",
-              "Timestamped records of every independent likeness, voice, and service authorization."
-            )}
-          </CardDescription>
-          <CardAction>
-            <Badge variant="secondary" className="font-mono text-[0.6875rem]">
-              {consents.length}
-            </Badge>
-          </CardAction>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 pt-4">
-          {consents.length > 0 ? (
-            <ItemGroup>
-              {consents.slice(0, 15).map((rec) => {
-                const label = CONSENT_TYPE_LABELS[rec.consentType]
-                return (
-                  <Item key={rec.id} variant="outline" size="sm">
-                    <ItemMedia
-                      variant="icon"
-                      className="rounded-md border bg-muted/40 p-1.5 text-muted-foreground"
-                    >
-                      <ShieldCheck className="size-3.5" aria-hidden="true" />
-                    </ItemMedia>
-                    <ItemContent>
-                      <ItemTitle className="flex-wrap gap-1.5 text-xs">
-                        <span>{zh ? label.zh : label.en}</span>
-                        <Badge
-                          variant={rec.accepted ? "default" : "secondary"}
-                          className="text-[0.625rem]"
-                        >
-                          {rec.accepted
-                            ? t("已同意", "Accepted")
-                            : t("未勾选", "Declined")}
-                        </Badge>
-                      </ItemTitle>
-                      <ItemDescription className="font-mono text-[0.6875rem]">
-                        {rec.signerName} · v{rec.termsVersion} ·{" "}
-                        {formatDateTime(rec.acceptedAt, zh)}
-                      </ItemDescription>
-                    </ItemContent>
-                    <ItemActions>
-                      {rec.revokedAt && (
-                        <Badge variant="outline" className="text-[0.625rem]">
-                          {t("已撤回", "Revoked")}
-                        </Badge>
-                      )}
-                    </ItemActions>
-                  </Item>
-                )
-              })}
-            </ItemGroup>
-          ) : (
-            <p className="rounded-lg border border-dashed bg-muted/20 py-6 text-center text-xs text-muted-foreground">
-              {t(
-                "提交首个视频制作需求后，您的独立电子授权留痕将自动归档显示在此。",
-                "Your electronic consent records will appear here after your first video submission."
-              )}
-            </p>
-          )}
-
-          <Alert>
-            <ShieldCheck aria-hidden="true" />
-            <AlertDescription className="text-xs leading-relaxed">
-              {t(
-                "您的照片、录音、数字人模型与授权记录独立存储管理。如需申请查阅、导出、删除素材或撤回后续使用授权，请联系 support@nextgenavatar.com。",
-                "Your photos, voice, avatar assets, and consents are managed separately. Contact support@nextgenavatar.com to request access, export, deletion, or consent withdrawal."
-              )}
-            </AlertDescription>
-          </Alert>
-        </CardContent>
-      </Card>
+            <div className="flex flex-col gap-2 rounded-lg border p-3.5">
+              <Field orientation="horizontal">
+                <Switch
+                  id="prof-subtitles-switch"
+                  checked={includeSubtitles}
+                  onCheckedChange={setIncludeSubtitles}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="prof-subtitles-switch">
+                    {t("默认开启屏幕字幕", "Include subtitles by default")}
+                  </FieldLabel>
+                  <FieldDescription className="text-xs">
+                    {t(
+                      "开启后团队会为成片自动匹配品牌风格字幕。",
+                      "Studio adds clean on-screen captions matching your brand."
+                    )}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            </div>
+          </div>
+        </FieldGroup>
+      </CardContent>
+      <CardFooter className="flex-wrap justify-end gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={savingBrand || uploadingLogo} onClick={onExit}>
+          {t("取消", "Cancel")}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={savingBrand || uploadingLogo}
+          onClick={() => void handleSaveBrand()}
+        >
+          {savingBrand && <Spinner data-icon="inline-start" />}
+          {t("保存默认品牌名片", "Save Brand Profile")}
+        </Button>
+      </CardFooter>
     </div>
   )
 }

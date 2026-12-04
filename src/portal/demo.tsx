@@ -724,7 +724,9 @@ type DemoContextValue = {
   signUpClient: (
     name: string,
     email: string,
-    password: string
+    password: string,
+    redirectTo: string,
+    locale: string
   ) => Promise<AuthResult>
   signInWithGoogle: (redirectTo: string) => Promise<AuthResult>
   sendPasswordReset: (email: string, redirectTo: string) => Promise<AuthResult>
@@ -1433,7 +1435,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       })
       if (error || !res.user) {
         clearAuthTransition()
-        return { ok: false, reason: "invalid_credentials" }
+        const reason = error?.code === "email_not_confirmed" ? "email_not_confirmed" : "invalid_credentials"
+        return { ok: false, reason }
       }
       setAuthTransition({ active: true, portal: "client", step: 1 })
       const mapped = mapSupabaseUser(res.user, email.trim())
@@ -1450,35 +1453,30 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   async function signUpClient(
     name: string,
     email: string,
-    password: string
+    password: string,
+    redirectTo: string,
+    locale: string
   ): Promise<AuthResult> {
     const sb = getSupabaseClient()
-    if (!sb) return { ok: true }
+    if (!sb) return { ok: false, reason: "not_configured" }
     manualAuthInProgressRef.current = true
-    setAuthTransition({ active: true, portal: "client", step: 0 })
     try {
       const { data: res, error } = await sb.auth.signUp({
         email: email.trim(),
         password,
         options: {
-          data: { full_name: name.trim() },
+          emailRedirectTo: redirectTo,
+          data: { full_name: name.trim(), locale },
         },
       })
-      if (error) {
-        clearAuthTransition()
-        return { ok: false, reason: error.message }
+      if (error || !res.user) {
+        return { ok: false, reason: error?.code ?? "signup_failed" }
       }
-      if (res.session && res.user) {
-        setAuthTransition({ active: true, portal: "client", step: 1 })
-        const mapped = mapSupabaseUser(res.user, email.trim())
-        await loadSnapshotForUser(mapped)
-        authUserRef.current = mapped
-        setAuthUser(mapped)
-        finishAuthTransition("client")
-        return { ok: true }
+      if (res.session) {
+        await sb.auth.signOut({ scope: "local" })
+        return { ok: false, reason: "email_confirmation_disabled" }
       }
-      clearAuthTransition()
-      return { ok: false, reason: "confirm_email_required" }
+      return { ok: true }
     } finally {
       manualAuthInProgressRef.current = false
     }
@@ -1504,7 +1502,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     redirectTo: string
   ): Promise<AuthResult> {
     const sb = getSupabaseClient()
-    if (!sb) return { ok: true }
+    if (!sb) return { ok: false, reason: "not_configured" }
     const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
       redirectTo,
     })

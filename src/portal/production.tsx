@@ -945,14 +945,14 @@ function ClientOrderHubPage() {
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-[1440px] min-h-0 flex-1 gap-4 px-3 py-3.5 sm:px-6 sm:py-5 xl:h-[calc(100dvh-3.5rem)] xl:max-h-[calc(100dvh-3.5rem)] xl:flex-none xl:grid-cols-[300px_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden xl:px-8">
+    <div className="mx-auto grid w-full max-w-[90rem] min-h-0 flex-1 gap-4 px-3 py-3.5 sm:px-6 sm:py-5 xl:h-[calc(100dvh-3.5rem)] xl:max-h-[calc(100dvh-3.5rem)] xl:flex-none xl:grid-cols-[18rem_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden xl:px-8">
       {/* Left: Pure V6 Video Projects Queue */}
       <aside className="flex max-h-60 min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs xl:max-h-full">
         <div className="flex flex-col gap-2.5 border-b p-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="shrink-0 text-xs font-semibold text-foreground">
               {t("我的视频项目", "My videos")}
-            </span>
+            </h2>
             <Tabs
               value={listFilter}
               onValueChange={(v) => setListFilter(v as "all" | "action")}
@@ -1013,7 +1013,7 @@ function ClientOrderHubPage() {
                         <span className="absolute inset-y-0 left-0 w-0.5 bg-primary" />
                       </motion.span>
                     )}
-                    <div className="relative z-10 flex items-center justify-between gap-2">
+                    <div className="relative z-10 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                       <span className="text-[0.6875rem] font-medium text-muted-foreground">
                         {styleText} · {proj.contentSpec.durationSeconds}s
                       </span>

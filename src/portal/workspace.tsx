@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react"
+import { useRef, useState, type FormEvent, type ReactNode } from "react"
 import {
   Link,
   Navigate,
@@ -10,22 +10,19 @@ import {
 import { motion } from "motion/react"
 import {
   Bell,
-  Building2,
   CheckCircle2,
   CreditCard,
   Download,
   ExternalLink,
   Film,
-  Globe,
   Landmark,
-  Mail,
   MessageSquare,
+  Pencil,
   Plus,
   Receipt,
   ShieldCheck,
   Smartphone,
   Upload,
-  UserCheck,
   UserRound,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -33,6 +30,7 @@ import { toast } from "sonner"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   Card,
   CardContent,
@@ -51,6 +49,7 @@ import {
 } from "@/components/ui/empty"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item"
 import {
   Popover,
   PopoverContent,
@@ -59,8 +58,8 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { appRuntimeEnv } from "@/lib/app-env"
 import {
   Table,
   TableBody,
@@ -69,7 +68,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   clientImage,
   formatDollars,
@@ -79,7 +77,6 @@ import {
 import { downloadFile } from "./files"
 import {
   ActionLink,
-  LanguageSwitch,
   OrderIdLabel,
 } from "./layout"
 import {
@@ -92,8 +89,9 @@ import {
   V6DashboardHome,
 } from "./v6-balance-bar"
 import {
-  V6BrandAndConsentsSection,
-  V6MyAvatarSection,
+  V6AvatarPreview,
+  V6AvatarVersionHistory,
+  V6BrandProfileSection,
 } from "./v6-profile-assets"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
@@ -261,7 +259,6 @@ export function ClientConsoleShell() {
   return (
     <WorkbenchLayout
       navigationLabel={t("工作台导航", "Workspace navigation")}
-      brandTo={href("workspace")}
       items={[
         {
           id: "overview",
@@ -508,33 +505,41 @@ export function ClientConsoleShell() {
   )
 }
 
-function ProfileSettingsView({
+function AccountSettingsSection({
   account,
-  isGoogleLinked,
+  avatarUrl,
   onSave,
 }: {
-  account: { name: string; email: string; company: string; avatarUrl?: string }
-  isGoogleLinked: boolean
-  onSave: (profile: {
-    name: string
-    email: string
-    company: string
-  }) => Promise<boolean>
+  account: { name: string; email: string; company: string }
+  avatarUrl?: string
+  onSave: (profile: { name: string; email: string; company: string }) => Promise<boolean>
 }) {
   const { t } = usePortal()
-  const { activeAvatar } = useV6Studio()
-  const [section, setSection] = useState<"account" | "avatar" | "brand">(
-    "account"
-  )
   const [name, setName] = useState(account.name)
   const [email, setEmail] = useState(account.email)
   const [company, setCompany] = useState(account.company)
+  const [editing, setEditing] = useState(false)
+  const editTrigger = useRef<HTMLButtonElement>(null)
   const [saving, setSaving] = useState(false)
 
   const isDirty =
     name.trim() !== account.name.trim() ||
     email.trim() !== account.email.trim() ||
     company.trim() !== account.company.trim()
+
+  function changeEditing(open: boolean) {
+    if (open) {
+      setName(account.name)
+      setEmail(account.email)
+      setCompany(account.company)
+    }
+    setEditing(open)
+  }
+
+  function closeEditor() {
+    setEditing(false)
+    requestAnimationFrame(() => editTrigger.current?.focus({ preventScroll: true }))
+  }
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -547,6 +552,7 @@ function ProfileSettingsView({
         company: company.trim(),
       })
       if (ok) {
+        closeEditor()
         toast.success(t("个人设置已保存", "Profile settings saved"))
       } else {
         toast.error(
@@ -558,223 +564,107 @@ function ProfileSettingsView({
     }
   }
 
-  function resetDraft() {
-    setName(account.name)
-    setEmail(account.email)
-    setCompany(account.company)
-  }
-
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
-      <Tabs
-        value={section}
-        onValueChange={(v) => setSection(v as "account" | "avatar" | "brand")}
+    <Collapsible open={editing} onOpenChange={changeEditing} asChild>
+      <Card
+        className="@container/account gap-0 p-0"
+        role="region"
+        aria-labelledby="profile-account-title"
       >
-        <TabsList className="w-full">
-          <TabsTrigger value="account" className="flex-1 gap-1.5 text-xs">
-            <UserRound className="size-3.5" aria-hidden="true" />
-            {t("账号资料", "Account")}
-          </TabsTrigger>
-          <TabsTrigger value="avatar" className="flex-1 gap-1.5 text-xs">
-            <UserCheck className="size-3.5" aria-hidden="true" />
-            {t("我的数字人", "My Avatar")}
-            {activeAvatar && (
-              <span
-                className="size-1.5 rounded-full bg-emerald-500"
-                aria-hidden="true"
-              />
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="brand" className="flex-1 gap-1.5 text-xs">
-            <ShieldCheck className="size-3.5" aria-hidden="true" />
-            {t("品牌名片与授权", "Brand & Consents")}
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="account" className="mt-4">
-          <Card className="gap-0 overflow-hidden py-0 shadow-xs">
-        {/* 1. Brand Cover Banner */}
-        <div className="relative h-32 w-full overflow-hidden bg-brand-navy sm:h-36">
-          <img
-            src="/portal-media/quote-header-bg.svg"
-            alt=""
-            className="size-full object-cover opacity-90"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-brand-navy/50 via-transparent to-transparent" />
-          <div className="absolute top-3.5 right-4">
-            <Badge
-              variant="outline"
-              className="border-white/20 bg-brand-navy/65 text-[0.6875rem] font-medium text-white backdrop-blur-md"
-            >
-              <span
-                className="mr-1.5 inline-block size-1.5 rounded-full bg-emerald-400"
-                aria-hidden="true"
-              />
-              {isGoogleLinked
-                ? t("Google 已关联", "Google connected")
-                : t("已验证账户", "Verified account")}
-            </Badge>
-          </div>
-        </div>
-
-        {/* 2. Overlapping Avatar + Quick Reuse Action + Identity Meta */}
-        <div className="px-4 pb-5 sm:px-6 sm:pb-6">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div className="relative -mt-12 flex items-end sm:-mt-14">
-              <Avatar className="size-22 rounded-full bg-card shadow-md ring-4 ring-card sm:size-24">
-                <AvatarImage
-                  src={account.avatarUrl || clientImage}
-                  alt=""
-                  referrerPolicy="no-referrer"
-                />
-                <AvatarFallback className="rounded-full text-xl font-semibold">
-                  {(account.name || account.email || "U")
-                    .slice(0, 1)
-                    .toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-              <span
-                className="absolute right-1 bottom-1 size-3.5 rounded-full bg-emerald-500 ring-2 ring-card"
-                aria-hidden="true"
-              />
+        <Item className="rounded-none px-4 py-3 sm:px-5 sm:py-4" size="sm">
+          <ItemMedia>
+            <Avatar className="size-12">
+              <AvatarImage src={avatarUrl} alt="" referrerPolicy="no-referrer" />
+              <AvatarFallback className="bg-accent text-base text-accent-foreground">
+                {(account.name || account.email || "U").trim().slice(0, 1).toUpperCase()}
+              </AvatarFallback>
+            </Avatar>
+          </ItemMedia>
+          <ItemContent className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <h2 id="profile-account-title" className="text-xs font-medium text-muted-foreground">
+                {t("账号资料", "Account details")}
+              </h2>
+              <ItemTitle className="text-base wrap-anywhere">
+                {account.name || t("未设置姓名", "Unnamed account")}
+              </ItemTitle>
             </div>
-          </div>
-
-          <div className="mt-4 flex flex-col gap-1.5">
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">
-              {account.name || t("未设置姓名", "Unnamed account")}
-            </h2>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5">
-                <Mail className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>{account.email}</span>
-              </span>
-              {account.company && (
-                <span className="inline-flex items-center gap-1.5">
-                  <Building2 className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{account.company}</span>
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <Separator />
-
-        {/* 3. Unified Inline Profile Form + Language Preference */}
-        <form onSubmit={(event) => void saveProfile(event)}>
-          <CardContent className="flex flex-col gap-5 p-4 sm:p-6">
-            <FieldGroup className="gap-4">
-              <div className="grid gap-4 sm:grid-cols-2">
+            <ItemDescription className="line-clamp-none wrap-anywhere">
+              {[account.email, account.company].filter(Boolean).join(" · ")}
+            </ItemDescription>
+          </ItemContent>
+          {!editing && (
+            <ItemActions>
+              <CollapsibleTrigger asChild>
+                <Button
+                  ref={editTrigger}
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t("编辑账号资料", "Edit account details")}
+                >
+                  <Pencil aria-hidden="true" />
+                </Button>
+              </CollapsibleTrigger>
+            </ItemActions>
+          )}
+        </Item>
+        <CollapsibleContent>
+          <form className="border-t" onSubmit={(event) => void saveProfile(event)}>
+            <CardContent className="pt-4">
+              <FieldGroup className="grid gap-4 @[36rem]/account:grid-cols-3">
                 <Field>
-                  <FieldLabel htmlFor="profile-name">
-                    {t("姓名", "Full name")}
-                  </FieldLabel>
+                  <FieldLabel htmlFor="profile-name">{t("姓名", "Full name")}</FieldLabel>
                   <Input
                     id="profile-name"
-                    className="h-9"
+                    autoComplete="name"
+                    autoFocus
                     value={name}
                     onChange={(event) => setName(event.target.value)}
                     required
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="profile-company">
-                    {t("公司 / 品牌", "Company / brand")}
-                  </FieldLabel>
+                  <FieldLabel htmlFor="profile-email">{t("联系邮箱", "Contact email")}</FieldLabel>
+                  <Input
+                    id="profile-email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="profile-company">{t("公司 / 品牌", "Company / brand")}</FieldLabel>
                   <Input
                     id="profile-company"
-                    className="h-9"
-                    placeholder={t(
-                      "选填，如 Apex Labs",
-                      "Optional, e.g. Apex Labs"
-                    )}
+                    autoComplete="organization"
                     value={company}
                     onChange={(event) => setCompany(event.target.value)}
                   />
                 </Field>
-              </div>
-              <Field>
-                <FieldLabel htmlFor="profile-email">
-                  {t("联系邮箱", "Email address")}
-                </FieldLabel>
-                <Input
-                  id="profile-email"
-                  className="h-9"
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-              </Field>
-            </FieldGroup>
-
-            <Separator />
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/40 text-muted-foreground">
-                  <Globe className="size-4" aria-hidden="true" />
-                </span>
-                <div className="flex flex-col">
-                  <span className="text-sm font-medium text-foreground">
-                    {t("界面语言", "Display language")}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {t(
-                      "支持 English 与简体中文即时切换",
-                      "Switch between English and Simplified Chinese"
-                    )}
-                  </span>
-                </div>
-              </div>
-              <LanguageSwitch />
-            </div>
-          </CardContent>
-
-          <CardFooter className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-4 py-3.5 sm:px-6">
-            <span className="text-xs text-muted-foreground">
-              {isDirty
-                ? t("有尚未保存的更改", "You have unsaved changes")
-                : t("所有资料已是最新", "All changes saved")}
-            </span>
-            <div className="flex items-center gap-2">
-              {isDirty && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={resetDraft}
-                  disabled={saving}
-                >
-                  {t("重置", "Reset")}
-                </Button>
-              )}
+              </FieldGroup>
+            </CardContent>
+            <CardFooter className="mt-4 flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={closeEditor} disabled={saving}>
+                {t("取消", "Cancel")}
+              </Button>
               <Button type="submit" size="sm" disabled={!isDirty || saving}>
                 {saving && <Spinner data-icon="inline-start" />}
                 {t("保存更改", "Save changes")}
               </Button>
-            </div>
-          </CardFooter>
-        </form>
+            </CardFooter>
+          </form>
+        </CollapsibleContent>
       </Card>
-        </TabsContent>
-
-        <TabsContent value="avatar" className="mt-4">
-          <V6MyAvatarSection />
-        </TabsContent>
-
-        <TabsContent value="brand" className="mt-4">
-          <V6BrandAndConsentsSection />
-        </TabsContent>
-      </Tabs>
-    </div>
+    </Collapsible>
   )
 }
 
 export function WorkspacePage() {
   const { t, href, zh } = usePortal()
-  const { data, authUser, saveAccountProfile } = useDemo()
+  const { data, authUser, isLiveSupabase, saveAccountProfile } = useDemo()
   const [query] = useSearchParams()
   const tab: "overview" | "billing" | "profile" =
     query.get("tab") === "billing"
@@ -998,12 +888,28 @@ export function WorkspacePage() {
         )}
 
         {tab === "profile" && (
-          <ProfileSettingsView
-            key={`${data.account.email}:${data.account.name}:${data.account.company}`}
-            account={data.account}
-            isGoogleLinked={Boolean(authUser && !authUser.isDemo)}
-            onSave={saveAccountProfile}
-          />
+          <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+            <AccountSettingsSection
+              account={data.account}
+              avatarUrl={
+                data.account.avatarUrl ||
+                (authUser?.isDemo || !isLiveSupabase ? clientImage : undefined)
+              }
+              onSave={saveAccountProfile}
+            />
+            <V6AvatarPreview />
+            <V6BrandProfileSection />
+            <V6AvatarVersionHistory />
+            <p className="text-xs text-muted-foreground">
+              <a href={`mailto:${appRuntimeEnv.supportEmail}`} className="underline underline-offset-4">
+                {t("联系支持", "Contact support")}
+              </a>
+              {t(
+                "，申请查阅、更正或删除素材，也可以申请撤回授权。",
+                " to request access, correction, or deletion of your materials, or to withdraw consent."
+              )}
+            </p>
+          </div>
         )}
       </div>
     </main>

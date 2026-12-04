@@ -125,7 +125,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useDemo, usePortal } from "./demo"
-import { downloadFile, resolveFileSource, uploadProjectFiles } from "./files"
+import { downloadFile, resolveFileSource, uploadProjectFiles, type UploadedFileRecord } from "./files"
 import { SmoothHeight } from "./layout"
 import {
   AppMorphIcon,
@@ -159,8 +159,8 @@ import {
 } from "./video-style-previews"
 
 const PHOTO_MAX_BYTES = 15 * 1024 * 1024
-const VOICE_MAX_BYTES = 20 * 1024 * 1024
-const VOICE_MAX_SECONDS = 15
+export const VOICE_MAX_BYTES = 20 * 1024 * 1024
+export const VOICE_MAX_SECONDS = 15
 
 export type WizardConsentState = {
   likenessVoice: boolean
@@ -179,7 +179,7 @@ function readAsDataUrl(file: File): Promise<string> {
   })
 }
 
-function probeAudioDuration(file: Blob): Promise<number | null> {
+export function probeAudioDuration(file: Blob): Promise<number | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file)
     const audio = new Audio()
@@ -1006,22 +1006,40 @@ function buildInitialPhotoEntries(photos: UploadedMediaRef[]): UploadSlotEntry[]
   return ready
 }
 
+function PhotoSlotPreview({ file, previewUrl }: { file: File; previewUrl?: string }) {
+  const [local, setLocal] = useState<{ file: File; url: string } | null>(null)
+
+  useEffect(() => {
+    if (!file.size) return
+    let mounted = true
+    void readAsDataUrl(file).then((url) => {
+      if (mounted) setLocal({ file, url })
+    }).catch(() => undefined)
+    return () => { mounted = false }
+  }, [file])
+
+  const src = file.size ? (local?.file === file ? local.url : undefined) : previewUrl
+  return src
+    ? <img src={src} alt={file.name} className="size-full object-cover" />
+    : <ImagePlus aria-hidden="true" className="size-5 text-muted-foreground" />
+}
+
 function V6PhotoUploadSlot({
-  projectId,
+  uploadPhoto,
   slot,
+  required,
   photos,
   onAddPhotos,
   onRemovePhoto,
   onUploadActivity,
-  localOnly,
 }: {
-  projectId: string
+  uploadPhoto: (file: File, onProgress: (percent: number) => void) => Promise<UploadedFileRecord>
   slot: (typeof PHOTO_SLOTS)[number]
+  required: boolean
   photos: UploadedMediaRef[]
   onAddPhotos: (added: UploadedMediaRef[]) => void
   onRemovePhoto: (fileId: string, name: string) => void
   onUploadActivity: (change: number) => void
-  localOnly: boolean
 }) {
   const { t } = usePortal()
   const [entries, setEntries] = useState<UploadSlotEntry[]>(() =>
@@ -1115,10 +1133,7 @@ function V6PhotoUploadSlot({
     try {
       const results = await Promise.allSettled(
         acceptedFiles.map(async (file): Promise<UploadedMediaRef> => {
-          const [item] = await uploadProjectFiles(projectId, "photos", [file], {
-            localOnly,
-            onProgress: (percent) => options.onProgress(file, percent),
-          })
+          const item = await uploadPhoto(file, (percent) => options.onProgress(file, percent))
           return {
             fileId: item.fileId,
             name: item.name,
@@ -1163,24 +1178,26 @@ function V6PhotoUploadSlot({
     <Card size="sm" className="flex h-full flex-col">
       <CardHeader className="border-b">
         <CardTitle>{t(slot.titleZh, slot.titleEn)}</CardTitle>
-        <CardAction>
-          <Badge
-            variant={photos.length > 0 ? "default" : "outline"}
-            className="gap-1 font-mono text-[0.6875rem]"
-          >
-            <AppMorphIcon
-              icon={
-                photos.length > 0
-                  ? v6PhotoSlotMorphIcons.active
-                  : v6PhotoSlotMorphIcons.idle
-              }
-              spring={statusMorphSpring}
-              size={12}
-              className="size-3"
-            />
-            {photos.length > 0 ? photos.length : t("必填", "Required")}
-          </Badge>
-        </CardAction>
+        {(required || photos.length > 0) && (
+          <CardAction>
+            <Badge
+              variant={photos.length > 0 ? "default" : "outline"}
+              className="gap-1 font-mono text-[0.6875rem]"
+            >
+              <AppMorphIcon
+                icon={
+                  photos.length > 0
+                    ? v6PhotoSlotMorphIcons.active
+                    : v6PhotoSlotMorphIcons.idle
+                }
+                spring={statusMorphSpring}
+                size={12}
+                className="size-3"
+              />
+              {photos.length > 0 ? photos.length : t("必填", "Required")}
+            </Badge>
+          </CardAction>
+        )}
       </CardHeader>
 
       <CardContent className="flex flex-1 flex-col">
@@ -1258,18 +1275,7 @@ function V6PhotoUploadSlot({
                             ? "aspect-[4/3]"
                             : "aspect-square"
                         )}
-                        render={(file, fallback) => {
-                          if (entry.previewUrl) {
-                            return (
-                              <img
-                                src={entry.previewUrl}
-                                alt={file.name}
-                                className="size-full object-cover"
-                              />
-                            )
-                          }
-                          return fallback()
-                        }}
+                        render={(file) => <PhotoSlotPreview file={file} previewUrl={entry.previewUrl} />}
                       >
                         {entry.uploading && (
                           <FileUploadItemProgress variant="fill" />
@@ -1348,19 +1354,6 @@ export function StepAppearance({
   const { t } = usePortal()
   const { authUser } = useDemo()
 
-  function addPhotos(added: UploadedMediaRef[]) {
-    onChange((previous) => ({ ...previous, photos: [...previous.photos, ...added] }))
-  }
-
-  function removePhoto(fileId: string, name: string) {
-    onChange((previous) => ({
-      ...previous,
-      photos: previous.photos.filter(
-        (p) => !(p.fileId === fileId && p.name === name)
-      ),
-    }))
-  }
-
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -1389,17 +1382,63 @@ export function StepAppearance({
         </div>
       </div>
 
+      <V6AvatarAppearanceFields
+        materials={materials}
+        onChange={onChange}
+        onUploadActivity={onUploadActivity}
+        uploadPhoto={async (file, onProgress) => {
+          const [uploaded] = await uploadProjectFiles(projectId, "photos", [file], {
+            localOnly: Boolean(authUser?.isDemo),
+            onProgress,
+          })
+          return uploaded
+        }}
+      />
+    </div>
+  )
+}
+
+export function V6AvatarAppearanceFields({
+  materials,
+  onChange,
+  onUploadActivity,
+  uploadPhoto,
+  requireAllViews = true,
+}: {
+  materials: ProjectRawMaterials
+  requireAllViews?: boolean
+  onChange: (update: (previous: ProjectRawMaterials) => ProjectRawMaterials) => void
+  onUploadActivity: (change: number) => void
+  uploadPhoto: (file: File, onProgress: (percent: number) => void) => Promise<UploadedFileRecord>
+}) {
+  const { t } = usePortal()
+
+  function addPhotos(added: UploadedMediaRef[]) {
+    onChange((previous) => ({ ...previous, photos: [...previous.photos, ...added] }))
+  }
+
+  function removePhoto(fileId: string, name: string) {
+    onChange((previous) => ({
+      ...previous,
+      photos: previous.photos.filter(
+        (p) => !(p.fileId === fileId && p.name === name)
+      ),
+    }))
+  }
+
+  return (
+    <>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {PHOTO_SLOTS.map((slot) => (
           <V6PhotoUploadSlot
             key={slot.category}
-            projectId={projectId}
+            uploadPhoto={uploadPhoto}
             slot={slot}
+            required={requireAllViews}
             photos={materials.photos.filter((p) => p.category === slot.category)}
             onAddPhotos={addPhotos}
             onRemovePhoto={removePhoto}
             onUploadActivity={onUploadActivity}
-            localOnly={Boolean(authUser?.isDemo)}
           />
         ))}
       </div>
@@ -1447,7 +1486,7 @@ export function StepAppearance({
           </Field>
         </CardContent>
       </Card>
-    </div>
+    </>
   )
 }
 

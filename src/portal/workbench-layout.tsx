@@ -33,7 +33,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { marketingSiteUrl, usePortal } from "./demo"
-import { BrandMark, LanguageSwitch } from "./layout"
+import { BrandMark, LanguageSwitch, MarketingHomeLink } from "./layout"
 import {
   AppMorphIcon,
   navMorphSpring,
@@ -111,9 +111,15 @@ function WorkbenchSidebar({
       mobileCloseLabel={t("关闭导航菜单", "Close navigation menu")}
     >
       <SidebarHeader className="h-14 justify-center border-b border-sidebar-border px-4">
-        <Link className="w-fit" to={brandTo ?? href()} onClick={closeMenu}>
-          <BrandMark studio={team} dark={team} />
-        </Link>
+        {team ? (
+          <Link className="w-fit" to={brandTo ?? href("admin-orders")} onClick={closeMenu}>
+            <BrandMark studio dark />
+          </Link>
+        ) : (
+          <MarketingHomeLink className="w-fit" onClick={closeMenu}>
+            <BrandMark />
+          </MarketingHomeLink>
+        )}
       </SidebarHeader>
       <SidebarContent>
         <LayoutGroup id={indicatorLayoutId}>

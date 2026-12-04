@@ -117,6 +117,7 @@ function V6CreateWizardBody({
   const {
     projects,
     activeAvatar,
+    avatars,
     defaultBrandProfile,
     entitlementSummary,
     entitlementsError,
@@ -235,6 +236,15 @@ function V6CreateWizardBody({
             )
           : undefined
 
+        const avatarDraft = !usesExistingAvatar
+          ? avatars.find(
+              (avatar) =>
+                avatar.status === "draft" &&
+                !avatar.isActive &&
+                (!authUser || avatar.userId === authUser.id)
+            )
+          : undefined
+
         loaded = await createProjectDraft({
           entitlementType: defaultEntitlement,
           videoStyle: defaultStyle,
@@ -264,8 +274,13 @@ function V6CreateWizardBody({
             businessSummary:
               latestAboutSource?.aboutSnapshot.businessSummary || "",
           },
-          rawMaterials:
-            !usesExistingAvatar && latestMediaSource
+          rawMaterials: avatarDraft
+            ? {
+                photos: avatarDraft.sourcePhotos,
+                voice: avatarDraft.voiceSample ?? null,
+                appearancePreferences: avatarDraft.appearancePreferences,
+              }
+            : !usesExistingAvatar && latestMediaSource
               ? {
                   photos: [...latestMediaSource.rawMaterials.photos],
                   voice: latestMediaSource.rawMaterials.voice
@@ -321,10 +336,11 @@ function V6CreateWizardBody({
     usesExistingAvatar,
     forceNewAvatar,
     activeAvatar,
+    avatars,
     defaultBrandProfile,
     data.account.name,
     data.account.company,
-    authUser?.fullName,
+    authUser,
     zh,
     createProjectDraft,
     initializationFailed,

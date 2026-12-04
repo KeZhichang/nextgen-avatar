@@ -49,7 +49,7 @@ import {
 } from "@/components/ui/select"
 import { type VariantProps } from "class-variance-authority"
 import { isLocale, localeLabels } from "./i18n"
-import { usePortal, type Status } from "./demo"
+import { marketingSiteUrl, usePortal, type Status } from "./demo"
 import {
   AppMorphIcon,
   orderStatusMorphIcons,
@@ -182,6 +182,27 @@ export function LanguageSwitch({ dark = false }: { dark?: boolean }) {
   )
 }
 
+export function MarketingHomeLink({
+  children,
+  className,
+  ...props
+}: Omit<React.ComponentProps<"a">, "href">) {
+  const { t } = usePortal()
+  if (!marketingSiteUrl) {
+    return <span className={className}>{children}</span>
+  }
+  return (
+    <a
+      aria-label={t("NextGen Avatar 官网首页", "NextGen Avatar website")}
+      className={className}
+      href={marketingSiteUrl}
+      {...props}
+    >
+      {children}
+    </a>
+  )
+}
+
 export function TopBar({
   title,
   children,
@@ -214,9 +235,15 @@ export function TopBar({
                   : "text-foreground hover:text-primary"
               }
             >
-              <Link to={studio ? href("admin-orders") : href()}>
-                <BrandMark studio={studio} dark={dark} />
-              </Link>
+              {studio ? (
+                <Link to={href("admin-orders")}>
+                  <BrandMark studio dark={dark} />
+                </Link>
+              ) : (
+                <MarketingHomeLink>
+                  <BrandMark dark={dark} />
+                </MarketingHomeLink>
+              )}
             </BreadcrumbLink>
           </BreadcrumbItem>
           {title && (

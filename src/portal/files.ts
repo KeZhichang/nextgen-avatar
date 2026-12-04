@@ -220,6 +220,41 @@ export async function getFile(id: string) {
   })
 }
 
+export async function uploadAvatarMaterial(
+  folder: "photos" | "voice",
+  file: File,
+  options?: { localOnly?: boolean; onProgress?: (percent: number) => void }
+): Promise<UploadedFileRecord> {
+  if (!validateOrderFile(file, "attachment").ok) {
+    throw new Error("Invalid avatar file size")
+  }
+  options?.onProgress?.(8)
+  const sb = options?.localOnly ? null : getSupabaseClient()
+  if (!sb) {
+    const savedFile = new File([await file.arrayBuffer()], file.name, {
+      type: file.type,
+      lastModified: file.lastModified,
+    })
+    const fileId = await saveFile(savedFile)
+    options?.onProgress?.(100)
+    return { fileId, storageKey: `local:${fileId}`, name: file.name, type: file.type, size: file.size }
+  }
+
+  const { data: { session } } = await sb.auth.getSession()
+  if (!session) throw new Error("Avatar upload requires authentication")
+  const objectPath = `avatar-drafts/${session.user.id}/${folder}/${crypto.randomUUID()}-${sanitizeStorageFileName(file.name)}`
+  const { error } = await sb.storage.from(STORAGE_BUCKET).upload(objectPath, file, {
+    cacheControl: "3600",
+    contentType: file.type || "application/octet-stream",
+    upsert: false,
+  })
+  if (error) throw error
+
+  const fileId = `${CLOUD_FILE_PREFIX}${objectPath}`
+  options?.onProgress?.(100)
+  return { fileId, storageKey: fileId, name: file.name, type: file.type, size: file.size }
+}
+
 export type ProjectUploadFolder =
   | "photos"
   | "voice"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { Link, Navigate, useNavigate, useSearchParams } from "react-router"
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router"
 import { LayoutGroup, motion } from "motion/react"
 import {
   Check,
@@ -80,7 +80,8 @@ import {
   StripePreviewStatus,
   stripePreviewConfigured,
 } from "./stripe-preview-payment"
-import { BackLink, PageWidth, TopBar } from "./layout"
+import { EmailActionPage } from "./email-action-page"
+import { BackLink, MarketingHomeLink, PageWidth, TopBar } from "./layout"
 import { useV6Studio } from "./v6-store"
 import {
   AppMorphIcon,
@@ -91,7 +92,49 @@ import {
 const authModes = ["login", "register", "forgot"] as const
 type AuthMode = (typeof authModes)[number]
 
+function resolveAuthDestination(
+  query: URLSearchParams,
+  href: ReturnType<typeof usePortal>["href"],
+  locale: string
+) {
+  const rawRedirect = query.get("redirect")
+  if (rawRedirect && rawRedirect.startsWith(`/${locale}/`)) {
+    return rawRedirect
+  }
+  const checkout =
+    query.has("plan") ||
+    query.has("quote") ||
+    query.has("draft") ||
+    rawRedirect === "checkout"
+  const next = new URLSearchParams(query)
+  next.delete("redirect")
+  next.delete("mode")
+  next.delete("email_action")
+  return (
+    href(checkout ? "checkout" : "workspace") +
+    (checkout && next.size ? "?" + next.toString() : "")
+  )
+}
+
 export function AuthPage() {
+  const { href, locale } = usePortal()
+  const { hash } = useLocation()
+  const [query] = useSearchParams()
+  const destination = resolveAuthDestination(query, href, locale)
+  const emailAction = query.get("email_action")
+  if (emailAction === "confirm" || emailAction === "reset") {
+    return (
+      <EmailActionPage
+        key={emailAction + hash}
+        action={emailAction}
+        destination={destination}
+      />
+    )
+  }
+  return <AuthForm destination={destination} />
+}
+
+function AuthForm({ destination }: { destination: string }) {
   const { href, t, locale } = usePortal()
   const [query] = useSearchParams()
   const navigate = useNavigate()
@@ -129,6 +172,7 @@ export function AuthPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [name, setName] = useState("")
   const [resetSent, setResetSent] = useState(false)
+  const [registrationSent, setRegistrationSent] = useState(false)
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
 
@@ -136,25 +180,6 @@ export function AuthPage() {
     login: t("登录", "Sign in"),
     register: t("注册", "Create account"),
     forgot: t("找回密码", "Reset password"),
-  }
-
-  function resolveDestination() {
-    const rawRedirect = query.get("redirect")
-    if (rawRedirect && rawRedirect.startsWith(`/${locale}/`)) {
-      return rawRedirect
-    }
-    const checkout =
-      query.has("plan") ||
-      query.has("quote") ||
-      query.has("draft") ||
-      rawRedirect === "checkout"
-    const next = new URLSearchParams(query)
-    next.delete("redirect")
-    next.delete("mode")
-    return (
-      href(checkout ? "checkout" : "workspace") +
-      (checkout && next.size ? "?" + next.toString() : "")
-    )
   }
 
   const isDemoLogin =
@@ -171,7 +196,7 @@ export function AuthPage() {
   }
 
   if (isLiveSupabase && authUser) {
-    return <Navigate to={resolveDestination()} replace />
+    return <Navigate to={destination} replace />
   }
 
   function finishDemo(address: string, displayName?: string) {
@@ -203,12 +228,12 @@ export function AuthPage() {
         name: displayName || current.account.name,
       },
     }))
-    void navigate(resolveDestination())
+    void navigate(destination)
   }
 
   async function handleGoogle() {
     setError("")
-    const target = new URL(resolveDestination(), window.location.origin).href
+    const target = new URL(destination, window.location.origin).href
     const res = await signInWithGoogle(target)
     if (!res.ok) {
       toast.info(
@@ -248,7 +273,7 @@ export function AuthPage() {
         return
       }
       toast.success(t("已登录测试客户工作台", "Signed in as test client"))
-      void navigate(resolveDestination(), { replace: true })
+      void navigate(destination, { replace: true })
     } finally {
       setSubmitting(false)
     }
@@ -256,14 +281,23 @@ export function AuthPage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setError("")
     if (submitting) return
+    setError("")
+    setResetSent(false)
+    setRegistrationSent(false)
+
+    function emailActionUrl(action: "confirm" | "reset") {
+      const target = new URL(href("auth"), window.location.origin)
+      if (action === "confirm") target.search = query.toString()
+      target.searchParams.delete("mode")
+      target.searchParams.set("email_action", action)
+      return target.href
+    }
 
     if (mode === "forgot") {
       setSubmitting(true)
       try {
-        const redirectTo = new URL(href("auth"), window.location.origin).href
-        const res = await sendPasswordReset(email.trim(), redirectTo)
+        const res = await sendPasswordReset(email.trim(), emailActionUrl("reset"))
         if (!res.ok) {
           setError(
             t(
@@ -274,19 +308,13 @@ export function AuthPage() {
           return
         }
         setResetSent(true)
-        toast.success(
-          t(
-            "密码重置链接已发送至您的邮箱，请查收。",
-            "Password reset link sent. Please check your inbox."
-          )
-        )
       } finally {
         setSubmitting(false)
       }
       return
     }
 
-    if (!isLiveSupabase) {
+    if (!isLiveSupabase && mode === "login") {
       finishDemo(email.trim(), name.trim())
       return
     }
@@ -299,7 +327,7 @@ export function AuthPage() {
     ) {
       signInDemoClient(demoClientEmail)
       toast.success(t("已进入演示工作台", "Signed in to demo workspace"))
-      void navigate(resolveDestination(), { replace: true })
+      void navigate(destination, { replace: true })
       return
     }
 
@@ -307,38 +335,45 @@ export function AuthPage() {
     try {
       const res =
         mode === "register"
-          ? await signUpClient(name.trim(), email.trim(), password)
+          ? await signUpClient(
+              name.trim(),
+              email.trim(),
+              password,
+              emailActionUrl("confirm"),
+              locale
+            )
           : await signInClient(email.trim(), password)
       if (!res.ok) {
-        if (res.reason === "confirm_email_required") {
-          toast.info(
-            t(
-              "注册成功，请前往邮箱点击验证链接后再登录。",
-              "Account created. Please check your email to confirm before signing in."
-            )
+        if (res.reason === "email_not_confirmed") {
+          setError(
+            t("请先验证您的邮箱，再登录。", "Confirm your email before signing in.")
           )
-          setMode("login")
-          return
+        } else if (
+          res.reason === "not_configured" ||
+          res.reason === "email_confirmation_disabled"
+        ) {
+          setError(
+            t("邮箱注册暂不可用，请稍后重试。", "Email registration is temporarily unavailable.")
+          )
+        } else {
+          setError(
+            mode === "register"
+              ? t(
+                  "注册未能完成，请检查邮箱与密码，或稍后重试。",
+                  "Could not complete registration. Check your email and password, or try again later."
+                )
+              : t("邮箱或密码不正确，请检查后重试。", "Invalid email or password. Please try again.")
+          )
         }
-        setError(
-          mode === "register"
-            ? t(
-                "注册未能完成，该邮箱可能已注册或密码不符合要求。",
-                "Could not create account. This email may already be registered."
-              )
-            : t(
-                "邮箱或密码不正确，请检查后重试。",
-                "Invalid email or password. Please try again."
-              )
-        )
         return
       }
-      toast.success(
-        mode === "register"
-          ? t("欢迎加入 NextGen Avatar", "Welcome to NextGen Avatar")
-          : t("已登录工作台", "Signed in to workspace")
-      )
-      void navigate(resolveDestination(), { replace: true })
+      if (mode === "register") {
+        setRegistrationSent(true)
+        setPassword("")
+        return
+      }
+      toast.success(t("已登录工作台", "Signed in to workspace"))
+      void navigate(destination, { replace: true })
     } finally {
       setSubmitting(false)
     }
@@ -346,19 +381,13 @@ export function AuthPage() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <TopBar title={t("客户服务平台", "Client Service Platform")}>
-        {marketingSiteUrl ? (
-          <Button asChild variant="outline" size="sm">
-            <a href={marketingSiteUrl}>{t("返回官网", "Back to website")}</a>
-          </Button>
-        ) : null}
-      </TopBar>
+      <TopBar title={t("客户服务平台", "Client Service Platform")} />
       <main className="flex flex-1 flex-col items-center justify-center gap-6 px-4 py-8 sm:px-8">
         <div className="flex flex-col items-center gap-2.5 text-center">
-          <div className="inline-flex items-center gap-3 text-left">
+          <MarketingHomeLink className="inline-flex items-center gap-3 text-left">
             <img
               src="/portal-media/nextgen-avatar-mark-small.png"
-              alt="NextGen Avatar"
+              alt=""
               width={44}
               height={40}
               decoding="async"
@@ -372,7 +401,7 @@ export function AuthPage() {
                 by 2301 Pictures
               </span>
             </div>
-          </div>
+          </MarketingHomeLink>
           <p className="max-w-sm text-xs text-muted-foreground">
             {t(
               "人工精制 AI 数字人短视频、品牌广告与影视制作",
@@ -401,13 +430,15 @@ export function AuthPage() {
             <Tabs
               value={mode}
               onValueChange={(value) => {
+                if (submitting) return
                 const nextMode = value as AuthMode
                 setMode(nextMode)
                 setShowPassword(false)
                 setResetSent(false)
+                setRegistrationSent(false)
                 setError("")
                 if (
-                  nextMode === "register" &&
+                  nextMode !== "login" &&
                   email.trim().toLowerCase() === demoClientEmail &&
                   password === demoClientPassword
                 ) {
@@ -429,7 +460,7 @@ export function AuthPage() {
                 className="grid w-full grid-cols-3"
               >
                 {authModes.map((value) => (
-                  <TabsTrigger key={value} value={value}>
+                  <TabsTrigger key={value} value={value} disabled={submitting}>
                     {labels[value]}
                   </TabsTrigger>
                 ))}
@@ -576,7 +607,11 @@ export function AuthPage() {
                           <LogIn data-icon="inline-start" aria-hidden="true" />
                         )}
                         {submitting
-                          ? t("正在登录…", "Signing in…")
+                          ? panel === "forgot"
+                            ? t("正在发送重置邮件…", "Sending reset email…")
+                            : panel === "register"
+                              ? t("正在发送验证邮件…", "Sending confirmation email…")
+                              : t("正在登录…", "Signing in…")
                           : panel === "login"
                             ? isDemoLogin
                               ? t("登录演示工作台", "Sign in to demo workspace")
@@ -622,8 +657,19 @@ export function AuthPage() {
                           <CheckCircle2 aria-hidden="true" />
                           <AlertDescription>
                             {t(
-                              "密码重置链接已发送至您的邮箱，请查收。",
-                              "Password reset link sent. Please check your inbox."
+                              "如果该邮箱已注册，您会收到密码重置邮件。",
+                              "If this email is registered, you will receive a password reset email."
+                            )}
+                          </AlertDescription>
+                        </Alert>
+                      )}
+                      {panel === "register" && registrationSent && (
+                        <Alert>
+                          <CheckCircle2 aria-hidden="true" />
+                          <AlertDescription>
+                            {t(
+                              "请查收 NextGen Avatar 的验证邮件，点击链接完成注册。若已有账号，可直接登录。",
+                              "Check your inbox for a NextGen Avatar confirmation email to finish signing up. If you already have an account, sign in."
                             )}
                           </AlertDescription>
                         </Alert>
