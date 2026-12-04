@@ -187,14 +187,43 @@ export function summarizeEntitlementBuckets(
   return summary
 }
 
-function sortBucketsForDeduction(a: EntitlementBucket, b: EntitlementBucket) {
+export function sortBucketsForDeduction(a: EntitlementBucket, b: EntitlementBucket) {
   const aExp = a.expiresAt ? Date.parse(a.expiresAt) : Number.POSITIVE_INFINITY
   const bExp = b.expiresAt ? Date.parse(b.expiresAt) : Number.POSITIVE_INFINITY
   if (aExp !== bExp) return aExp - bExp
   const aEff = Date.parse(a.effectiveAt)
   const bEff = Date.parse(b.effectiveAt)
   if (aEff !== bEff) return aEff - bEff
-  return Date.parse(a.createdAt) - Date.parse(b.createdAt)
+  return Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id)
+}
+
+export function revokeAvailableBucketsInMemory(
+  buckets: readonly EntitlementBucket[],
+  userId: string,
+  type: EntitlementType,
+  quantity: number,
+  nowIso: string,
+) {
+  let remaining = quantity
+  const now = Date.parse(nowIso)
+  const changes: { bucket: EntitlementBucket; delta: number }[] = []
+  const eligible = buckets.filter((bucket) =>
+    bucket.userId === userId && bucket.entitlementType === type &&
+    Date.parse(bucket.effectiveAt) <= now && (!bucket.expiresAt || Date.parse(bucket.expiresAt) > now) &&
+    bucket.availableQty > 0
+  ).sort(sortBucketsForDeduction)
+
+  for (const bucket of eligible) {
+    const taken = Math.min(bucket.availableQty, remaining)
+    changes.push({
+      bucket: { ...bucket, revokedQty: bucket.revokedQty + taken, availableQty: bucket.availableQty - taken },
+      delta: -taken,
+    })
+    remaining -= taken
+    if (remaining === 0) return changes
+  }
+
+  return null
 }
 
 export function grantBucketsInMemory(

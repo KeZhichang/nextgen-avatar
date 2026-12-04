@@ -1,6 +1,8 @@
+export const VIDEO_CREDIT_TYPES = ["presenter", "cinematic"] as const
+export type VideoCreditType = (typeof VIDEO_CREDIT_TYPES)[number]
+
 export type EntitlementType =
-  | "presenter"
-  | "cinematic"
+  | VideoCreditType
   | "trial"
   | "script_professional"
   | "script_creative"
@@ -14,6 +16,17 @@ export type EntitlementLedgerEvent =
   | "expire"
   | "admin_adjust"
   | "rollover"
+
+export const LEDGER_EVENT_LABELS: Record<EntitlementLedgerEvent, { zh: string; en: string }> = {
+  grant: { zh: "购买到账", en: "Purchase credited" },
+  reserve: { zh: "制作占用", en: "Held for production" },
+  consume: { zh: "成片交付", en: "Video delivered" },
+  release: { zh: "取消返还", en: "Returned on cancellation" },
+  revoke: { zh: "额度收回", en: "Credits removed" },
+  expire: { zh: "到期失效", en: "Credits expired" },
+  admin_adjust: { zh: "人工调整", en: "Manual adjustment" },
+  rollover: { zh: "额度结转", en: "Credits carried forward" },
+}
 
 export type AvatarStatus =
   | "draft"

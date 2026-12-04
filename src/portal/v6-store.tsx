@@ -20,6 +20,8 @@ import {
   releaseBucketInMemory,
   reserveBucketInMemory,
   resolveOrderEntitlementGrants,
+  revokeAvailableBucketsInMemory,
+  sortBucketsForDeduction,
   summarizeEntitlementBuckets,
 } from "./v6-entitlements"
 import {
@@ -43,6 +45,7 @@ import {
   type UploadedMediaRef,
   type VideoProject,
   type VideoProjectStatus,
+  type VideoCreditType,
 } from "./v6-types"
 
 export const V6_ORDER_GRANT_EVENT = "nextgen:v6-order-grant"
@@ -973,10 +976,12 @@ export type V6StudioContextValue = {
   }) => Promise<{ ok: boolean; error?: string }>
   adminGrantOrAdjustEntitlement: (params: {
     userId: string
-    entitlementType: EntitlementType
+    entitlementType: VideoCreditType
+    orderId: string | null
     delta: number
     note: string
-  }) => Promise<boolean>
+    requestId: string
+  }) => Promise<{ ok: true } | { ok: false; error: string }>
 }
 
 const V6StudioContext = createContext<V6StudioContextValue | null>(null)
@@ -2846,84 +2851,77 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
   const adminGrantOrAdjustEntitlement = useCallback(
     async (params: {
       userId: string
-      entitlementType: EntitlementType
+      entitlementType: VideoCreditType
+      orderId: string | null
       delta: number
       note: string
-    }) => {
-      if (params.delta === 0) return false
+      requestId: string
+    }): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const { userId, entitlementType, delta, note, requestId, orderId } = params
       const ts = nowIso()
       const sb = getLiveClient()
-      if (sb) {
-        if (params.delta > 0) {
-          const { error } = await sb.from("entitlement_buckets").insert({
-            user_id: params.userId,
-            entitlement_type: params.entitlementType,
-            granted_qty: params.delta,
-            effective_at: ts,
-            metadata: { adminNote: params.note },
-          })
-          if (error) return false
-        }
-        await sb.from("entitlement_ledger").insert({
-          user_id: params.userId,
-          entitlement_type: params.entitlementType,
-          event_type: "admin_adjust",
-          delta: params.delta,
-          note: params.note,
-          actor_user_id: activeUserId,
+      if (isLiveSupabase) {
+        if (!sb) return { ok: false, error: "adjustment_forbidden" }
+        const { error } = await sb.rpc("adjust_client_entitlement", {
+          p_user_id: userId,
+          p_entitlement_type: entitlementType,
+          p_delta: delta,
+          p_note: note,
+          p_request_id: requestId,
+          p_order_id: orderId,
         })
         await refresh()
-        return true
+        return error ? { ok: false, error: error.message } : { ok: true }
       }
 
-      const bktId = makeId("bkt")
-      updateLocal((c) => {
-        const nextBuckets =
-          params.delta > 0
-            ? [
-                ...c.buckets,
-                {
-                  id: bktId,
-                  userId: params.userId,
-                  sourceOrderId: null,
-                  entitlementType: params.entitlementType,
-                  grantedQty: params.delta,
-                  reservedQty: 0,
-                  usedQty: 0,
-                  revokedQty: 0,
-                  availableQty: params.delta,
-                  effectiveAt: ts,
-                  expiresAt: null,
-                  isRollover: false,
-                  idempotencyKey: null,
-                  createdAt: ts,
-                },
-              ]
-            : c.buckets
-        return {
-          ...c,
-          buckets: nextBuckets,
-          ledger: [
-            {
-              id: makeId("ldg"),
-              userId: params.userId,
-              bucketId: params.delta > 0 ? bktId : null,
-              sourceOrderId: null,
-              projectId: null,
-              entitlementType: params.entitlementType,
-              eventType: "admin_adjust",
-              delta: params.delta,
-              note: params.note,
-              actorUserId: activeUserId,
-              createdAt: ts,
-            },
-            ...c.ledger,
-          ],
-        }
-      })
-      return true
+      const current = stateRef.current
+      if (current.ledger.some((entry) => entry.id === `${requestId}:0`)) {
+        return { ok: true }
+      }
+      const orderBuckets = current.buckets.filter((bucket) =>
+        bucket.sourceOrderId === orderId && bucket.userId === userId && bucket.entitlementType === entitlementType
+      )
+      let changes
+      if (orderId === null) {
+        if (delta <= 0) return { ok: false, error: "invalid_adjustment" }
+        changes = grantBucketsInMemory(current.buckets, userId, null, [
+          { type: entitlementType, quantity: delta, idempotencyKey: requestId },
+        ], ts).added.map((bucket) => ({ bucket, delta }))
+      } else if (delta > 0) {
+        const now = Date.parse(ts)
+        const bucket = orderBuckets.filter((item) =>
+          Date.parse(item.effectiveAt) <= now && (!item.expiresAt || Date.parse(item.expiresAt) > now)
+        ).sort(sortBucketsForDeduction)[0]
+        if (!bucket) return { ok: false, error: "adjustment_order_not_eligible" }
+        changes = [{ bucket: { ...bucket, grantedQty: bucket.grantedQty + delta, availableQty: bucket.availableQty + delta }, delta }]
+      } else {
+        changes = revokeAvailableBucketsInMemory(orderBuckets, userId, entitlementType, -delta, ts)
+      }
+      if (!changes) return { ok: false, error: "insufficient_entitlement" }
+
+      const changedBuckets = new Map(changes.map(({ bucket }) => [bucket.id, bucket]))
+      const nextBuckets = orderId === null
+        ? [...current.buckets, ...changedBuckets.values()]
+        : current.buckets.map((bucket) => changedBuckets.get(bucket.id) ?? bucket)
+      const entries = changes.map(({ bucket, delta: change }, index): EntitlementLedgerEntry => ({
+        id: `${requestId}:${index}`,
+        userId,
+        bucketId: bucket.id,
+        sourceOrderId: bucket.sourceOrderId,
+        projectId: null,
+        entitlementType,
+        eventType: "admin_adjust",
+        delta: change,
+        note,
+        actorUserId: activeUserId,
+        createdAt: ts,
+      }))
+      const next = { ...current, buckets: nextBuckets, ledger: [...entries, ...current.ledger] }
+      stateRef.current = next
+      updateLocal(() => next)
+      return { ok: true }
     },
-    [activeUserId, getLiveClient, refresh, updateLocal]
+    [activeUserId, getLiveClient, isLiveSupabase, refresh, updateLocal]
   )
 
   const value = useMemo<V6StudioContextValue>(

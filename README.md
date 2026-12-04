@@ -28,6 +28,7 @@ npm run build
 - 客户端和后台共用相对字号。1280 CSS px 起，桌面字号按各断点的原基准放大 25%；更窄的窗口按原比例显示。后台任务队列和额度台账的标签按文字分配宽度，窄屏可换行。
 - 常用入口为 `/en`、`/zh/auth`、`/zh/checkout?plan=ent`、`/zh/workspace` 和 `/zh/admin-orders`。客户工作台和后台可进入同一笔订单的聊天、审核和制作页面。
 - 管理员可在「系统管理 → 演示视频」上传并预览 MP4 或 WebM（每个最多 50 MB），也可填写 HTTPS 视频直链。保存后客户创建视频时会看到新片源。上线前需依次应用 `202612040001_video_creation_workflow.sql`、`202612040002_video_style_preview_uploads.sql` 和 `202612040003_avatar_draft_media.sql`，第三条为形象草稿素材配置私有读取和上传权限。
+- 人工调账在「客户管理 → 选中客户 → 额度管理」，可赠送标准口播或电影级额度，也可按来源订单增减同类视频额度。余额与流水在同一事务写入，订单调整沿用原有效期。发布时在上述迁移之后执行 `202612040004_admin_credit_adjustments.sql`。
 - 本地 Stripe 预览使用 `localhost` 或 `127.0.0.1`，测试密钥按 [环境变量示例](.env.example) 写入 `.env.local`。已用测试卡验证加项计价、付款与建单。测试时可取消 Link 的保存付款资料选项。Apple Pay 与独立 ACH 待在客户沙箱及兼容设备上验收。
 - UI 已沿用原型布局与入口完成 shadcn/ui 规范化重构，配色体系与官网同步（深海藏青 `#0f2142`、电光蓝 `#0066e6`、暖金点缀与冷灰蓝表面），补齐 `sonner`、`popover`、`breadcrumb`、`empty`、`alert-dialog`、`scroll-area`、`spinner` 组件。[原型源码](../原型/)
 

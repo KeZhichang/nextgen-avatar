@@ -18,7 +18,6 @@ import {
   Layers,
   PenLine,
   Play,
-  Plus,
   RefreshCw,
   Search,
   Send,
@@ -129,6 +128,7 @@ import {
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
 import {
+  LEDGER_EVENT_LABELS,
   v6SpringTransition,
   type AvatarCandidateImage,
   type AvatarCandidateSet,
@@ -317,17 +317,6 @@ const ENTITLEMENT_LABELS: Record<EntitlementType, { zh: string; en: string }> = 
   script_creative: { zh: "深度原创脚本", en: "Creative Script" },
 }
 
-const LEDGER_EVENT_LABELS: Record<string, { zh: string; en: string }> = {
-  grant: { zh: "购买发放", en: "Grant" },
-  reserve: { zh: "提交预留", en: "Reserve" },
-  consume: { zh: "交付核销", en: "Consume" },
-  release: { zh: "取消退回", en: "Release" },
-  revoke: { zh: "退款回收", en: "Revoke" },
-  expire: { zh: "到期失效", en: "Expire" },
-  admin_adjust: { zh: "人工调账", en: "Admin Adjust" },
-  rollover: { zh: "顺延结转", en: "Rollover" },
-}
-
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -349,7 +338,6 @@ export function V6AdminProjectsPage() {
     entitlementSummary,
     ledger,
     studioUpdateProjectStatus,
-    adminGrantOrAdjustEntitlement,
   } = useV6Studio()
 
   const canViewAll = can("orders:view_all")
@@ -360,12 +348,6 @@ export function V6AdminProjectsPage() {
     "all" | "team" | "client" | "production" | "revision" | "delivered"
   >("all")
   const [search, setSearch] = useState("")
-
-  // Admin manual credit adjustment form state
-  const [adjType, setAdjType] = useState<EntitlementType>("presenter")
-  const [adjDelta, setAdjDelta] = useState("1")
-  const [adjNote, setAdjNote] = useState("")
-  const [adjBusy, setAdjBusy] = useState(false)
 
   const assignableMembers = useMemo(
     () =>
@@ -450,40 +432,6 @@ export function V6AdminProjectsPage() {
     }
   }
 
-  async function handleManualAdjust() {
-    const delta = Number(adjDelta)
-    if (!Number.isInteger(delta) || delta === 0) {
-      toast.error(t("请输入非 0 整数数量", "Enter a non-zero whole number"))
-      return
-    }
-    if (!adjNote.trim()) {
-      toast.error(
-        t("请填写人工调账原因以便审计留痕", "Please enter an audit reason")
-      )
-      return
-    }
-    setAdjBusy(true)
-    try {
-      const targetUserId = projects[0]?.clientId || "demo-client"
-      const ok = await adminGrantOrAdjustEntitlement({
-        userId: targetUserId,
-        entitlementType: adjType,
-        delta,
-        note: `[${member?.name || "Admin"}] ${adjNote.trim()}`,
-      })
-      if (ok) {
-        setAdjNote("")
-        toast.success(
-          t("额度调账已生效并记入台账", "Credit adjustment recorded in ledger")
-        )
-      } else {
-        toast.error(t("调账未能完成，请重试", "Could not apply adjustment"))
-      }
-    } finally {
-      setAdjBusy(false)
-    }
-  }
-
   return (
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:gap-6 sm:px-8 sm:py-6">
       {/* Top KPI Cards (dashboard-01 SectionCards structure) */}
@@ -562,7 +510,7 @@ export function V6AdminProjectsPage() {
             >
               <Layers className="size-3.5" aria-hidden="true" />
               <span className="min-w-0 wrap-anywhere">
-                {t("额度台账与人工调账", "Entitlement Ledger")}
+                {t("额度台账", "Entitlement Ledger")}
               </span>
               <Badge variant="secondary" className="font-mono text-[0.625rem]">
                 {ledger.length}
@@ -846,100 +794,6 @@ export function V6AdminProjectsPage() {
               )
             })}
           </div>
-
-          {/* Admin Manual Credit Adjustment Card */}
-          <Card>
-            <CardHeader className="border-b">
-              <CardTitle className="text-sm">
-                {t("管理员人工额度调账（审计留痕）", "Manual Credit Adjustment")}
-              </CardTitle>
-              <CardDescription className="text-xs">
-                {t(
-                  "用于补偿额度、线下加购入账或人工纠正，所有操作写入不可篡改台账。",
-                  "Grant bonus credits or reconcile offline orders with full audit trail."
-                )}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="pt-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                <div className="md:col-span-3">
-                  <Field>
-                    <FieldLabel className="text-xs">
-                      {t("权益类型", "Credit type")}
-                    </FieldLabel>
-                    <Select
-                      value={adjType}
-                      onValueChange={(v) => setAdjType(v as EntitlementType)}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {(
-                            Object.keys(ENTITLEMENT_LABELS) as EntitlementType[]
-                          ).map((type) => (
-                            <SelectItem key={type} value={type}>
-                              {zh
-                                ? ENTITLEMENT_LABELS[type].zh
-                                : ENTITLEMENT_LABELS[type].en}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                </div>
-                <div className="md:col-span-2">
-                  <Field>
-                    <FieldLabel className="text-xs">
-                      {t("增减数量", "Delta")}
-                    </FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        type="number"
-                        value={adjDelta}
-                        onChange={(e) => setAdjDelta(e.target.value)}
-                        className="font-mono"
-                      />
-                    </InputGroup>
-                  </Field>
-                </div>
-                <div className="md:col-span-5">
-                  <Field>
-                    <FieldLabel className="text-xs">
-                      {t("调账原因（必填）", "Audit reason *")}
-                    </FieldLabel>
-                    <InputGroup>
-                      <InputGroupInput
-                        value={adjNote}
-                        onChange={(e) => setAdjNote(e.target.value)}
-                        placeholder={t(
-                          "例如：VIP 客户赠送 1 条标准口播额度",
-                          "e.g. Complimentary presenter credit for VIP renewal"
-                        )}
-                      />
-                    </InputGroup>
-                  </Field>
-                </div>
-                <div className="flex items-end md:col-span-2">
-                  <Button
-                    type="button"
-                    className="w-full"
-                    disabled={adjBusy}
-                    onClick={() => void handleManualAdjust()}
-                  >
-                    {adjBusy ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : (
-                      <Plus data-icon="inline-start" aria-hidden="true" />
-                    )}
-                    {t("确认入账", "Apply")}
-                  </Button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
 
           {/* Ledger Table */}
           <Card className="gap-0 overflow-hidden py-0 shadow-xs">

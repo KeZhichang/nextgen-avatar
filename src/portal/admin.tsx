@@ -1599,7 +1599,10 @@ export function AdminSettingsPage() {
       activeNav={activeTab as TeamNavKey}
       heading={<h1>{heading}</h1>}
     >
-      <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:gap-6 sm:px-8 sm:py-6">
+      <main className={cn(
+        "mx-auto flex w-full flex-col gap-5 px-3.5 py-4 sm:gap-6 sm:px-8 sm:py-6",
+        activeTab === "clients" ? "max-w-[1800px]" : "max-w-[1440px]",
+      )}>
         {activeTab === "pricing" && can("settings:pricing") && (
           <PricingCatalogView />
         )}

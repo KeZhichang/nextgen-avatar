@@ -1,23 +1,28 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router"
 import { LayoutGroup, motion, useReducedMotion } from "motion/react"
 import {
   ArrowUpRight,
   Building2,
-  CheckCircle2,
-  CreditCard,
   FileAudio,
   Film,
   Layers,
-  Plus,
   Search,
-  ShieldCheck,
   UserCheck,
   Video,
 } from "lucide-react"
 import { cn } from "cn"
 import { toast } from "sonner"
 
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -41,7 +46,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import {
   InputGroup,
   InputGroupAddon,
@@ -73,11 +78,15 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Spinner } from "@/components/ui/spinner"
+import { getSupabaseClient } from "@/lib/supabase"
 import {
   formatDollars,
   useDemo,
   usePortal,
   useTeamAuth,
+  type Order,
 } from "./demo"
 import { resolveFileSource } from "./files"
 import { DataPagination, FadeTransition, OrderIdLabel } from "./layout"
@@ -85,9 +94,13 @@ import { summarizeEntitlementBuckets } from "./v6-entitlements"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
 import {
+  LEDGER_EVENT_LABELS,
+  VIDEO_CREDIT_TYPES,
   v6SpringTransition,
-  type ConsentRecord,
+  type EntitlementBucket,
   type EntitlementType,
+  type EntitlementSummaryMap,
+  type VideoCreditType,
 } from "./v6-types"
 
 function isDirectUrl(value: string | undefined | null): boolean {
@@ -159,38 +172,12 @@ function ResolvedPortrait({
   return <img src={src} alt={alt} className={className} />
 }
 
-const CONSENT_LABELS: Record<
-  ConsentRecord["consentType"],
-  { zh: string; en: string }
-> = {
-  likeness_voice_processing: {
-    zh: "肖像与声音素材处理授权",
-    en: "Likeness & voice processing",
-  },
-  digital_avatar_creation: {
-    zh: "数字人形象创建授权",
-    en: "Digital avatar creation",
-  },
-  service_terms: {
-    zh: "服务条款与合规承诺",
-    en: "Service terms & compliance",
-  },
-  future_reuse: {
-    zh: "后续视频自动复用数字人",
-    en: "Future avatar reuse",
-  },
-  public_showcase: {
-    zh: "官方案例展示授权（可选）",
-    en: "Public showcase permission",
-  },
-}
-
 const ENTITLEMENT_LABELS: Record<
   EntitlementType,
   { zh: string; en: string }
 > = {
   presenter: { zh: "AI 标准版口播", en: "AI Presenter" },
-  cinematic: { zh: "AI 电影版口播", en: "AI Cinematic" },
+  cinematic: { zh: "AI 电影级口播", en: "AI Cinematic" },
   trial: { zh: "尝鲜体验视频", en: "Trial Video" },
   script_professional: { zh: "专业口播脚本", en: "Pro Scriptwriting" },
   script_creative: { zh: "深度原创脚本", en: "Creative Scriptwriting" },
@@ -205,9 +192,300 @@ type UnifiedClientRecord = {
   industry?: string
 }
 
+type VideoCreditBalance = {
+  source_order_id: string | null
+  entitlement_type: VideoCreditType
+  available_qty: number
+}
+
+function ClientCreditAdjustment({
+  client,
+  summary,
+  buckets,
+  orders,
+  live,
+}: {
+  client: UnifiedClientRecord
+  summary: EntitlementSummaryMap
+  buckets: EntitlementBucket[]
+  orders: Order[]
+  live: boolean
+}) {
+  const { t, zh } = usePortal()
+  const { adminGrantOrAdjustEntitlement } = useV6Studio()
+  const [mode, setMode] = useState<"gift" | "order">("gift")
+  const [order, setOrder] = useState("")
+  const [type, setType] = useState<VideoCreditType>("presenter")
+  const [quantity, setQuantity] = useState("")
+  const [note, setNote] = useState("")
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
+  const requestId = useRef<string | null>(null)
+  const reviewButton = useRef<HTMLButtonElement>(null)
+  const [previewedAt] = useState(() => Date.now())
+  const [balanceRevision, setBalanceRevision] = useState(0)
+  const [balance, setBalance] = useState<{
+    revision: number
+    values: VideoCreditBalance[] | null
+  }>()
+
+  useEffect(() => {
+    if (!live) return
+    const sb = getSupabaseClient()
+    let active = true
+    async function readBalance() {
+      try {
+        const result = await sb?.rpc("get_client_video_credit_balances", { p_user_id: client.id })
+        if (active && result && !result.error) {
+          setBalance({ revision: balanceRevision, values: result.data })
+          return
+        }
+      } catch {
+        // A failed read leaves the adjustment disabled until the balance is reloaded.
+      }
+      if (active) setBalance({ revision: balanceRevision, values: null })
+    }
+    void readBalance()
+    return () => { active = false }
+  }, [balanceRevision, client.id, live])
+
+  const loading = live && balance?.revision !== balanceRevision
+  const balanceError = live && balance?.revision === balanceRevision && balance.values === null
+  const balances = useMemo(() => {
+    if (live) return balance?.values ?? []
+    const grouped: VideoCreditBalance[] = VIDEO_CREDIT_TYPES.map((entitlement_type) => ({
+      source_order_id: null,
+      entitlement_type,
+      available_qty: summary[entitlement_type].available,
+    }))
+    for (const bucket of buckets) {
+      const entitlementType = bucket.entitlementType
+      if (!bucket.sourceOrderId || (entitlementType !== "presenter" && entitlementType !== "cinematic") ||
+        Date.parse(bucket.effectiveAt) > previewedAt || (bucket.expiresAt && Date.parse(bucket.expiresAt) <= previewedAt)) continue
+      const existing = grouped.find((row) => row.source_order_id === bucket.sourceOrderId && row.entitlement_type === entitlementType)
+      if (existing) existing.available_qty += bucket.availableQty
+      else grouped.push({ source_order_id: bucket.sourceOrderId, entitlement_type: entitlementType, available_qty: bucket.availableQty })
+    }
+    return grouped
+  }, [balance, buckets, live, previewedAt, summary])
+  const orderIds = [...new Set(balances.flatMap((row) => row.source_order_id ? [row.source_order_id] : []))]
+  const orderTitles = new Map(orders.map((item) => [item.id, zh ? item.zh : item.en]))
+  const orderId = mode === "order" ? order : null
+  const selectedBalance = balances.find((row) => row.source_order_id === orderId && row.entitlement_type === type)
+  const available = selectedBalance?.available_qty ?? 0
+  const hasOrderScope = mode === "gift" || Boolean(selectedBalance)
+  const delta = Number(quantity)
+  const typeLabel = zh ? ENTITLEMENT_LABELS[type].zh : ENTITLEMENT_LABELS[type].en
+  const validDelta = Number.isInteger(delta) && delta !== 0 && delta >= (mode === "gift" ? 1 : -2147483648) && delta <= 2147483647
+  const insufficient = validDelta && available + delta < 0
+  const canReview = hasOrderScope && validDelta && !insufficient && Boolean(note.trim()) && !loading && !balanceError
+
+  function review(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canReview) return
+    requestId.current ??= crypto.randomUUID()
+    setOpen(true)
+  }
+
+  async function apply() {
+    if (busyRef.current || !requestId.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      const result = await adminGrantOrAdjustEntitlement({
+        userId: client.id,
+        entitlementType: type,
+        orderId,
+        delta,
+        note: note.trim(),
+        requestId: requestId.current,
+      })
+      if (result.ok) {
+        setBalanceRevision((value) => value + 1)
+        requestId.current = null
+        setOpen(false)
+        setQuantity("")
+        setNote("")
+        toast.success(t("客户额度已更新，变动已记入流水。", "Credit balance updated and recorded."))
+      } else if (result.error === "insufficient_entitlement") {
+        setBalanceRevision((value) => value + 1)
+        setOpen(false)
+        toast.error(t("该订单的可用额度不足，请核对余额后再调整。", "This order has insufficient available credits."))
+      } else if (["adjustment_order_not_found", "adjustment_order_not_eligible"].includes(result.error)) {
+        setBalanceRevision((value) => value + 1)
+        setOpen(false)
+        toast.error(t("该订单已无法调整，请重新选择。", "This order can no longer be adjusted. Select another order."))
+      } else {
+        toast.error(t("暂未能确认调账结果，请在此重试。", "The adjustment could not be confirmed. Retry here."))
+      }
+    } catch {
+      toast.error(t("暂未能确认调账结果，请在此重试。", "The adjustment could not be confirmed. Retry here."))
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section aria-labelledby="client-adjustment-title" className="flex flex-col gap-3 rounded-xl border border-border bg-muted/20 p-4">
+      <h3 id="client-adjustment-title" className="text-sm font-semibold">
+        {t("调整客户额度", "Adjust customer credits")}
+      </h3>
+      <form onSubmit={review} className="flex flex-col gap-3">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          aria-label={t("调整方式", "Adjustment method")}
+          value={mode}
+          onValueChange={(value) => {
+            if (value !== "order" && value !== "gift") return
+            setMode(value)
+            setOrder("")
+            setType("presenter")
+            setQuantity("")
+            requestId.current = null
+          }}
+        >
+          <ToggleGroupItem value="gift">{t("赠送额度", "Gift credits")}</ToggleGroupItem>
+          <ToggleGroupItem value="order">{t("按订单调整", "Adjust an order")}</ToggleGroupItem>
+        </ToggleGroup>
+        <FieldGroup className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]">
+          {mode === "order" && (
+            <Field className="sm:col-span-2">
+              <FieldLabel htmlFor="client-adjustment-order">{t("来源订单", "Source order")}</FieldLabel>
+              <Select value={order} onValueChange={(value) => {
+                setOrder(value)
+                const first = balances.find((row) => row.source_order_id === value)
+                if (first) setType(first.entitlement_type)
+                requestId.current = null
+              }} disabled={orderIds.length === 0}>
+                <SelectTrigger id="client-adjustment-order" className="w-full">
+                  <SelectValue placeholder={orderIds.length > 0
+                    ? t("选择要调整的订单", "Select an order")
+                    : t("暂无可调整的视频订单", "No eligible video orders")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {orderIds.map((id) => (
+                      <SelectItem key={id} value={id}>
+                        {id}{orderTitles.get(id) && ` · ${orderTitles.get(id)}`}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          <Field>
+            <FieldLabel htmlFor="client-adjustment-type">{t("视频类型", "Video type")}</FieldLabel>
+            <Select value={type} onValueChange={(value) => {
+              if (value !== "presenter" && value !== "cinematic") return
+              setType(value)
+              requestId.current = null
+            }} disabled={mode === "order" && !order}>
+              <SelectTrigger id="client-adjustment-type" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {VIDEO_CREDIT_TYPES.map((key) => (
+                    <SelectItem key={key} value={key} disabled={mode === "order" && !balances.some((row) => row.source_order_id === order && row.entitlement_type === key)}>
+                      {zh ? ENTITLEMENT_LABELS[key].zh : ENTITLEMENT_LABELS[key].en}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field data-invalid={insufficient || undefined}>
+            <FieldLabel htmlFor="client-adjustment-quantity">{mode === "gift" ? t("赠送数量", "Credits to gift") : t("增减数量", "Credit change")}</FieldLabel>
+            <InputGroup>
+              <InputGroupInput
+                id="client-adjustment-quantity"
+                type="number"
+                step={1}
+                min={mode === "gift" ? 1 : -2147483648}
+                max={2147483647}
+                value={quantity}
+                required
+                aria-invalid={insufficient || undefined}
+                aria-describedby="client-adjustment-balance"
+                placeholder={mode === "gift" ? t("例如 1", "e.g. 1") : t("例如 1 或 -1", "e.g. 1 or -1")}
+                onChange={(event) => {
+                  setQuantity(event.target.value)
+                  requestId.current = null
+                }}
+                className="font-mono"
+              />
+            </InputGroup>
+          </Field>
+          <Field className="sm:col-span-2">
+            <FieldLabel htmlFor="client-adjustment-note">{t("调账原因（必填）", "Reason (required)")}</FieldLabel>
+            <InputGroup>
+              <InputGroupInput
+                id="client-adjustment-note"
+                value={note}
+                required
+                onChange={(event) => {
+                  setNote(event.target.value)
+                  requestId.current = null
+                }}
+              />
+            </InputGroup>
+          </Field>
+        </FieldGroup>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p id="client-adjustment-balance" className="text-sm text-muted-foreground">
+            {balanceError
+              ? t("暂时无法读取额度，请刷新后重试。", "Could not load the balance. Refresh to try again.")
+              : loading
+                ? t("正在读取可用额度…", "Loading available credits…")
+                : hasOrderScope
+                  ? insufficient
+                    ? t(`本订单仅剩 ${available} 条可用额度。`, `This order has only ${available} credits available.`)
+                    : t(`当前可用 ${available} 条`, `${available} credits available`)
+                  : t("请选择订单和视频类型。", "Choose an order and video type.")}
+          </p>
+          <Button ref={reviewButton} type="submit" disabled={!canReview}>
+            {t("核对调账", "Review adjustment")}
+          </Button>
+        </div>
+      </form>
+
+      <AlertDialog open={open} onOpenChange={(next) => { if (!busyRef.current) setOpen(next) }}>
+        <AlertDialogContent className="sm:max-w-[30rem]" onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          reviewButton.current?.focus()
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("确认调整客户额度", "Confirm credit adjustment")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {client.name}{client.email && ` · ${client.email}`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex flex-col gap-1 text-sm break-words">
+            <p>{typeLabel} · <span className="font-mono">{delta > 0 ? `+${delta}` : delta}</span></p>
+            <p>{orderId ? t(`订单 ${orderId}`, `Order ${orderId}`) : t("赠送到客户账户", "Gifted to the customer account")}</p>
+            <p>{t(`可用额度 ${available} → 预计 ${available + delta}`, `Available credits ${available} → estimated ${available + delta}`)}</p>
+            <p className="text-muted-foreground">{note.trim()}</p>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{t("取消", "Cancel")}</AlertDialogCancel>
+            <Button type="button" disabled={busy} onClick={() => void apply()}>
+              {busy && <Spinner data-icon="inline-start" />}
+              {t("确认调账", "Apply adjustment")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </section>
+  )
+}
+
 export function V6AdminClientsDirectory() {
   const { t, href, zh } = usePortal()
-  const { data } = useDemo()
+  const { data, isLiveSupabase, authUser } = useDemo()
   const { can } = useTeamAuth()
   const {
     buckets,
@@ -215,9 +493,8 @@ export function V6AdminClientsDirectory() {
     avatars,
     brandProfiles,
     projects,
-    consents,
-    adminGrantOrAdjustEntitlement,
   } = useV6Studio()
+  const usingLiveData = isLiveSupabase && !authUser?.isDemo
   const prefersReducedMotion = useReducedMotion()
 
   const [query, setQuery] = useState("")
@@ -228,12 +505,6 @@ export function V6AdminClientsDirectory() {
     fileId: string
     label: string
   } | null>(null)
-
-  // Inline manual credit adjustment form state
-  const [adjustType, setAdjustType] = useState<EntitlementType>("presenter")
-  const [adjustDelta, setAdjustDelta] = useState("1")
-  const [adjustNote, setAdjustNote] = useState("")
-  const [adjusting, setAdjusting] = useState(false)
 
   const clients = useMemo<UnifiedClientRecord[]>(() => {
     const byId = new Map<string, UnifiedClientRecord>()
@@ -281,7 +552,7 @@ export function V6AdminClientsDirectory() {
       }
     }
 
-    if (byId.size === 0 && data.account.name) {
+    if (!usingLiveData && byId.size === 0 && data.account.name) {
       byId.set("demo-client", {
         id: "demo-client",
         name: data.account.name,
@@ -294,7 +565,7 @@ export function V6AdminClientsDirectory() {
     return Array.from(byId.values()).sort((a, b) =>
       a.name.localeCompare(b.name)
     )
-  }, [buckets, data.account, data.clients, projects])
+  }, [buckets, data.account, data.clients, projects, usingLiveData])
 
   const filteredClients = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -329,16 +600,14 @@ export function V6AdminClientsDirectory() {
     const clientBrands = brandProfiles.filter(
       (b) => b.userId === activeClient.id
     )
-    const clientConsents = consents
-      .filter((c) => c.userId === activeClient.id)
-      .sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt))
     const clientLedger = ledger
       .filter((l) => l.userId === activeClient.id)
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     const clientOrders = data.orders.filter(
       (o) =>
-        o.client === activeClient.name ||
-        (activeClient.email && o.client === activeClient.email)
+        o.clientId ? o.clientId === activeClient.id : !usingLiveData && (
+          o.client === activeClient.name || (activeClient.email && o.client === activeClient.email)
+        )
     )
     const totalSpend = clientOrders.reduce((sum, o) => sum + o.total, 0)
     const totalVideoCredits =
@@ -348,10 +617,10 @@ export function V6AdminClientsDirectory() {
 
     return {
       summary,
+      clientBuckets,
       clientProjects,
       clientAvatars,
       clientBrands,
-      clientConsents,
       clientLedger,
       clientOrders,
       totalSpend,
@@ -362,52 +631,16 @@ export function V6AdminClientsDirectory() {
     avatars,
     brandProfiles,
     buckets,
-    consents,
     data.orders,
     ledger,
     projects,
+    usingLiveData,
   ])
 
-  async function handleManualAdjust() {
-    if (!activeClient) return
-    const delta = Number.parseInt(adjustDelta, 10)
-    if (!Number.isFinite(delta) || delta === 0) {
-      toast.error(
-        t("请输入非零整数额度变动。", "Please enter a non-zero integer delta.")
-      )
-      return
-    }
-    const cleanNote = adjustNote.trim()
-    if (!cleanNote) {
-      toast.error(
-        t("请填写调整原因以便审计追踪。", "Please provide a reason for audit logging.")
-      )
-      return
-    }
-    setAdjusting(true)
-    try {
-      const ok = await adminGrantOrAdjustEntitlement({
-        userId: activeClient.id,
-        entitlementType: adjustType,
-        delta,
-        note: cleanNote,
-      })
-      if (ok) {
-        toast.success(t("客户额度已更新并写入流水", "Entitlement updated & logged"))
-        setAdjustNote("")
-        setAdjustDelta("1")
-      } else {
-        toast.error(t("额度调整失败，请稍后重试。", "Could not update entitlement."))
-      }
-    } finally {
-      setAdjusting(false)
-    }
-  }
-
   return (
-    <div className="grid items-start gap-5 lg:grid-cols-12">
+    <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,3fr)]">
       {/* Left: Client List */}
-      <Card className="gap-0 overflow-hidden py-0 shadow-xs lg:col-span-4">
+      <Card className="min-w-0 gap-0 overflow-hidden py-0 shadow-xs">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <CardTitle className="shrink-0 text-sm font-semibold">
             {t(
@@ -534,7 +767,7 @@ export function V6AdminClientsDirectory() {
       </Card>
 
       {/* Right: Client V6 Detail Card */}
-      <Card className="shadow-xs lg:col-span-8">
+      <Card className="min-w-0 shadow-xs">
         {activeClient && activeClientData ? (
           <FadeTransition key={activeClient.id}>
             <CardContent className="flex flex-col gap-5 p-4 sm:p-6">
@@ -638,11 +871,8 @@ export function V6AdminClientsDirectory() {
                     )}
                   </TabsTrigger>
                   <TabsTrigger value="compliance">
-                    <ShieldCheck className="size-3.5" aria-hidden="true" />
-                    {t(
-                      `授权与权益 (${activeClientData.clientConsents.length})`,
-                      `Consents & Credits (${activeClientData.clientConsents.length})`
-                    )}
+                    <Layers aria-hidden="true" />
+                    {t("额度管理", "Credits")}
                   </TabsTrigger>
                 </TabsList>
 
@@ -947,170 +1177,20 @@ export function V6AdminClientsDirectory() {
                   </section>
                 </TabsContent>
 
-                {/* Tab 3: Electronic Consents & Entitlement Ledger + Manual Adjust */}
+                {/* Tab 3: Credits & adjustment history */}
                 <TabsContent value="compliance" className="flex flex-col gap-5">
-                  {can("team:manage") && (
-                    <section className="flex flex-col gap-3 rounded-xl border border-border bg-muted/20 p-4">
-                      <div className="flex items-center gap-2">
-                        <CreditCard
-                          className="size-4 text-muted-foreground"
-                          aria-hidden="true"
+                  {can("team:manage") && can("orders:view_all") && (
+                    activeClient.id === selectedClientId && (!usingLiveData || activeClient.id !== "demo-client")
+                      ? <ClientCreditAdjustment
+                          key={activeClient.id}
+                          client={activeClient}
+                          summary={activeClientData.summary}
+                          buckets={activeClientData.clientBuckets}
+                          orders={activeClientData.clientOrders}
+                          live={usingLiveData}
                         />
-                        <h3 className="text-sm font-semibold text-foreground">
-                          {t("手动调整该客户额度（写审计流水）", "Manual Credit Adjustment (Audited)")}
-                        </h3>
-                      </div>
-                      <div className="grid gap-3 sm:grid-cols-12">
-                        <Field className="sm:col-span-4">
-                          <FieldLabel className="text-xs">
-                            {t("权益类型", "Entitlement type")}
-                          </FieldLabel>
-                          <Select
-                            value={adjustType}
-                            onValueChange={(v) =>
-                              setAdjustType(v as EntitlementType)
-                            }
-                          >
-                            <SelectTrigger className="h-9 bg-card text-xs">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectGroup>
-                                {(
-                                  Object.keys(
-                                    ENTITLEMENT_LABELS
-                                  ) as EntitlementType[]
-                                ).map((key) => (
-                                  <SelectItem key={key} value={key}>
-                                    {zh
-                                      ? ENTITLEMENT_LABELS[key].zh
-                                      : ENTITLEMENT_LABELS[key].en}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            </SelectContent>
-                          </Select>
-                        </Field>
-                        <Field className="sm:col-span-2">
-                          <FieldLabel className="text-xs">
-                            {t("增减条数", "Delta")}
-                          </FieldLabel>
-                          <InputGroup className="h-9 bg-card">
-                            <InputGroupInput
-                              type="number"
-                              value={adjustDelta}
-                              onChange={(e) => setAdjustDelta(e.target.value)}
-                              className="font-mono text-xs tabular-nums"
-                            />
-                          </InputGroup>
-                        </Field>
-                        <Field className="sm:col-span-6">
-                          <FieldLabel className="text-xs">
-                            {t("审计备注", "Audit reason")}
-                          </FieldLabel>
-                          <div className="flex gap-2">
-                            <InputGroup className="h-9 flex-1 bg-card">
-                              <InputGroupInput
-                                value={adjustNote}
-                                onChange={(e) => setAdjustNote(e.target.value)}
-                                placeholder={t(
-                                  "例如：线下转单补偿 1 条",
-                                  "e.g. Offline invoice grant"
-                                )}
-                                className="text-xs"
-                              />
-                            </InputGroup>
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={adjusting}
-                              onClick={() => void handleManualAdjust()}
-                            >
-                              <Plus data-icon="inline-start" aria-hidden="true" />
-                              {t("提交", "Apply")}
-                            </Button>
-                          </div>
-                        </Field>
-                      </div>
-                    </section>
+                      : <p className="text-sm text-muted-foreground">{t("请从列表选中要调账的客户。", "Select a customer from the list to adjust their credits.")}</p>
                   )}
-
-                  <section className="flex flex-col gap-2.5">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {t("电子授权与合规签署记录", "Electronic Consent Records")}
-                    </h3>
-                    {activeClientData.clientConsents.length > 0 ? (
-                      <div className="overflow-x-auto rounded-xl border border-border">
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>{t("授权项", "Consent")}</TableHead>
-                              <TableHead>{t("签署人", "Signer")}</TableHead>
-                              <TableHead>{t("条款版本", "Version")}</TableHead>
-                              <TableHead>{t("签署时间", "Timestamp")}</TableHead>
-                              <TableHead className="text-right">
-                                {t("状态", "Status")}
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {activeClientData.clientConsents.map((record) => {
-                              const label = CONSENT_LABELS[record.consentType]
-                              return (
-                                <TableRow key={record.id}>
-                                  <TableCell className="text-xs font-medium">
-                                    {label
-                                      ? zh
-                                        ? label.zh
-                                        : label.en
-                                      : record.consentType}
-                                  </TableCell>
-                                  <TableCell className="text-xs text-muted-foreground">
-                                    {record.signerName || activeClient.name}
-                                  </TableCell>
-                                  <TableCell className="font-mono text-xs text-muted-foreground">
-                                    {record.termsVersion}
-                                  </TableCell>
-                                  <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                                    {formatDateTime(record.acceptedAt, zh)}
-                                  </TableCell>
-                                  <TableCell className="text-right">
-                                    <Badge
-                                      variant={
-                                        record.accepted && !record.revokedAt
-                                          ? "outline"
-                                          : "secondary"
-                                      }
-                                      className={cn(
-                                        "text-[0.6875rem]",
-                                        record.accepted &&
-                                          !record.revokedAt &&
-                                          "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                      )}
-                                    >
-                                      <CheckCircle2
-                                        className="size-3"
-                                        aria-hidden="true"
-                                      />
-                                      {record.revokedAt
-                                        ? t("已撤回", "Revoked")
-                                        : record.accepted
-                                          ? t("已授权", "Accepted")
-                                          : t("未勾选", "Declined")}
-                                    </Badge>
-                                  </TableCell>
-                                </TableRow>
-                              )
-                            })}
-                          </TableBody>
-                        </Table>
-                      </div>
-                    ) : (
-                      <p className="rounded-xl border border-dashed px-4 py-5 text-center text-xs text-muted-foreground">
-                        {t("暂无电子授权签署记录", "No consent records yet")}
-                      </p>
-                    )}
-                  </section>
 
                   <section className="flex flex-col gap-2.5">
                     <h3 className="text-sm font-semibold text-foreground">
@@ -1123,7 +1203,7 @@ export function V6AdminClientsDirectory() {
                             <TableRow>
                               <TableHead>{t("时间", "Time")}</TableHead>
                               <TableHead>{t("权益类型", "Type")}</TableHead>
-                              <TableHead>{t("事件", "Event")}</TableHead>
+                              <TableHead>{t("操作", "Activity")}</TableHead>
                               <TableHead>{t("说明", "Note")}</TableHead>
                               <TableHead className="text-right">
                                 {t("变动", "Delta")}
@@ -1141,11 +1221,12 @@ export function V6AdminClientsDirectory() {
                                     ? ENTITLEMENT_LABELS[entry.entitlementType].zh
                                     : ENTITLEMENT_LABELS[entry.entitlementType].en}
                                 </TableCell>
-                                <TableCell className="font-mono text-xs text-muted-foreground">
-                                  {entry.eventType}
+                                <TableCell className="text-xs text-muted-foreground">
+                                  {LEDGER_EVENT_LABELS[entry.eventType]?.[zh ? "zh" : "en"] ?? "—"}
                                 </TableCell>
-                                <TableCell className="max-w-[220px] truncate text-xs text-muted-foreground">
+                                <TableCell className="max-w-[26rem] min-w-36 whitespace-normal wrap-anywhere text-xs text-muted-foreground">
                                   {entry.note || "—"}
+                                  {entry.sourceOrderId && <div className="mt-1 font-mono">{entry.sourceOrderId}</div>}
                                 </TableCell>
                                 <TableCell
                                   className={cn(

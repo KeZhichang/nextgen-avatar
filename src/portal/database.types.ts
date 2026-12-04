@@ -521,6 +521,14 @@ export interface Database {
       }
     }
     Functions: {
+      get_client_video_credit_balances: {
+        Args: { p_user_id: string }
+        Returns: {
+          source_order_id: string | null
+          entitlement_type: "presenter" | "cinematic"
+          available_qty: number
+        }[]
+      }
       current_team_member_id: {
         Args: Record<PropertyKey, never>
         Returns: string | null
