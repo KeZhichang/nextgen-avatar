@@ -40,6 +40,7 @@ import {
 import { useDemo, usePortal } from "./demo"
 import { BrandMark, LanguageSwitch } from "./layout"
 import { V6_ACADEMY_PRESETS } from "./v6-academy"
+import { consumeScriptHandoff } from "./script-handoff"
 import { computeExtraRuntimeBlocks } from "./v6-entitlements"
 import {
   StepAboutYou,
@@ -202,17 +203,27 @@ function V6CreateWizardBody({
       }
 
       if (!loaded) {
+        const handoff = consumeScriptHandoff()
         const matchedTopic = initialTopicId
           ? V6_ACADEMY_PRESETS.find((tp) => tp.id === initialTopicId)
           : undefined
+        const preferredEntitlement =
+          handoff?.style === "cinematic" &&
+          entitlementSummary.cinematic.available > 0
+            ? "cinematic"
+            : handoff?.style === "presenter" &&
+                entitlementSummary.presenter.available > 0
+              ? "presenter"
+              : null
         const defaultEntitlement: "presenter" | "cinematic" | "trial" =
-          entitlementSummary.presenter.available > 0
+          preferredEntitlement ??
+          (entitlementSummary.presenter.available > 0
             ? "presenter"
             : entitlementSummary.cinematic.available > 0
               ? "cinematic"
               : entitlementSummary.trial.available > 0
                 ? "trial"
-                : "presenter"
+                : "presenter")
         const defaultStyle: "presenter" | "cinematic" =
           defaultEntitlement === "cinematic" ? "cinematic" : "presenter"
 
@@ -250,11 +261,13 @@ function V6CreateWizardBody({
           videoStyle: defaultStyle,
           usesExistingAvatar,
           avatarProfileId: usesExistingAvatar ? (activeAvatar?.id ?? null) : null,
-          title: matchedTopic
-            ? zh
-              ? matchedTopic.titleZh
-              : matchedTopic.titleEn
-            : "",
+          title: handoff?.title
+            ? handoff.title
+            : matchedTopic
+              ? zh
+                ? matchedTopic.titleZh
+                : matchedTopic.titleEn
+              : "",
           aboutSnapshot: {
             fullName:
               latestAboutSource?.aboutSnapshot.fullName ||
@@ -290,17 +303,32 @@ function V6CreateWizardBody({
                     latestMediaSource.rawMaterials.appearancePreferences || "",
                 }
               : undefined,
-          contentSpec: matchedTopic
+          contentSpec: handoff
             ? {
                 ...createDefaultContentSpec(),
-                entryMode: "find_topic",
-                scriptOption: "professional",
-                topicId: matchedTopic.id,
-                topicTitle: zh ? matchedTopic.titleZh : matchedTopic.titleEn,
-                ideaBrief: zh ? matchedTopic.outlineZh : matchedTopic.outlineEn,
-                aspectRatio: matchedTopic.aspectRatio,
+                entryMode: "own_script",
+                scriptOption: "supplied",
+                scriptText: handoff.scriptText,
+                topicId: handoff.topicId ?? handoff.planItemId,
+                topicTitle: handoff.title,
+                spokenLanguage:
+                  handoff.language === "zh"
+                    ? "zh-CN"
+                    : handoff.language === "es"
+                      ? "es"
+                      : "en",
               }
-            : createDefaultContentSpec(),
+            : matchedTopic
+              ? {
+                  ...createDefaultContentSpec(),
+                  entryMode: "find_topic",
+                  scriptOption: "professional",
+                  topicId: matchedTopic.id,
+                  topicTitle: zh ? matchedTopic.titleZh : matchedTopic.titleEn,
+                  ideaBrief: zh ? matchedTopic.outlineZh : matchedTopic.outlineEn,
+                  aspectRatio: matchedTopic.aspectRatio,
+                }
+              : createDefaultContentSpec(),
           brandingSpec: createDefaultBrandingSpec(defaultBrandProfile),
         })
 

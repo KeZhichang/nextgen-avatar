@@ -214,17 +214,37 @@ export function ClientConsoleShell() {
 
   const isHub =
     pathname.includes("/order-chat") || pathname.includes("/video-review")
+  const isPlanner = pathname.includes("/content-planner")
+  const isAcademy = pathname.includes("/academy")
   const workspaceTab =
     query.get("tab") === "billing"
       ? "billing"
       : query.get("tab") === "profile"
         ? "profile"
         : "overview"
-  const activeNav = isHub ? "hub" : workspaceTab
+  const activeNav = isHub
+    ? "hub"
+    : isPlanner
+      ? "planner"
+      : isAcademy
+        ? "academy"
+        : workspaceTab
 
-  const transitionKey = isHub ? "client-hub" : `workspace:${workspaceTab}`
+  const transitionKey = isHub
+    ? "client-hub"
+    : isPlanner
+      ? "content-planner"
+      : isAcademy
+        ? "academy"
+        : `workspace:${workspaceTab}`
 
   const heading: ReactNode = (() => {
+    if (isPlanner) {
+      return <h1>{t("AI 内容策划", "AI Content Planner")}</h1>
+    }
+    if (isAcademy) {
+      return <h1>{t("短视频学院", "Content Academy")}</h1>
+    }
     if (isHub) {
       if (contextProject) {
         return (
@@ -266,6 +286,20 @@ export function ClientConsoleShell() {
           morph: clientNavMorphIcons.overview,
           active: activeNav === "overview",
           to: href("workspace"),
+        },
+        {
+          id: "planner",
+          label: t("AI 内容策划", "AI Content Planner"),
+          morph: clientNavMorphIcons.planner,
+          active: activeNav === "planner",
+          to: href("content-planner"),
+        },
+        {
+          id: "academy",
+          label: t("短视频学院", "Content Academy"),
+          morph: clientNavMorphIcons.academy,
+          active: activeNav === "academy",
+          to: href("academy"),
         },
         {
           id: "hub",

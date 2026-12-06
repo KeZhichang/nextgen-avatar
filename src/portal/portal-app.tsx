@@ -60,6 +60,11 @@ const V6ContentAcademyPage = lazy(() =>
     default: V6ContentAcademyPage,
   }))
 )
+const V6ContentPlannerPage = lazy(() =>
+  import("./v6-content-planner").then(({ V6ContentPlannerPage }) => ({
+    default: V6ContentPlannerPage,
+  }))
+)
 const ClientOrderHubRoute = lazy(() =>
   import("./production").then(({ ClientOrderHubRoute }) => ({
     default: ClientOrderHubRoute,
@@ -404,6 +409,7 @@ export function PortalApp() {
                   <Route path="create" element={<V6CreateWizardPage />} />
                   <Route element={<ClientConsoleShell />}>
                     <Route path="workspace" element={<WorkspacePage />} />
+                    <Route path="content-planner" element={<V6ContentPlannerPage />} />
                     <Route path="academy" element={<V6ContentAcademyPage />} />
                     <Route path="order-chat" element={<ClientOrderHubRoute />} />
                     <Route

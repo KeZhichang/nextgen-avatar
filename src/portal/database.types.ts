@@ -26,6 +26,59 @@ export interface Database {
         Update: { video_url?: string; storage_path?: string | null }
         Relationships: []
       }
+      planner_business_profiles: {
+        Row: {
+          id: string
+          user_id: string
+          role_label: string
+          website_url: string
+          description: string
+          services: unknown
+          audiences: unknown
+          goals: unknown
+          tone: string
+          market: string
+          language: string
+          brand_notes: string
+          website_evidence: unknown
+          confirmed_at: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          role_label?: string
+          website_url?: string
+          description?: string
+          services?: unknown
+          audiences?: unknown
+          goals?: unknown
+          tone?: string
+          market?: string
+          language?: string
+          brand_notes?: string
+          website_evidence?: unknown
+          confirmed_at?: string | null
+          updated_at?: string
+        }
+        Update: {
+          role_label?: string
+          website_url?: string
+          description?: string
+          services?: unknown
+          audiences?: unknown
+          goals?: unknown
+          tone?: string
+          market?: string
+          language?: string
+          brand_notes?: string
+          website_evidence?: unknown
+          confirmed_at?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           id: string

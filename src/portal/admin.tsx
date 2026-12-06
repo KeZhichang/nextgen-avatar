@@ -100,6 +100,7 @@ import { EditableOrderTitle } from "./production"
 import { TeamConsoleLayout, type TeamNavKey } from "./team-console"
 import { V6AdminClientsDirectory } from "./v6-admin-clients"
 import { VideoStylePreviewSettings } from "./video-style-preview-settings"
+import { AdminAiSettingsView } from "./admin-ai-settings"
 
 const clientDirectoryMeta: Record<
   string,
@@ -1522,7 +1523,7 @@ export function AdminOrdersPage() {
   )
 }
 
-type SettingsTabId = "pricing" | "quote" | "clients" | "previews"
+type SettingsTabId = "pricing" | "quote" | "clients" | "previews" | "ai-models"
 
 export function AdminSettingsPage() {
   const { t, href } = usePortal()
@@ -1553,9 +1554,10 @@ export function AdminSettingsPage() {
 
   const allowedTabs = allTabs.filter((item) => can(item.permission))
   const requestedTab = query.get("tab") as SettingsTabId | null
-  const activeTab = requestedTab === "previews"
-    ? (member?.roleId === "admin" ? "previews" : undefined)
-    : allowedTabs.find((item) => item.id === requestedTab)?.id ?? allowedTabs[0]?.id
+  const activeTab =
+    requestedTab === "previews" || requestedTab === "ai-models"
+      ? (member?.roleId === "admin" ? requestedTab : undefined)
+      : allowedTabs.find((item) => item.id === requestedTab)?.id ?? allowedTabs[0]?.id
 
   if (!activeTab) {
     return (
@@ -1590,9 +1592,12 @@ export function AdminSettingsPage() {
     )
   }
 
-  const heading = activeTab === "previews"
-    ? t("演示视频", "Demo videos")
-    : allowedTabs.find((item) => item.id === activeTab)?.label
+  const heading =
+    activeTab === "previews"
+      ? t("演示视频", "Demo videos")
+      : activeTab === "ai-models"
+        ? t("AI 模型配置", "AI model settings")
+        : allowedTabs.find((item) => item.id === activeTab)?.label
 
   return (
     <TeamConsoleLayout
@@ -1614,6 +1619,7 @@ export function AdminSettingsPage() {
           <V6AdminClientsDirectory />
         )}
         {activeTab === "previews" && <VideoStylePreviewSettings />}
+        {activeTab === "ai-models" && <AdminAiSettingsView />}
       </main>
     </TeamConsoleLayout>
   )
