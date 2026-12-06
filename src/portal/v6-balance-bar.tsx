@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react"
 import {
   AlertCircle,
   ArrowRight,
+  Compass,
   Download,
   Film,
   Inbox,
@@ -239,15 +240,28 @@ export function V6DashboardHome() {
               )}
             </p>
           </div>
-          <Button
-            size="lg"
-            variant="secondary"
-            className="w-fit shrink-0 bg-white px-4 font-semibold text-[#181818] shadow-xs hover:bg-white/90"
-            onClick={() => openWizardModal()}
-          >
-            <Plus data-icon="inline-start" aria-hidden="true" />
-            {t("新建视频", "New Video")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Button
+              size="lg"
+              variant="outline"
+              asChild
+              className="w-fit shrink-0 border-white/25 bg-white/10 px-4 text-white hover:bg-white/20 hover:text-white"
+            >
+              <Link to={href("content-planner")}>
+                <Compass data-icon="inline-start" aria-hidden="true" />
+                {t("AI 内容策划", "AI Content Planner")}
+              </Link>
+            </Button>
+            <Button
+              size="lg"
+              variant="secondary"
+              className="w-fit shrink-0 bg-white px-4 font-semibold text-[#181818] shadow-xs hover:bg-white/90"
+              onClick={() => openWizardModal()}
+            >
+              <Plus data-icon="inline-start" aria-hidden="true" />
+              {t("新建视频", "New Video")}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

@@ -143,7 +143,7 @@ import {
 } from "./workbench-layout"
 
 export type TeamNavKey =
-  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions" | "previews"
+  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions" | "previews" | "ai-models"
 
 export function RequireTeamAuth() {
   const { isAuthenticated, authLoading } = useTeamAuth()
@@ -178,6 +178,7 @@ function resolveActiveNav(pathname: string, tab: string | null): TeamNavKey {
     if (tab === "quote") return "quote"
     if (tab === "clients") return "clients"
     if (tab === "previews") return "previews"
+    if (tab === "ai-models") return "ai-models"
     return "pricing"
   }
   return "orders"
@@ -244,6 +245,8 @@ function TeamConsoleShell() {
         return <h1>{t("权限与成员", "Roles & access")}</h1>
       case "previews":
         return <h1>{t("演示视频", "Demo videos")}</h1>
+      case "ai-models":
+        return <h1>{t("AI 模型配置", "AI model settings")}</h1>
       default:
         return (
           <h1>
@@ -334,6 +337,13 @@ function TeamConsoleShell() {
       morph: teamNavMorphIcons.previews,
       active: activeNav === "previews",
       to: href("admin-settings", { tab: "previews" }),
+    })
+    systemItems.push({
+      id: "ai-models",
+      label: t("AI 模型配置", "AI models"),
+      morph: teamNavMorphIcons["ai-models"],
+      active: activeNav === "ai-models",
+      to: href("admin-settings", { tab: "ai-models" }),
     })
   }
 

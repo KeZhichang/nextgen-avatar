@@ -63,18 +63,19 @@ export const navMorphSpring: MorphOptions = { stiffness: 210, damping: 18 }
 export const statusMorphSpring: MorphOptions = { stiffness: 190, damping: 20 }
 
 export const clientNavMorphIcons: Record<
-  "overview" | "hub" | "academy" | "billing" | "profile",
+  "overview" | "planner" | "academy" | "hub" | "billing" | "profile",
   MorphIconPair
 > = {
   overview: { idle: House, active: LayoutGrid },
-  hub: { idle: Film, active: Clapperboard },
+  planner: { idle: Lightbulb, active: ClipboardCheck },
   academy: { idle: BookOpen, active: GraduationCap },
+  hub: { idle: Film, active: Clapperboard },
   billing: { idle: CreditCard, active: ReceiptText },
   profile: { idle: UserRound, active: IdCard },
 }
 
 export const teamNavMorphIcons: Record<
-  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions" | "previews",
+  "orders" | "production" | "pricing" | "quote" | "clients" | "permissions" | "previews" | "ai-models",
   MorphIconPair
 > = {
   orders: { idle: Inbox, active: ClipboardCheck },
@@ -84,6 +85,7 @@ export const teamNavMorphIcons: Record<
   clients: { idle: Users, active: ContactRound },
   permissions: { idle: Lock, active: ShieldCheck },
   previews: { idle: Video, active: CirclePlay },
+  "ai-models": { idle: SlidersHorizontal, active: Layers },
 }
 
 export const notificationBellMorphIcons = {
