@@ -86,7 +86,11 @@ import {
   v6CheckToggleMorphIcons,
   v6CopyMorphIcons,
 } from "./morph-icons"
-import { clearScriptHandoff, saveScriptHandoff } from "./script-handoff"
+import { saveScriptHandoff, clearScriptHandoff } from "./script-handoff"
+import {
+  DEFAULT_PLANNER_PACING,
+  type PlannerPacingConfig,
+} from "./skill-package-parser"
 import { V6CreateWizardDialog } from "./v6-create"
 import { useV6Studio } from "./v6-store"
 
@@ -197,14 +201,38 @@ function storageKeys(accountKey: string) {
   }
 }
 
-function estimateSeconds(text: string, lang: PlannerLang) {
+function readLocalPacing(): PlannerPacingConfig {
+  try {
+    const raw = localStorage.getItem("nextgen_planner_ai_settings_v1")
+    if (!raw) return DEFAULT_PLANNER_PACING
+    const parsed = JSON.parse(raw) as { pacing?: Partial<PlannerPacingConfig> }
+    return { ...DEFAULT_PLANNER_PACING, ...parsed.pacing }
+  } catch {
+    return DEFAULT_PLANNER_PACING
+  }
+}
+
+function estimateSeconds(
+  text: string,
+  lang: PlannerLang,
+  pacing: PlannerPacingConfig = DEFAULT_PLANNER_PACING
+) {
   const clean = text.trim()
   if (!clean) return 0
+  const pauseFactor = 0.91
   if (lang === "zh-CN") {
-    return Math.max(15, Math.round(clean.replace(/\s+/g, "").length / 3.8))
+    const midCpm = (pacing.zhCpmMin + pacing.zhCpmMax) / 2
+    const effectiveCps = Math.max(1.5, (midCpm / 60) * pauseFactor)
+    return Math.max(
+      15,
+      Math.round(clean.replace(/\s+/g, "").length / effectiveCps)
+    )
   }
+  const midEnWpm = (pacing.enWpmMin + pacing.enWpmMax) / 2
+  const targetWpm = lang === "es" ? midEnWpm * 0.92 : midEnWpm
+  const effectiveWps = Math.max(1.2, (targetWpm / 60) * pauseFactor)
   const words = clean.split(/\s+/).filter(Boolean).length
-  return Math.max(15, Math.round((words / 145) * 60))
+  return Math.max(15, Math.round(words / effectiveWps))
 }
 
 function parseList(raw: string): string[] {
@@ -566,6 +594,8 @@ export function V6ContentPlannerPage() {
   const [reviewItemId, setReviewItemId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
+  const [pacingConfig, setPacingConfig] =
+    useState<PlannerPacingConfig>(readLocalPacing)
 
   const activePlan = useMemo(
     () => plans.find((p) => p.id === activePlanId) ?? plans[0] ?? null,
@@ -665,6 +695,36 @@ export function V6ContentPlannerPage() {
       cancelled = true
     }
   }, [isLiveSupabase, authUser?.id])
+
+  // Sync admin-configured speaking pace for accurate duration preview
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const token = isLiveSupabase ? await getAccessToken() : null
+        const res = await fetch("/api/content-planner", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ action: "get_config" }),
+        })
+        if (!res.ok || cancelled) return
+        const payload = (await res.json()) as {
+          config?: { pacing?: Partial<PlannerPacingConfig> }
+        }
+        if (!cancelled && payload.config?.pacing) {
+          setPacingConfig({ ...DEFAULT_PLANNER_PACING, ...payload.config.pacing })
+        }
+      } catch {
+        // Keep local fallback pacing
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [isLiveSupabase])
 
   const profileReady = Boolean(
     profile.confirmedAt && (profile.roleLabel.trim() || profile.description.trim())
@@ -1917,7 +1977,8 @@ export function V6ContentPlannerPage() {
 
                       const estSec = estimateSeconds(
                         item.scriptText,
-                        activePlan.language
+                        activePlan.language,
+                        pacingConfig
                       )
                       const isReplacing = replacingId === item.id
 
@@ -2356,7 +2417,7 @@ export function V6ContentPlannerPage() {
                     {reviewItem.pillar}
                   </Badge>
                   <Badge variant="outline" className="font-mono text-xs tabular-nums">
-                    ~{estimateSeconds(reviewItem.scriptText, activePlan.language)}s
+                    ~{estimateSeconds(reviewItem.scriptText, activePlan.language, pacingConfig)}s
                   </Badge>
                 </div>
                 <SheetTitle className="text-base font-semibold leading-snug">

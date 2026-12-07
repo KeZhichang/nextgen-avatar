@@ -1,6 +1,11 @@
 import dns from "node:dns/promises"
 import net from "node:net"
 
+import {
+  DEFAULT_PLANNER_PACING,
+  type PlannerPacingConfig,
+} from "./planner-skill.js"
+
 export type PlannerAiProviderId =
   | "zhixin"
   | "gemini"
@@ -15,6 +20,7 @@ export type PlannerAiConfig = {
   fastModel: string
   enabled: boolean
   allowWebsiteFetch: boolean
+  pacing: PlannerPacingConfig
   updatedBy?: string | null
   updatedAt?: string | null
 }
@@ -26,6 +32,7 @@ export const DEFAULT_PLANNER_AI_CONFIG: PlannerAiConfig = {
   fastModel: "deepseek-v4.1-flash",
   enabled: true,
   allowWebsiteFetch: true,
+  pacing: { ...DEFAULT_PLANNER_PACING },
 }
 
 export function resolveProviderApiKey(

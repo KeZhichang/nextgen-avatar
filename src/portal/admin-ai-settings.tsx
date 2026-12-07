@@ -1,11 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import {
   CheckCircle2,
   Cpu,
   Globe,
   RefreshCw,
+  RotateCcw,
   Save,
   SlidersHorizontal,
+  Upload,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -22,6 +24,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Field,
   FieldDescription,
@@ -48,7 +51,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { Textarea } from "@/components/ui/textarea"
 import { useDemo, usePortal } from "./demo"
+import {
+  DEFAULT_PLANNER_PACING,
+  composeSkillPrompt,
+  estimateTextTokens,
+  formatTokenEstimate,
+  parseUploadedSkillFile,
+  type PlannerPacingConfig,
+  type PlannerSkillConfig,
+} from "./skill-package-parser"
 
 export type PlannerAiProviderId =
   | "zhixin"
@@ -64,6 +77,7 @@ export type PlannerAiSettingsState = {
   fastModel: string
   enabled: boolean
   allowWebsiteFetch: boolean
+  pacing: PlannerPacingConfig
   updatedBy?: string | null
   updatedAt?: string | null
 }
@@ -82,6 +96,7 @@ type UsageLogRow = {
 }
 
 const LOCAL_CONFIG_KEY = "nextgen_planner_ai_settings_v1"
+const LOCAL_SKILL_KEY = "nextgen_planner_skill_config_v1"
 
 const PROVIDER_PRESETS: Record<
   PlannerAiProviderId,
@@ -153,15 +168,45 @@ const DEFAULT_STATE: PlannerAiSettingsState = {
   fastModel: "deepseek-v4.1-flash",
   enabled: true,
   allowWebsiteFetch: true,
+  pacing: { ...DEFAULT_PLANNER_PACING },
+}
+
+const DEFAULT_SKILL_STATE: PlannerSkillConfig = {
+  enabled: true,
+  applyToRewrite: false,
+  name: "ai-content-planner-v3",
+  sourceType: "builtin",
+  files: [],
+  activePrompt: "",
 }
 
 function readLocalConfig(): PlannerAiSettingsState {
   try {
     const raw = localStorage.getItem(LOCAL_CONFIG_KEY)
     if (!raw) return DEFAULT_STATE
-    return { ...DEFAULT_STATE, ...(JSON.parse(raw) as Partial<PlannerAiSettingsState>) }
+    const parsed = JSON.parse(raw) as Partial<PlannerAiSettingsState>
+    return {
+      ...DEFAULT_STATE,
+      ...parsed,
+      pacing: { ...DEFAULT_PLANNER_PACING, ...parsed.pacing },
+    }
   } catch {
     return DEFAULT_STATE
+  }
+}
+
+function readLocalSkill(): PlannerSkillConfig {
+  try {
+    const raw = localStorage.getItem(LOCAL_SKILL_KEY)
+    if (!raw) return DEFAULT_SKILL_STATE
+    const parsed = JSON.parse(raw) as Partial<PlannerSkillConfig>
+    return {
+      ...DEFAULT_SKILL_STATE,
+      ...parsed,
+      files: Array.isArray(parsed.files) ? parsed.files : [],
+    }
+  } catch {
+    return DEFAULT_SKILL_STATE
   }
 }
 
@@ -177,6 +222,9 @@ export function AdminAiSettingsView() {
   const { isLiveSupabase } = useDemo()
 
   const [config, setConfig] = useState<PlannerAiSettingsState>(readLocalConfig)
+  const [skill, setSkill] = useState<PlannerSkillConfig>(readLocalSkill)
+  const [defaultSkillPrompt, setDefaultSkillPrompt] = useState("")
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [keyAvailability, setKeyAvailability] = useState<
     Record<PlannerAiProviderId, boolean>
   >({
@@ -210,10 +258,28 @@ export function AdminAiSettingsView() {
       if (!res.ok) return
       const payload = (await res.json()) as {
         config?: PlannerAiSettingsState
+        skill?: PlannerSkillConfig
+        defaultSkillPrompt?: string
         keyAvailability?: Record<PlannerAiProviderId, boolean>
         recentUsage?: UsageLogRow[]
       }
-      if (payload.config) setConfig(payload.config)
+      if (payload.config) {
+        setConfig({
+          ...DEFAULT_STATE,
+          ...payload.config,
+          pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
+        })
+      }
+      if (payload.skill) {
+        setSkill({
+          ...DEFAULT_SKILL_STATE,
+          ...payload.skill,
+          files: Array.isArray(payload.skill.files) ? payload.skill.files : [],
+        })
+      }
+      if (typeof payload.defaultSkillPrompt === "string") {
+        setDefaultSkillPrompt(payload.defaultSkillPrompt)
+      }
       if (payload.keyAvailability) setKeyAvailability(payload.keyAvailability)
       if (Array.isArray(payload.recentUsage)) setRecentUsage(payload.recentUsage)
     } catch {
@@ -239,11 +305,29 @@ export function AdminAiSettingsView() {
         if (!res.ok || cancelled) return
         const payload = (await res.json()) as {
           config?: PlannerAiSettingsState
+          skill?: PlannerSkillConfig
+          defaultSkillPrompt?: string
           keyAvailability?: Record<PlannerAiProviderId, boolean>
           recentUsage?: UsageLogRow[]
         }
         if (cancelled) return
-        if (payload.config) setConfig(payload.config)
+        if (payload.config) {
+          setConfig({
+            ...DEFAULT_STATE,
+            ...payload.config,
+            pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
+          })
+        }
+        if (payload.skill) {
+          setSkill({
+            ...DEFAULT_SKILL_STATE,
+            ...payload.skill,
+            files: Array.isArray(payload.skill.files) ? payload.skill.files : [],
+          })
+        }
+        if (typeof payload.defaultSkillPrompt === "string") {
+          setDefaultSkillPrompt(payload.defaultSkillPrompt)
+        }
         if (payload.keyAvailability) setKeyAvailability(payload.keyAvailability)
         if (Array.isArray(payload.recentUsage)) setRecentUsage(payload.recentUsage)
       } catch {
@@ -283,6 +367,7 @@ export function AdminAiSettingsView() {
     setSaving(true)
     try {
       localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(config))
+      localStorage.setItem(LOCAL_SKILL_KEY, JSON.stringify(skill))
       const token = isLiveSupabase ? await getAccessToken() : null
       const res = await fetch("/api/content-planner", {
         method: "POST",
@@ -293,25 +378,132 @@ export function AdminAiSettingsView() {
         body: JSON.stringify({
           action: "save_config",
           ...config,
+          skill,
         }),
       })
       const data = (await res.json()) as {
         config?: PlannerAiSettingsState
+        skill?: PlannerSkillConfig
         keyAvailability?: Record<PlannerAiProviderId, boolean>
+        skillStorageWarning?: string
         message?: string
       }
       if (!res.ok) {
         toast.error(data.message || t("保存失败", "Failed to save"))
         return
       }
-      if (data.config) setConfig(data.config)
+      if (data.config) {
+        setConfig({
+          ...DEFAULT_STATE,
+          ...data.config,
+          pacing: { ...DEFAULT_PLANNER_PACING, ...data.config.pacing },
+        })
+      }
+      if (data.skill) {
+        setSkill({
+          ...DEFAULT_SKILL_STATE,
+          ...data.skill,
+          files: Array.isArray(data.skill.files) ? data.skill.files : [],
+        })
+      }
       if (data.keyAvailability) setKeyAvailability(data.keyAvailability)
-      toast.success(t("AI 模型配置已保存", "AI model settings saved"))
+      toast.success(t("AI 模型与约束配置已保存", "AI & Skill settings saved"))
+      if (data.skillStorageWarning) {
+        toast.warning(
+          t(
+            "模型路由已保存，但数据库尚未执行 Skill 迁移脚本，当前约束仅在服务内存中生效。",
+            "Model settings saved, but the Skill DB migration is not yet applied."
+          )
+        )
+      }
     } catch {
       toast.error(t("保存失败，请检查网络", "Save failed. Check connection."))
     } finally {
       setSaving(false)
     }
+  }
+
+  async function handleSkillUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    try {
+      const parsed = await parseUploadedSkillFile(file)
+      setSkill((prev) => ({
+        ...prev,
+        enabled: true,
+        name: parsed.name,
+        sourceType: parsed.sourceType,
+        files: parsed.files,
+        activePrompt: parsed.activePrompt,
+      }))
+      toast.success(
+        t(
+          `已解析 ${parsed.name}（点击「保存配置」后生效）`,
+          `Loaded ${parsed.name} — save settings to apply`
+        )
+      )
+    } catch (err) {
+      const code = err instanceof Error ? err.message : ""
+      if (code === "no_valid_markdown_in_zip") {
+        toast.error(
+          t(
+            "压缩包内未找到有效的 .md / .txt 规则文件",
+            "No valid .md or .txt rule files found in archive"
+          )
+        )
+      } else if (code === "empty_skill_file") {
+        toast.error(t("上传的文件内容为空", "Uploaded file is empty"))
+      } else {
+        toast.error(
+          t(
+            "仅支持上传 .md、.txt 或 .zip 格式的 Skill 文件",
+            "Only .md, .txt, or .zip Skill packages are supported"
+          )
+        )
+      }
+    }
+  }
+
+  function handleToggleSkillFile(path: string, checked: boolean) {
+    setSkill((prev) => {
+      const nextFiles = prev.files.map((f) =>
+        f.path === path ? { ...f, selected: checked } : f
+      )
+      return {
+        ...prev,
+        files: nextFiles,
+        activePrompt: composeSkillPrompt(nextFiles),
+      }
+    })
+  }
+
+  function handleResetDefaultSkill() {
+    setSkill((prev) => ({
+      ...prev,
+      name: "ai-content-planner-v3",
+      sourceType: "builtin",
+      files: [],
+      activePrompt: defaultSkillPrompt || prev.activePrompt,
+    }))
+    toast.success(
+      t(
+        "已恢复内置精炼约束（点击「保存配置」后生效）",
+        "Restored built-in V3 constraints — save to apply"
+      )
+    )
+  }
+
+  function updatePacingField(key: keyof PlannerPacingConfig, raw: string) {
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) return
+    setConfig((prev) => ({
+      ...prev,
+      pacing: {
+        ...prev.pacing,
+        [key]: Math.round(parsed),
+      },
+    }))
   }
 
   async function handleTestConnection() {
@@ -533,6 +725,192 @@ export function AdminAiSettingsView() {
                 }
                 aria-label={t("启用 AI 内容策划", "Enable AI Content Planner")}
               />
+            </div>
+
+            <Separator />
+
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold text-foreground">
+                  {t("口播节奏与 Skill 约束", "Pacing & Skill constraints")}
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">
+                    {t("启用 Skill", "Enable Skill")}
+                  </span>
+                  <Switch
+                    checked={skill.enabled}
+                    onCheckedChange={(checked) =>
+                      setSkill((prev) => ({ ...prev, enabled: checked }))
+                    }
+                    aria-label={t("启用 Skill 约束", "Enable Skill constraints")}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-3">
+                <Field>
+                  <FieldLabel htmlFor="pacing-duration">
+                    {t("默认时长 (秒)", "Default duration (s)")}
+                  </FieldLabel>
+                  <Input
+                    id="pacing-duration"
+                    type="number"
+                    min={15}
+                    max={120}
+                    value={config.pacing.defaultDurationSec}
+                    onChange={(e) =>
+                      updatePacingField("defaultDurationSec", e.target.value)
+                    }
+                    className="font-mono text-sm tabular-nums"
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="pacing-en-min">
+                    {t("英文语速 (WPM)", "English pace (WPM)")}
+                  </FieldLabel>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="pacing-en-min"
+                      type="number"
+                      min={100}
+                      max={260}
+                      value={config.pacing.enWpmMin}
+                      onChange={(e) => updatePacingField("enWpmMin", e.target.value)}
+                      className="font-mono text-sm tabular-nums"
+                      aria-label={t("英文最低语速", "English min WPM")}
+                    />
+                    <span className="text-xs text-muted-foreground">–</span>
+                    <Input
+                      id="pacing-en-max"
+                      type="number"
+                      min={110}
+                      max={280}
+                      value={config.pacing.enWpmMax}
+                      onChange={(e) => updatePacingField("enWpmMax", e.target.value)}
+                      className="font-mono text-sm tabular-nums"
+                      aria-label={t("英文最高语速", "English max WPM")}
+                    />
+                  </div>
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="pacing-zh-min">
+                    {t("中文语速 (字/分)", "Chinese pace (CPM)")}
+                  </FieldLabel>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="pacing-zh-min"
+                      type="number"
+                      min={150}
+                      max={420}
+                      value={config.pacing.zhCpmMin}
+                      onChange={(e) => updatePacingField("zhCpmMin", e.target.value)}
+                      className="font-mono text-sm tabular-nums"
+                      aria-label={t("中文最低语速", "Chinese min CPM")}
+                    />
+                    <span className="text-xs text-muted-foreground">–</span>
+                    <Input
+                      id="pacing-zh-max"
+                      type="number"
+                      min={160}
+                      max={460}
+                      value={config.pacing.zhCpmMax}
+                      onChange={(e) => updatePacingField("zhCpmMax", e.target.value)}
+                      className="font-mono text-sm tabular-nums"
+                      aria-label={t("中文最高语速", "Chinese max CPM")}
+                    />
+                  </div>
+                </Field>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {skill.name} · ~{formatTokenEstimate(estimateTextTokens(skill.activePrompt))} tokens
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".md,.txt,.zip"
+                    className="hidden"
+                    onChange={(e) => void handleSkillUpload(e)}
+                  />
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload data-icon="inline-start" aria-hidden="true" />
+                    {t("上传 Skill", "Upload Skill")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={handleResetDefaultSkill}
+                  >
+                    <RotateCcw data-icon="inline-start" aria-hidden="true" />
+                    {t("恢复默认", "Reset")}
+                  </Button>
+                </div>
+              </div>
+
+              {skill.files.length > 1 && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-muted/20 px-3 py-2">
+                  {skill.files.map((item) => (
+                    <label
+                      key={item.path}
+                      className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
+                    >
+                      <Checkbox
+                        checked={item.selected}
+                        onCheckedChange={(checked) =>
+                          handleToggleSkillFile(item.path, Boolean(checked))
+                        }
+                      />
+                      <span className="font-mono">{item.path}</span>
+                      <span className="font-mono text-muted-foreground tabular-nums">
+                        ~{formatTokenEstimate(item.estimatedTokens)}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+
+              <Textarea
+                value={skill.activePrompt}
+                onChange={(e) =>
+                  setSkill((prev) => ({ ...prev, activePrompt: e.target.value }))
+                }
+                rows={8}
+                placeholder={t(
+                  "上传 .md / .txt / .zip 或直接编辑内容约束规则...",
+                  "Upload .md / .txt / .zip or edit content constraints..."
+                )}
+                className="min-h-[160px] max-h-[300px] font-mono text-xs leading-relaxed"
+              />
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-muted-foreground">
+                  {t(
+                    "一键改稿同步应用完整 Skill",
+                    "Also apply full Skill on script rewrites"
+                  )}
+                </span>
+                <Switch
+                  checked={skill.applyToRewrite}
+                  onCheckedChange={(checked) =>
+                    setSkill((prev) => ({ ...prev, applyToRewrite: checked }))
+                  }
+                  aria-label={t(
+                    "一键改稿同步应用完整 Skill",
+                    "Apply full Skill on rewrites"
+                  )}
+                />
+              </div>
             </div>
 
             {testResult && (

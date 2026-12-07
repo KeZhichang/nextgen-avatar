@@ -14,6 +14,17 @@ import {
   type PlannerAiConfig,
   type PlannerAiProviderId,
 } from "../_lib/planner-ai.js"
+import {
+  BUILTIN_PLANNER_SKILL_PROMPT,
+  DEFAULT_PLANNER_PACING,
+  DEFAULT_PLANNER_SKILL_CONFIG,
+  buildPlanSystemPrompt,
+  buildRewriteSystemPrompt,
+  sanitizePacingConfig,
+  sanitizeSkillConfig,
+  type PlannerPacingConfig,
+  type PlannerSkillConfig,
+} from "../_lib/planner-skill.js"
 
 function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.statusCode = status
@@ -99,13 +110,135 @@ function normalizePlanItem(item: RawPlanItem) {
   }
 }
 
+function escapeControlCharsInJsonStrings(raw: string): string {
+  let out = ""
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (escaped) {
+      out += ch
+      escaped = false
+      continue
+    }
+    if (ch === "\\" && inString) {
+      out += ch
+      escaped = true
+      continue
+    }
+    if (ch === '"') {
+      inString = !inString
+      out += ch
+      continue
+    }
+    if (inString) {
+      if (ch === "\n") {
+        out += "\\n"
+        continue
+      }
+      if (ch === "\r") {
+        continue
+      }
+      if (ch === "\t") {
+        out += "\\t"
+        continue
+      }
+    }
+    out += ch
+  }
+  return out
+}
+
+function extractBalancedJsonObjects(buffer: string): {
+  objects: string[]
+  remainder: string
+} {
+  const objects: string[] = []
+  let inString = false
+  let escaped = false
+  let depth = 0
+  let startIdx = -1
+  let lastConsumedEnd = 0
+
+  for (let i = 0; i < buffer.length; i += 1) {
+    const ch = buffer[i]
+    if (depth === 0) {
+      if (ch === "{") {
+        depth = 1
+        startIdx = i
+        inString = false
+        escaped = false
+      }
+      continue
+    }
+
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === "\\" && inString) {
+      escaped = true
+      continue
+    }
+    if (ch === '"') {
+      inString = !inString
+      continue
+    }
+    if (!inString) {
+      if (ch === "{") {
+        depth += 1
+      } else if (ch === "}") {
+        depth -= 1
+        if (depth === 0 && startIdx !== -1) {
+          objects.push(buffer.slice(startIdx, i + 1))
+          lastConsumedEnd = i + 1
+          startIdx = -1
+        }
+      }
+    }
+  }
+
+  return {
+    objects,
+    remainder:
+      depth > 0 && startIdx !== -1
+        ? buffer.slice(startIdx)
+        : buffer.slice(lastConsumedEnd),
+  }
+}
+
+function parsePlanJsonCandidate(rawObj: string): RawPlanItem[] {
+  const tryParse = (txt: string): unknown => {
+    try {
+      return JSON.parse(txt)
+    } catch {
+      return null
+    }
+  }
+  const parsed = (tryParse(rawObj) ??
+    tryParse(escapeControlCharsInJsonStrings(rawObj))) as
+    | (RawPlanItem & { items?: RawPlanItem[] })
+    | null
+  if (!parsed || typeof parsed !== "object") return []
+  if (Array.isArray(parsed.items)) {
+    return parsed.items.filter(
+      (item): item is RawPlanItem =>
+        Boolean(item && (item.title || item.scriptText))
+    )
+  }
+  if (parsed.title || parsed.scriptText) {
+    return [parsed]
+  }
+  return []
+}
+
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     total += buf.length
-    if (total > 256_000) {
+    if (total > 1_024_000) {
       throw new Error("payload_too_large")
     }
     chunks.push(buf)
@@ -125,7 +258,11 @@ function getAdminSupabase(
   })
 }
 
-let inMemoryConfig: PlannerAiConfig = { ...DEFAULT_PLANNER_AI_CONFIG }
+let inMemoryConfig: PlannerAiConfig = {
+  ...DEFAULT_PLANNER_AI_CONFIG,
+  pacing: { ...DEFAULT_PLANNER_PACING },
+}
+let inMemorySkill: PlannerSkillConfig = { ...DEFAULT_PLANNER_SKILL_CONFIG }
 
 async function getBearerUser(
   req: IncomingMessage,
@@ -154,34 +291,114 @@ async function getBearerUser(
   return { id: data.user.id, email, isAdmin }
 }
 
-async function loadAiConfig(admin: SupabaseClient | null): Promise<PlannerAiConfig> {
-  if (!admin) return { ...inMemoryConfig }
-  const { data, error } = await admin
-    .from("planner_ai_settings")
-    .select("*")
-    .eq("id", "default")
-    .maybeSingle()
-  if (error || !data) return { ...DEFAULT_PLANNER_AI_CONFIG }
-
-  const row = data as Record<string, unknown>
-  const provider = (["zhixin", "gemini", "openai", "deepseek", "custom"].includes(
-    String(row.provider)
-  )
-    ? String(row.provider)
-    : "zhixin") as PlannerAiProviderId
-
-  return {
-    provider,
-    baseUrl: String(row.base_url || DEFAULT_PLANNER_AI_CONFIG.baseUrl),
-    defaultModel: String(
-      row.default_model || DEFAULT_PLANNER_AI_CONFIG.defaultModel
-    ),
-    fastModel: String(row.fast_model || DEFAULT_PLANNER_AI_CONFIG.fastModel),
-    enabled: row.enabled !== false,
-    allowWebsiteFetch: row.allow_website_fetch !== false,
-    updatedBy: typeof row.updated_by === "string" ? row.updated_by : null,
-    updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+async function loadSettingsAndSkill(admin: SupabaseClient | null): Promise<{
+  config: PlannerAiConfig
+  skill: PlannerSkillConfig
+}> {
+  if (!admin) {
+    return {
+      config: { ...inMemoryConfig, pacing: { ...inMemoryConfig.pacing } },
+      skill: { ...inMemorySkill, files: [...inMemorySkill.files] },
+    }
   }
+
+  const [settingsRes, skillRes] = await Promise.all([
+    admin
+      .from("planner_ai_settings")
+      .select("*")
+      .eq("id", "default")
+      .maybeSingle(),
+    admin
+      .from("planner_skill_configs")
+      .select("*")
+      .eq("id", "default")
+      .maybeSingle(),
+  ])
+
+  let config: PlannerAiConfig = {
+    ...DEFAULT_PLANNER_AI_CONFIG,
+    pacing: { ...DEFAULT_PLANNER_PACING },
+  }
+  let skillEnabled = DEFAULT_PLANNER_SKILL_CONFIG.enabled
+  let applyToRewrite = DEFAULT_PLANNER_SKILL_CONFIG.applyToRewrite
+
+  if (!settingsRes.error && settingsRes.data) {
+    const row = settingsRes.data as Record<string, unknown>
+    const provider = (["zhixin", "gemini", "openai", "deepseek", "custom"].includes(
+      String(row.provider)
+    )
+      ? String(row.provider)
+      : "zhixin") as PlannerAiProviderId
+
+    config = {
+      provider,
+      baseUrl: String(row.base_url || DEFAULT_PLANNER_AI_CONFIG.baseUrl),
+      defaultModel: String(
+        row.default_model || DEFAULT_PLANNER_AI_CONFIG.defaultModel
+      ),
+      fastModel: String(row.fast_model || DEFAULT_PLANNER_AI_CONFIG.fastModel),
+      enabled: row.enabled !== false,
+      allowWebsiteFetch: row.allow_website_fetch !== false,
+      pacing: sanitizePacingConfig({
+        defaultDurationSec:
+          typeof row.default_duration_sec === "number"
+            ? row.default_duration_sec
+            : undefined,
+        enWpmMin: typeof row.en_wpm_min === "number" ? row.en_wpm_min : undefined,
+        enWpmMax: typeof row.en_wpm_max === "number" ? row.en_wpm_max : undefined,
+        zhCpmMin: typeof row.zh_cpm_min === "number" ? row.zh_cpm_min : undefined,
+        zhCpmMax: typeof row.zh_cpm_max === "number" ? row.zh_cpm_max : undefined,
+      }),
+      updatedBy: typeof row.updated_by === "string" ? row.updated_by : null,
+      updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+    }
+    if (typeof row.skill_enabled === "boolean") {
+      skillEnabled = row.skill_enabled
+    }
+    if (typeof row.apply_skill_to_rewrite === "boolean") {
+      applyToRewrite = row.apply_skill_to_rewrite
+    }
+  }
+
+  let skill: PlannerSkillConfig = {
+    ...DEFAULT_PLANNER_SKILL_CONFIG,
+    enabled: skillEnabled,
+    applyToRewrite,
+  }
+
+  if (!skillRes.error && skillRes.data) {
+    const sRow = skillRes.data as Record<string, unknown>
+    skill = sanitizeSkillConfig(
+      {
+        enabled: skillEnabled,
+        applyToRewrite,
+        name: typeof sRow.name === "string" ? sRow.name : undefined,
+        sourceType:
+          sRow.source_type === "markdown" ||
+          sRow.source_type === "zip" ||
+          sRow.source_type === "builtin"
+            ? sRow.source_type
+            : undefined,
+        files: Array.isArray(sRow.files)
+          ? (sRow.files as PlannerSkillConfig["files"])
+          : undefined,
+        activePrompt:
+          typeof sRow.active_prompt === "string" && sRow.active_prompt.trim()
+            ? sRow.active_prompt
+            : undefined,
+        updatedBy: typeof sRow.updated_by === "string" ? sRow.updated_by : null,
+        updatedAt: typeof sRow.updated_at === "string" ? sRow.updated_at : null,
+      },
+      skill
+    )
+  }
+
+  return { config, skill }
+}
+
+async function loadAiConfig(admin: SupabaseClient | null): Promise<PlannerAiConfig> {
+  const { config } = await loadSettingsAndSkill(admin)
+  return config
 }
 
 async function logUsage(
@@ -252,7 +469,8 @@ export async function handleContentPlannerRequest(
   const keyAvailability = getProviderKeyAvailability(env)
 
   if (action === "get_config") {
-    const config = await loadAiConfig(admin)
+    const { config, skill } = await loadSettingsAndSkill(admin)
+    const canManageAdmin = !admin || Boolean(user?.isAdmin)
     let recentUsage: unknown[] = []
     if (admin && user?.isAdmin) {
       const { data } = await admin
@@ -267,6 +485,12 @@ export async function handleContentPlannerRequest(
       keyAvailability,
       activeProviderConfigured: keyAvailability[config.provider],
       recentUsage,
+      ...(canManageAdmin
+        ? {
+            skill,
+            defaultSkillPrompt: BUILTIN_PLANNER_SKILL_PROMPT,
+          }
+        : {}),
     })
   }
 
@@ -290,6 +514,12 @@ export async function handleContentPlannerRequest(
         message: "HTTPS Base URL and default model are required.",
       })
     }
+
+    const pacing = sanitizePacingConfig(
+      (body.pacing as Partial<PlannerPacingConfig> | undefined) ?? undefined
+    )
+    const nowIso = new Date().toISOString()
+    const updatedBy = user?.email || "admin"
     const nextConfig: PlannerAiConfig = {
       provider,
       baseUrl,
@@ -297,14 +527,31 @@ export async function handleContentPlannerRequest(
       fastModel: fastModel || defaultModel,
       enabled: body.enabled !== false,
       allowWebsiteFetch: body.allowWebsiteFetch !== false,
-      updatedBy: user?.email || "admin",
-      updatedAt: new Date().toISOString(),
+      pacing,
+      updatedBy,
+      updatedAt: nowIso,
     }
 
-    inMemoryConfig = { ...nextConfig }
+    const currentBundle = await loadSettingsAndSkill(admin)
+    const nextSkill: PlannerSkillConfig =
+      body.skill && typeof body.skill === "object"
+        ? sanitizeSkillConfig(
+            {
+              ...(body.skill as Partial<PlannerSkillConfig>),
+              updatedBy,
+              updatedAt: nowIso,
+            },
+            currentBundle.skill
+          )
+        : currentBundle.skill
+
+    inMemoryConfig = { ...nextConfig, pacing: { ...nextConfig.pacing } }
+    inMemorySkill = { ...nextSkill, files: [...nextSkill.files] }
+
+    let skillStorageWarning: string | undefined
 
     if (admin) {
-      const { error } = await admin.from("planner_ai_settings").upsert({
+      const baseSettingsPayload = {
         id: "default",
         provider: nextConfig.provider,
         base_url: nextConfig.baseUrl,
@@ -314,19 +561,54 @@ export async function handleContentPlannerRequest(
         allow_website_fetch: nextConfig.allowWebsiteFetch,
         updated_by: nextConfig.updatedBy,
         updated_at: nextConfig.updatedAt,
+      }
+
+      const fullSettingsRes = await admin.from("planner_ai_settings").upsert({
+        ...baseSettingsPayload,
+        default_duration_sec: nextConfig.pacing.defaultDurationSec,
+        en_wpm_min: nextConfig.pacing.enWpmMin,
+        en_wpm_max: nextConfig.pacing.enWpmMax,
+        zh_cpm_min: nextConfig.pacing.zhCpmMin,
+        zh_cpm_max: nextConfig.pacing.zhCpmMax,
+        skill_enabled: nextSkill.enabled,
+        apply_skill_to_rewrite: nextSkill.applyToRewrite,
       })
-      if (error) {
-        return sendJson(res, 500, {
-          code: "db_save_failed",
-          message: error.message,
+
+      if (fullSettingsRes.error) {
+        const legacyRes = await admin
+          .from("planner_ai_settings")
+          .upsert(baseSettingsPayload)
+        if (legacyRes.error) {
+          return sendJson(res, 500, {
+            code: "db_save_failed",
+            message: legacyRes.error.message,
+          })
+        }
+        skillStorageWarning = fullSettingsRes.error.message
+      }
+
+      if (body.skill && typeof body.skill === "object") {
+        const skillRes = await admin.from("planner_skill_configs").upsert({
+          id: "default",
+          name: nextSkill.name,
+          source_type: nextSkill.sourceType,
+          files: nextSkill.files,
+          active_prompt: nextSkill.activePrompt,
+          updated_by: nextSkill.updatedBy,
+          updated_at: nextSkill.updatedAt,
         })
+        if (skillRes.error) {
+          skillStorageWarning = skillRes.error.message
+        }
       }
     }
 
     return sendJson(res, 200, {
       config: nextConfig,
+      skill: nextSkill,
       keyAvailability,
       activeProviderConfigured: keyAvailability[nextConfig.provider],
+      ...(skillStorageWarning ? { skillStorageWarning } : {}),
     })
   }
 
@@ -408,7 +690,7 @@ export async function handleContentPlannerRequest(
     })
   }
 
-  const config = await loadAiConfig(admin)
+  const { config, skill } = await loadSettingsAndSkill(admin)
   if (!config.enabled) {
     return sendJson(res, 503, {
       code: "planner_disabled",
@@ -526,62 +808,85 @@ export async function handleContentPlannerRequest(
       : []
     const wantStream = body.stream === true
 
-    const userPromptContent = [
-      languageInstruction(language),
-      `Generate exactly ${count} video item(s).`,
-      `Role / Profession: ${String(profile.roleLabel || "Business professional")}`,
-      `Business Description: ${String(profile.description || "")}`,
-      `Services: ${Array.isArray(profile.services) ? profile.services.join(", ") : ""}`,
-      `Ideal Customers: ${Array.isArray(profile.audiences) ? profile.audiences.join(", ") : ""}`,
-      `Marketing Goals: ${Array.isArray(profile.goals) ? profile.goals.join(", ") : "Build trust & educate audience"}`,
-      `Tone: ${String(profile.tone || "conversational")}`,
-      profile.market ? `Market / Area: ${String(profile.market)}` : "",
-      profile.brandNotes ? `Brand Notes / Boundaries: ${String(profile.brandNotes)}` : "",
-      focusNote ? `This Period Focus / Update: ${focusNote}` : "",
-      avoidTitles.length
-        ? `Do NOT repeat these existing/previous topics: ${avoidTitles.join(" | ")}`
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n")
+    const buildPlanUserPrompt = (
+      targetCount: number,
+      blockedTitles: string[],
+      isStream: boolean
+    ) =>
+      [
+        languageInstruction(language),
+        `Generate EXACTLY ${targetCount} distinct video item(s). You MUST produce all ${targetCount} item(s).`,
+        isStream
+          ? `Output EXACTLY ${targetCount} NDJSON line(s)—do NOT stop early.`
+          : "",
+        `Role / Profession: ${String(profile.roleLabel || "Business professional")}`,
+        `Business Description: ${String(profile.description || "")}`,
+        `Services: ${Array.isArray(profile.services) ? profile.services.join(", ") : ""}`,
+        `Ideal Customers: ${Array.isArray(profile.audiences) ? profile.audiences.join(", ") : ""}`,
+        `Marketing Goals: ${Array.isArray(profile.goals) ? profile.goals.join(", ") : "Build trust & educate audience"}`,
+        `Tone: ${String(profile.tone || "conversational")}`,
+        profile.market ? `Market / Area: ${String(profile.market)}` : "",
+        profile.brandNotes ? `Brand Notes / Boundaries: ${String(profile.brandNotes)}` : "",
+        focusNote ? `This Period Focus / Update: ${focusNote}` : "",
+        blockedTitles.length
+          ? `Do NOT repeat these existing/previous topics: ${blockedTitles.join(" | ")}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
 
-    const commonRules =
-      "You are an expert short-video content strategist and spoken-script writer for NextGen Avatar. Generate practical, evergreen, business-specific short-video topics and complete ready-to-read spoken scripts (~45-65 seconds each). Rules: 1) Spoken script must contain ONLY what the presenter says aloud—no stage directions, camera cues, or [brackets]. 2) Never invent fake client results, unverified statistics, or guaranteed outcomes. 3) Keep topics diverse across customer questions, comparisons, process explanations, and misconceptions. 4) claimNotes must ONLY list specific numbers, policy claims, or client case details in the script that the user needs to verify—return an empty array [] if none exist; NEVER write meta notes about what was omitted."
+    const streamSystemPrompt = buildPlanSystemPrompt("ndjson", config.pacing, skill)
+    const jsonSystemPrompt = buildPlanSystemPrompt("json", config.pacing, skill)
+    const planMaxTokens =
+      count * Math.max(1100, Math.round(config.pacing.defaultDurationSec * 24)) + 800
 
     if (wantStream) {
       initSse(res)
-      let ndjsonBuffer = ""
+      let streamBuffer = ""
       let emittedCount = 0
+      const emittedTitles: string[] = []
       let lastPreviewAt = 0
       let lastPreviewKey = ""
+      let totalInputTokens = 0
+      let totalOutputTokens = 0
+      let totalLatencyMs = 0
 
-      const tryFlushCompleteLines = () => {
-        let newlineIdx = ndjsonBuffer.indexOf("\n")
-        while (newlineIdx !== -1) {
-          const line = ndjsonBuffer.slice(0, newlineIdx).trim()
-          ndjsonBuffer = ndjsonBuffer.slice(newlineIdx + 1)
-          if (
-            line &&
-            !line.startsWith("```") &&
-            line.startsWith("{") &&
-            line.endsWith("}") &&
-            emittedCount < count
-          ) {
-            try {
-              const parsedItem = JSON.parse(line) as RawPlanItem
-              if (parsedItem && (parsedItem.title || parsedItem.scriptText)) {
-                const normalized = normalizePlanItem(parsedItem)
-                writeSseEvent(res, "item", {
-                  index: emittedCount,
-                  item: normalized,
-                })
-                emittedCount += 1
-              }
-            } catch {
-              // Skip unparseable line
+      const flushCompletedObjects = () => {
+        const { objects, remainder } = extractBalancedJsonObjects(streamBuffer)
+        streamBuffer = remainder
+        for (const rawObj of objects) {
+          if (emittedCount >= count) break
+          const candidates = parsePlanJsonCandidate(rawObj)
+          for (const parsedItem of candidates) {
+            if (emittedCount >= count) break
+            const normalized = normalizePlanItem(parsedItem)
+            writeSseEvent(res, "item", {
+              index: emittedCount,
+              item: normalized,
+            })
+            emittedTitles.push(normalized.title)
+            emittedCount += 1
+          }
+        }
+      }
+
+      const emitDeltaPreview = () => {
+        const now = Date.now()
+        if (emittedCount < count && now - lastPreviewAt >= 45) {
+          const preview = extractInProgressPreview(streamBuffer)
+          if (preview.title || preview.angle || preview.scriptPreview) {
+            const previewKey = `${emittedCount}|${preview.title}|${preview.angle}|${preview.scriptPreview}`
+            if (previewKey !== lastPreviewKey) {
+              lastPreviewKey = previewKey
+              lastPreviewAt = now
+              writeSseEvent(res, "preview", {
+                index: emittedCount,
+                title: preview.title,
+                angle: preview.angle,
+                scriptPreview: preview.scriptPreview,
+              })
             }
           }
-          newlineIdx = ndjsonBuffer.indexOf("\n")
         }
       }
 
@@ -591,60 +896,95 @@ export async function handleContentPlannerRequest(
           apiKey: key,
           model: config.defaultModel,
           temperature: 0.7,
-          maxTokens: count * 750 + 600,
+          maxTokens: planMaxTokens,
           messages: [
             {
               role: "system",
-              content: `${commonRules} Output strictly in NDJSON format: output exactly ${count} lines, where each line is one single-line JSON object with keys "title", "angle", "pillar", "whySelected", "suggestedStyle" ("presenter" | "cinematic"), "scriptText", "claimNotes" (string[]). Do NOT wrap in an array, do NOT use markdown code fences.`,
+              content: streamSystemPrompt,
             },
             {
               role: "user",
-              content: userPromptContent,
+              content: buildPlanUserPrompt(count, avoidTitles, true),
             },
           ],
           onDelta: (chunk) => {
-            ndjsonBuffer += chunk
-            tryFlushCompleteLines()
-            const now = Date.now()
-            if (emittedCount < count && now - lastPreviewAt >= 45) {
-              const preview = extractInProgressPreview(ndjsonBuffer)
-              if (preview.title || preview.angle || preview.scriptPreview) {
-                const previewKey = `${emittedCount}|${preview.title}|${preview.angle}|${preview.scriptPreview}`
-                if (previewKey !== lastPreviewKey) {
-                  lastPreviewKey = previewKey
-                  lastPreviewAt = now
-                  writeSseEvent(res, "preview", {
-                    index: emittedCount,
-                    title: preview.title,
-                    angle: preview.angle,
-                    scriptPreview: preview.scriptPreview,
-                  })
-                }
-              }
-            }
+            streamBuffer += chunk
+            flushCompletedObjects()
+            emitDeltaPreview()
           },
         })
 
-        // Flush final trailing line if model omitted trailing newline
-        if (ndjsonBuffer.trim()) {
-          ndjsonBuffer += "\n"
-          tryFlushCompleteLines()
-        }
+        totalInputTokens += completion.inputTokens
+        totalOutputTokens += completion.outputTokens
+        totalLatencyMs += completion.latencyMs
+        let lastModel = completion.model
 
-        // Fallback if model returned single JSON object instead of NDJSON
-        if (emittedCount === 0) {
+        flushCompletedObjects()
+
+        // Fallback if model returned single JSON object instead of top-level NDJSON lines
+        if (emittedCount === 0 && completion.content.trim()) {
           const fallbackParsed = extractJsonObject<{ items?: RawPlanItem[] }>(
-            completion.content
+            escapeControlCharsInJsonStrings(completion.content)
           )
           const fallbackItems = Array.isArray(fallbackParsed.items)
             ? fallbackParsed.items.slice(0, count)
             : []
           for (const rawItem of fallbackItems) {
+            if (emittedCount >= count) break
+            const normalized = normalizePlanItem(rawItem)
             writeSseEvent(res, "item", {
               index: emittedCount,
-              item: normalizePlanItem(rawItem),
+              item: normalized,
             })
+            emittedTitles.push(normalized.title)
             emittedCount += 1
+          }
+        }
+
+        // Top up seamlessly on the same SSE stream if the model returned fewer items than requested
+        if (action === "generate_plan" && emittedCount > 0 && emittedCount < count) {
+          const missingCount = count - emittedCount
+          streamBuffer = ""
+          lastPreviewAt = 0
+          lastPreviewKey = ""
+          try {
+            const topUpCompletion = await streamOpenAiCompatibleChat({
+              baseUrl: config.baseUrl,
+              apiKey: key,
+              model: config.defaultModel,
+              temperature: 0.7,
+              timeoutMs: 30_000,
+              maxTokens:
+                missingCount *
+                  Math.max(1100, Math.round(config.pacing.defaultDurationSec * 24)) +
+                600,
+              messages: [
+                {
+                  role: "system",
+                  content: streamSystemPrompt,
+                },
+                {
+                  role: "user",
+                  content: buildPlanUserPrompt(
+                    missingCount,
+                    [...avoidTitles, ...emittedTitles].slice(0, 26),
+                    true
+                  ),
+                },
+              ],
+              onDelta: (chunk) => {
+                streamBuffer += chunk
+                flushCompletedObjects()
+                emitDeltaPreview()
+              },
+            })
+            totalInputTokens += topUpCompletion.inputTokens
+            totalOutputTokens += topUpCompletion.outputTokens
+            totalLatencyMs += topUpCompletion.latencyMs
+            lastModel = topUpCompletion.model
+            flushCompletedObjects()
+          } catch {
+            // Preserve already delivered items if top-up fails or times out
           }
         }
 
@@ -652,10 +992,10 @@ export async function handleContentPlannerRequest(
           userId: user?.id,
           action,
           provider: config.provider,
-          model: completion.model,
-          inputTokens: completion.inputTokens,
-          outputTokens: completion.outputTokens,
-          latencyMs: completion.latencyMs,
+          model: lastModel,
+          inputTokens: totalInputTokens,
+          outputTokens: totalOutputTokens,
+          latencyMs: totalLatencyMs,
           status: "ok",
         })
 
@@ -664,10 +1004,10 @@ export async function handleContentPlannerRequest(
         } else {
           writeSseEvent(res, "done", {
             total: emittedCount,
-            model: completion.model,
+            model: lastModel,
             usage: {
-              inputTokens: completion.inputTokens,
-              outputTokens: completion.outputTokens,
+              inputTokens: totalInputTokens,
+              outputTokens: totalOutputTokens,
             },
           })
         }
@@ -699,37 +1039,87 @@ export async function handleContentPlannerRequest(
         model: config.defaultModel,
         expectJson: true,
         temperature: 0.7,
-        maxTokens: count * 750 + 600,
+        maxTokens: planMaxTokens,
         messages: [
           {
             role: "system",
-            content: `${commonRules} Return valid JSON ONLY with shape: { "items": [ { "title": string, "angle": string, "pillar": string, "whySelected": string, "suggestedStyle": "presenter" | "cinematic", "scriptText": string, "claimNotes": string[] } ] }.`,
+            content: jsonSystemPrompt,
           },
           {
             role: "user",
-            content: userPromptContent,
+            content: buildPlanUserPrompt(count, avoidTitles, false),
           },
         ],
       })
 
-      await logUsage(admin, {
-        userId: user?.id,
-        action,
-        provider: config.provider,
-        model: completion.model,
-        inputTokens: completion.inputTokens,
-        outputTokens: completion.outputTokens,
-        latencyMs: completion.latencyMs,
-        status: "ok",
-      })
+      let totalInputTokens = completion.inputTokens
+      let totalOutputTokens = completion.outputTokens
+      let totalLatencyMs = completion.latencyMs
+      let lastModel = completion.model
 
       const parsed = extractJsonObject<{ items?: RawPlanItem[] }>(
         completion.content
       )
 
-      const items = (Array.isArray(parsed.items) ? parsed.items : [])
+      let items = (Array.isArray(parsed.items) ? parsed.items : [])
         .slice(0, count)
         .map(normalizePlanItem)
+
+      if (action === "generate_plan" && items.length > 0 && items.length < count) {
+        const missingCount = count - items.length
+        try {
+          const topUp = await runOpenAiCompatibleChat({
+            baseUrl: config.baseUrl,
+            apiKey: key,
+            model: config.defaultModel,
+            expectJson: true,
+            temperature: 0.7,
+            timeoutMs: 30_000,
+            maxTokens:
+              missingCount *
+                Math.max(1100, Math.round(config.pacing.defaultDurationSec * 24)) +
+              600,
+            messages: [
+              {
+                role: "system",
+                content: jsonSystemPrompt,
+              },
+              {
+                role: "user",
+                content: buildPlanUserPrompt(
+                  missingCount,
+                  [...avoidTitles, ...items.map((it) => it.title)].slice(0, 26),
+                  false
+                ),
+              },
+            ],
+          })
+          totalInputTokens += topUp.inputTokens
+          totalOutputTokens += topUp.outputTokens
+          totalLatencyMs += topUp.latencyMs
+          lastModel = topUp.model
+          const topUpParsed = extractJsonObject<{ items?: RawPlanItem[] }>(
+            topUp.content
+          )
+          const extraItems = (Array.isArray(topUpParsed.items) ? topUpParsed.items : [])
+            .slice(0, missingCount)
+            .map(normalizePlanItem)
+          items = [...items, ...extraItems].slice(0, count)
+        } catch {
+          // Preserve initial items if top-up fails
+        }
+      }
+
+      await logUsage(admin, {
+        userId: user?.id,
+        action,
+        provider: config.provider,
+        model: lastModel,
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        latencyMs: totalLatencyMs,
+        status: "ok",
+      })
 
       if (!items.length) {
         throw new Error("empty_plan_items")
@@ -737,10 +1127,10 @@ export async function handleContentPlannerRequest(
 
       return sendJson(res, 200, {
         items,
-        model: completion.model,
+        model: lastModel,
         usage: {
-          inputTokens: completion.inputTokens,
-          outputTokens: completion.outputTokens,
+          inputTokens: totalInputTokens,
+          outputTokens: totalOutputTokens,
         },
       })
     } catch (err) {
@@ -775,6 +1165,11 @@ export async function handleContentPlannerRequest(
       })
     }
 
+    const rewriteMaxTokens = Math.max(
+      1200,
+      Math.round(config.pacing.defaultDurationSec * 22) + 400
+    )
+
     if (body.stream === true) {
       initSse(res)
       try {
@@ -783,12 +1178,11 @@ export async function handleContentPlannerRequest(
           apiKey: key,
           model: config.fastModel || config.defaultModel,
           temperature: 0.5,
-          maxTokens: 1200,
+          maxTokens: rewriteMaxTokens,
           messages: [
             {
               role: "system",
-              content:
-                "You revise a short-video spoken script based on the user's editing instruction. Keep all verified facts intact, never invent claims or numbers, and output ONLY the revised spoken script text—no JSON, no markdown, no title, no camera notes or stage directions.",
+              content: buildRewriteSystemPrompt("stream", config.pacing, skill),
             },
             {
               role: "user",
@@ -846,12 +1240,11 @@ export async function handleContentPlannerRequest(
         model: config.fastModel || config.defaultModel,
         expectJson: true,
         temperature: 0.5,
-        maxTokens: 1200,
+        maxTokens: rewriteMaxTokens,
         messages: [
           {
             role: "system",
-            content:
-              "You revise a short-video spoken script based on the user's editing instruction. Keep all verified facts intact, never invent claims or numbers, and output ONLY spoken words (no camera notes or stage directions). Return valid JSON only: { \"scriptText\": string, \"summary\": string }.",
+            content: buildRewriteSystemPrompt("json", config.pacing, skill),
           },
           {
             role: "user",
