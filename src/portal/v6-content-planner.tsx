@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react"
-import { Link, useNavigate } from "react-router"
+import { Link } from "react-router"
+import { AnimatedMarkdown } from "flowtoken"
+import "flowtoken/dist/styles.css"
+import { useReducedMotion } from "motion/react"
+import { useStickToBottom } from "use-stick-to-bottom"
 import {
   ArrowRight,
-  BookOpen,
-  Check,
-  CheckCircle2,
   Clock,
   Compass,
-  Copy,
   FilePenLine,
   FileText,
   Globe,
@@ -81,9 +81,13 @@ import { useDemo, usePortal } from "./demo"
 import {
   AppMorphIcon,
   statusMorphSpring,
+  v6BalancePoolMorphIcons,
+  v6CheckToggleMorphIcons,
+  v6CopyMorphIcons,
   v6PhotoSlotMorphIcons,
 } from "./morph-icons"
 import { saveScriptHandoff } from "./script-handoff"
+import { V6CreateWizardDialog } from "./v6-create"
 import { useV6Studio } from "./v6-store"
 
 type PlannerLang = "zh-CN" | "en" | "es"
@@ -335,11 +339,113 @@ async function getAccessToken(): Promise<string | null> {
   return data.session?.access_token ?? null
 }
 
+async function consumeSseStream(
+  response: Response,
+  onEvent: (event: string, data: Record<string, unknown>) => void
+) {
+  if (!response.body) {
+    throw new Error("missing_stream_body")
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ""
+
+  const dispatchBlock = (block: string) => {
+    const lines = block.split(/\r?\n/)
+    let eventName = "message"
+    const dataParts: string[] = []
+    for (const rawLine of lines) {
+      if (rawLine.startsWith("event:")) {
+        eventName = rawLine.slice(6).trim()
+      } else if (rawLine.startsWith("data:")) {
+        dataParts.push(rawLine.slice(5).trim())
+      }
+    }
+    if (!dataParts.length) return
+    try {
+      const parsed = JSON.parse(dataParts.join("\n")) as Record<string, unknown>
+      onEvent(eventName, parsed)
+    } catch {
+      // Ignore malformed SSE event payload
+    }
+  }
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let boundary = buffer.indexOf("\n\n")
+    while (boundary !== -1) {
+      const block = buffer.slice(0, boundary)
+      buffer = buffer.slice(boundary + 2)
+      if (block.trim()) dispatchBlock(block)
+      boundary = buffer.indexOf("\n\n")
+    }
+  }
+
+  const tail = decoder.decode()
+  if (tail) buffer += tail
+  if (buffer.trim()) dispatchBlock(buffer)
+}
+
+function StreamingScriptViewport({
+  content,
+  placeholder,
+  animation,
+  className,
+  fadeTop = false,
+  streamKey,
+}: {
+  content: string
+  placeholder: string
+  animation: string | null
+  className: string
+  fadeTop?: boolean
+  streamKey?: string | number
+}) {
+  const { scrollRef, contentRef } = useStickToBottom({
+    resize: "smooth",
+    initial: "instant",
+  })
+
+  const showMask = fadeTop && content.length > 60
+  const maskClass = showMask
+    ? " [mask-image:linear-gradient(to_bottom,transparent_0%,black_28%,black_100%)]"
+    : ""
+
+  return (
+    <div
+      ref={scrollRef}
+      className={`${className} overflow-y-auto no-scrollbar${maskClass}`}
+    >
+      <div
+        ref={contentRef}
+        className="[&_p]:mb-2 [&_p:last-child]:mb-0 [&_span]:!inline"
+      >
+        {content ? (
+          <AnimatedMarkdown
+            key={streamKey}
+            content={content}
+            animation={animation}
+            sep="diff"
+            animationDuration="0.45s"
+            animationTimingFunction="ease-out"
+          />
+        ) : (
+          <span className="text-muted-foreground">{placeholder}</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function V6ContentPlannerPage() {
   const { t, href, zh } = usePortal()
   const { data, authUser, isLiveSupabase } = useDemo()
   const { projects, defaultBrandProfile, entitlementSummary } = useV6Studio()
-  const navigate = useNavigate()
+  const prefersReducedMotion = useReducedMotion()
+  const flowAnimation = prefersReducedMotion ? null : "blurIn"
+  const [wizardOpen, setWizardOpen] = useState(false)
 
   const accountKey = authUser?.id || data.account.email || "demo"
   const keys = useMemo(() => storageKeys(accountKey), [accountKey])
@@ -409,8 +515,14 @@ export function V6ContentPlannerPage() {
   const [extractingWebsite, setExtractingWebsite] = useState(false)
   const [websiteError, setWebsiteError] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
+  const [streamingPreview, setStreamingPreview] = useState<{
+    index: number
+    title: string
+    scriptPreview: string
+  } | null>(null)
   const [replacingId, setReplacingId] = useState<string | null>(null)
   const [rewriting, setRewriting] = useState(false)
+  const [rewritingPreview, setRewritingPreview] = useState("")
   const [customRewrite, setCustomRewrite] = useState("")
   const [reviewItemId, setReviewItemId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -426,10 +538,10 @@ export function V6ContentPlannerPage() {
     [activePlan, reviewItemId]
   )
 
-  const totalAvailableCredits =
-    entitlementSummary.presenter.available +
-    entitlementSummary.cinematic.available +
-    entitlementSummary.trial.available
+  const standardAvailable =
+    entitlementSummary.presenter.available + entitlementSummary.trial.available
+  const cinematicAvailable = entitlementSummary.cinematic.available
+  const totalAvailableCredits = standardAvailable + cinematicAvailable
 
   function persistProfile(next: BusinessProfile) {
     setProfile(next)
@@ -622,6 +734,7 @@ export function V6ContentPlannerPage() {
       return
     }
     setGenerating(true)
+    setStreamingPreview(null)
     setFallbackNotice(null)
     const countNum = Number(planCount)
     const avoidTitles = plans
@@ -638,6 +751,7 @@ export function V6ContentPlannerPage() {
         },
         body: JSON.stringify({
           action: "generate_plan",
+          stream: true,
           count: countNum,
           language: planLang,
           focusNote,
@@ -654,61 +768,180 @@ export function V6ContentPlannerPage() {
           },
         }),
       })
-      const payload = (await res.json()) as {
-        items?: Array<{
-          title: string
-          angle: string
-          pillar: string
-          whySelected: string
-          suggestedStyle: "presenter" | "cinematic"
-          scriptText: string
-          claimNotes?: string[]
-        }>
-        model?: string
-        code?: string
-      }
 
-      if (res.ok && payload.items && payload.items.length > 0) {
+      const contentType = res.headers.get("content-type") || ""
+      if (res.ok && contentType.includes("text/event-stream")) {
         const now = new Date().toISOString()
-        const nextPlan: ContentPlan = {
-          id: `plan-${Date.now()}`,
+        const planId = `plan-${Date.now()}`
+        const streamedPlan: ContentPlan = {
+          id: planId,
           periodLabel: makePeriodLabel(zh),
           focusNote: focusNote.trim(),
           language: planLang,
-          modelUsed: payload.model || "ai-flash",
+          modelUsed: "ai-flash",
           createdAt: now,
-          items: payload.items.map((item, idx) => {
-            const itemId = `item-${Date.now()}-${idx + 1}`
-            return {
+          items: [],
+        }
+
+        const basePlans = plans
+        let streamError: string | null = null
+
+        setPlans([streamedPlan, ...basePlans])
+        setActivePlanId(planId)
+        setStreamingPreview({ index: 0, title: "", scriptPreview: "" })
+
+        await consumeSseStream(res, (event, data) => {
+          if (event === "preview") {
+            setStreamingPreview({
+              index: Number(data.index ?? streamedPlan.items.length),
+              title: typeof data.title === "string" ? data.title : "",
+              scriptPreview:
+                typeof data.scriptPreview === "string" ? data.scriptPreview : "",
+            })
+            return
+          }
+
+          if (event === "item" && data.item && typeof data.item === "object") {
+            const raw = data.item as {
+              title?: string
+              angle?: string
+              pillar?: string
+              whySelected?: string
+              suggestedStyle?: "presenter" | "cinematic"
+              scriptText?: string
+              claimNotes?: string[]
+            }
+            const itemId = `item-${Date.now()}-${streamedPlan.items.length + 1}`
+            const itemScript = String(raw.scriptText || "")
+            const builtItem: PlanItem = {
               id: itemId,
-              title: item.title,
-              angle: item.angle,
-              pillar: item.pillar,
-              whySelected: item.whySelected,
-              suggestedStyle: item.suggestedStyle,
-              scriptText: item.scriptText,
-              claimNotes: item.claimNotes ?? [],
+              title: String(raw.title || "Untitled topic"),
+              angle: String(raw.angle || ""),
+              pillar: String(raw.pillar || "Education"),
+              whySelected: String(raw.whySelected || ""),
+              suggestedStyle:
+                raw.suggestedStyle === "cinematic" ? "cinematic" : "presenter",
+              scriptText: itemScript,
+              claimNotes: Array.isArray(raw.claimNotes)
+                ? raw.claimNotes.map(String).filter(Boolean)
+                : [],
               status: "draft_ready",
               versions: [
                 {
                   id: `v1-${itemId}`,
-                  text: item.scriptText,
+                  text: itemScript,
                   note: zh ? "AI 初稿" : "AI initial draft",
-                  createdAt: now,
+                  createdAt: new Date().toISOString(),
                 },
               ],
             }
-          }),
-        }
-        persistPlans([nextPlan, ...plans])
-        setActivePlanId(nextPlan.id)
-        toast.success(
-          t(
-            `已生成 ${nextPlan.items.length} 条个性化选题与完整口播稿`,
-            `Prepared ${nextPlan.items.length} personalized topics & scripts`
+            streamedPlan.items = [...streamedPlan.items, builtItem]
+            setPlans([
+              { ...streamedPlan, items: [...streamedPlan.items] },
+              ...basePlans,
+            ])
+            if (streamedPlan.items.length < countNum) {
+              setStreamingPreview({
+                index: streamedPlan.items.length,
+                title: "",
+                scriptPreview: "",
+              })
+            } else {
+              setStreamingPreview(null)
+            }
+            return
+          }
+
+          if (event === "done") {
+            if (typeof data.model === "string" && data.model) {
+              streamedPlan.modelUsed = data.model
+            }
+            setStreamingPreview(null)
+            return
+          }
+
+          if (event === "error") {
+            streamError =
+              typeof data.message === "string" ? data.message : "stream_error"
+          }
+        })
+
+        setStreamingPreview(null)
+        if (streamedPlan.items.length > 0) {
+          persistPlans([
+            { ...streamedPlan, items: [...streamedPlan.items] },
+            ...basePlans,
+          ])
+          toast.success(
+            t(
+              `已生成 ${streamedPlan.items.length} 条个性化选题与完整口播稿`,
+              `Prepared ${streamedPlan.items.length} personalized topics & scripts`
+            )
           )
-        )
-        return
+          return
+        }
+        // Revert empty shell if stream failed before first item
+        setPlans(basePlans)
+        if (streamError) {
+          throw new Error(streamError)
+        }
+      } else {
+        const payload = (await res.json()) as {
+          items?: Array<{
+            title: string
+            angle: string
+            pillar: string
+            whySelected: string
+            suggestedStyle: "presenter" | "cinematic"
+            scriptText: string
+            claimNotes?: string[]
+          }>
+          model?: string
+          code?: string
+        }
+
+        if (res.ok && payload.items && payload.items.length > 0) {
+          const now = new Date().toISOString()
+          const nextPlan: ContentPlan = {
+            id: `plan-${Date.now()}`,
+            periodLabel: makePeriodLabel(zh),
+            focusNote: focusNote.trim(),
+            language: planLang,
+            modelUsed: payload.model || "ai-flash",
+            createdAt: now,
+            items: payload.items.map((item, idx) => {
+              const itemId = `item-${Date.now()}-${idx + 1}`
+              return {
+                id: itemId,
+                title: item.title,
+                angle: item.angle,
+                pillar: item.pillar,
+                whySelected: item.whySelected,
+                suggestedStyle: item.suggestedStyle,
+                scriptText: item.scriptText,
+                claimNotes: item.claimNotes ?? [],
+                status: "draft_ready",
+                versions: [
+                  {
+                    id: `v1-${itemId}`,
+                    text: item.scriptText,
+                    note: zh ? "AI 初稿" : "AI initial draft",
+                    createdAt: now,
+                  },
+                ],
+              }
+            }),
+          }
+          persistPlans([nextPlan, ...plans])
+          setActivePlanId(nextPlan.id)
+          toast.success(
+            t(
+              `已生成 ${nextPlan.items.length} 条个性化选题与完整口播稿`,
+              `Prepared ${nextPlan.items.length} personalized topics & scripts`
+            )
+          )
+          return
+        }
       }
 
       // Graceful local demo fallback when server key is not yet set
@@ -760,6 +993,7 @@ export function V6ContentPlannerPage() {
         )
       )
     } finally {
+      setStreamingPreview(null)
       setGenerating(false)
     }
   }
@@ -867,7 +1101,11 @@ export function V6ContentPlannerPage() {
 
   async function handleAiRewrite(instruction: string, label: string) {
     if (!activePlan || !reviewItem) return
+    const targetPlanId = activePlan.id
+    const targetItemId = reviewItem.id
+    const originalScript = reviewItem.scriptText
     setRewriting(true)
+    setRewritingPreview("")
     try {
       const token = await getAccessToken()
       const res = await fetch("/api/content-planner", {
@@ -878,12 +1116,61 @@ export function V6ContentPlannerPage() {
         },
         body: JSON.stringify({
           action: "rewrite_script",
+          stream: true,
           title: reviewItem.title,
-          scriptText: reviewItem.scriptText,
+          scriptText: originalScript,
           instruction,
           language: activePlan.language,
         }),
       })
+
+      const contentType = res.headers.get("content-type") || ""
+      if (res.ok && contentType.includes("text/event-stream")) {
+        let streamedText = ""
+        let streamError: string | null = null
+
+        await consumeSseStream(res, (event, data) => {
+          if (event === "delta" && typeof data.text === "string") {
+            streamedText += data.text
+            setRewritingPreview(streamedText)
+            return
+          }
+
+          if (event === "done" && typeof data.scriptText === "string") {
+            streamedText = data.scriptText.trim()
+            return
+          }
+
+          if (event === "error") {
+            streamError =
+              typeof data.message === "string" ? data.message : "rewrite_failed"
+          }
+        })
+
+        if (streamError && !streamedText.trim()) {
+          throw new Error(streamError)
+        }
+
+        const revised = streamedText.trim() || originalScript
+        updatePlanItem(targetPlanId, targetItemId, (prev) => ({
+          ...prev,
+          scriptText: revised,
+          status: "draft_ready",
+          versions: [
+            {
+              id: `v-${Date.now()}`,
+              text: revised,
+              note: label,
+              createdAt: new Date().toISOString(),
+            },
+            ...prev.versions,
+          ],
+        }))
+        setCustomRewrite("")
+        toast.success(t("已生成改稿新版本，请重新确认", "Revised version created"))
+        return
+      }
+
       const payload = (await res.json()) as { scriptText?: string }
       if (!res.ok || !payload.scriptText) {
         toast.info(
@@ -895,7 +1182,7 @@ export function V6ContentPlannerPage() {
         return
       }
       const revised = payload.scriptText.trim()
-      updatePlanItem(activePlan.id, reviewItem.id, (prev) => ({
+      updatePlanItem(targetPlanId, targetItemId, (prev) => ({
         ...prev,
         scriptText: revised,
         status: "draft_ready",
@@ -914,6 +1201,7 @@ export function V6ContentPlannerPage() {
     } catch {
       toast.error(t("改稿请求失败，请手动编辑或重试", "Rewrite failed"))
     } finally {
+      setRewritingPreview("")
       setRewriting(false)
     }
   }
@@ -952,7 +1240,7 @@ export function V6ContentPlannerPage() {
         "Approved script handed off to video creation"
       )
     )
-    void navigate(href("create"))
+    setWizardOpen(true)
   }
 
   async function handleCopy(item: PlanItem) {
@@ -1001,38 +1289,43 @@ export function V6ContentPlannerPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" asChild>
-            <Link to={href("academy")}>
-              <BookOpen data-icon="inline-start" aria-hidden="true" />
-              {t("短视频学院", "Content Academy")}
-            </Link>
-          </Button>
-          <Button size="sm" asChild>
-            <Link to={href("create")}>
-              <Plus data-icon="inline-start" aria-hidden="true" />
-              {t("开始新视频", "Start a New Video")}
-            </Link>
+          <Button size="sm" onClick={() => setWizardOpen(true)}>
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            {t("开始新视频", "Start a New Video")}
           </Button>
         </div>
       </div>
 
-      {/* Real V6 Balance Strip (read-only) */}
+      {/* Real V6 Balance Strip (2 pools: Standard includes Trial, localized) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-muted-foreground">
             {t("当前可用视频额度：", "Available video credits:")}
           </span>
-          <Badge variant="outline" className="font-mono tabular-nums">
-            AI Presenter: {entitlementSummary.presenter.available}
+          <Badge variant="outline" className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <AppMorphIcon
+              icon={
+                standardAvailable > 0
+                  ? v6BalancePoolMorphIcons.presenter.active
+                  : v6BalancePoolMorphIcons.presenter.idle
+              }
+              spring={statusMorphSpring}
+              size={13}
+            />
+            {t("AI 标准口播", "AI Presenter")}: {standardAvailable}
           </Badge>
-          <Badge variant="outline" className="font-mono tabular-nums">
-            AI Cinematic: {entitlementSummary.cinematic.available}
+          <Badge variant="outline" className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <AppMorphIcon
+              icon={
+                cinematicAvailable > 0
+                  ? v6BalancePoolMorphIcons.cinematic.active
+                  : v6BalancePoolMorphIcons.cinematic.idle
+              }
+              spring={statusMorphSpring}
+              size={13}
+            />
+            {t("AI 电影口播", "AI Cinematic")}: {cinematicAvailable}
           </Badge>
-          {entitlementSummary.trial.available > 0 && (
-            <Badge variant="outline" className="font-mono tabular-nums">
-              Trial: {entitlementSummary.trial.available}
-            </Badge>
-          )}
         </div>
         {totalAvailableCredits === 0 && (
           <Button size="xs" variant="outline" asChild>
@@ -1266,7 +1559,16 @@ export function V6ContentPlannerPage() {
                           variant={active ? "default" : "outline"}
                           onClick={() => toggleGoal(g.id)}
                         >
-                          {active && <Check data-icon="inline-start" aria-hidden="true" />}
+                          <AppMorphIcon
+                            icon={
+                              active
+                                ? v6CheckToggleMorphIcons.active
+                                : v6CheckToggleMorphIcons.idle
+                            }
+                            spring={statusMorphSpring}
+                            size={14}
+                            data-icon="inline-start"
+                          />
                           {zh ? g.zh : g.en}
                         </Button>
                       )
@@ -1429,14 +1731,9 @@ export function V6ContentPlannerPage() {
               ) : (
                 <div className="flex flex-col gap-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-semibold text-foreground">
-                        {activePlan.periodLabel}
-                      </h3>
-                      <Badge variant="outline" className="font-mono text-xs">
-                        {activePlan.modelUsed}
-                      </Badge>
-                    </div>
+                    <h3 className="text-base font-semibold text-foreground">
+                      {activePlan.periodLabel}
+                    </h3>
                     <span className="font-mono text-xs text-muted-foreground tabular-nums">
                       {
                         activePlan.items.filter(
@@ -1578,6 +1875,65 @@ export function V6ContentPlannerPage() {
                         </Card>
                       )
                     })}
+
+                    {streamingPreview && (
+                      <Card className="flex flex-col border-primary/30 bg-card/85">
+                        <CardHeader className="gap-2">
+                          <div className="flex items-center gap-2">
+                            <Badge
+                              variant="outline"
+                              className="font-mono text-[0.6875rem] tabular-nums"
+                            >
+                              #{String(streamingPreview.index + 1).padStart(2, "0")}
+                            </Badge>
+                            <Badge
+                              variant="secondary"
+                              className="inline-flex items-center gap-1.5 text-[0.6875rem]"
+                            >
+                              <Spinner className="size-3" />
+                              {t("正在实时撰写...", "Writing live...")}
+                            </Badge>
+                          </div>
+                          <CardTitle className="text-sm font-semibold leading-snug text-foreground [&_p]:m-0 [&_span]:!inline">
+                            {streamingPreview.title ? (
+                              <AnimatedMarkdown
+                                key={`title-${streamingPreview.index}`}
+                                content={streamingPreview.title}
+                                animation={flowAnimation}
+                                sep="diff"
+                                animationDuration="0.45s"
+                                animationTimingFunction="ease-out"
+                              />
+                            ) : (
+                              t("正在构思下一条选题...", "Drafting next topic...")
+                            )}
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent className="pt-0">
+                          <StreamingScriptViewport
+                            streamKey={`script-${streamingPreview.index}`}
+                            content={streamingPreview.scriptPreview}
+                            placeholder={t(
+                              "正在组织口播内容...",
+                              "Composing spoken script..."
+                            )}
+                            animation={flowAnimation}
+                            fadeTop
+                            className="h-[76px] rounded-lg border bg-muted/35 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+                          />
+                        </CardContent>
+                        <CardFooter className="mt-auto justify-between gap-2 pt-2">
+                          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                            {activePlan.language === "zh-CN"
+                              ? `已撰写 ${streamingPreview.scriptPreview.replace(/\s+/g, "").length} 字`
+                              : `${streamingPreview.scriptPreview.split(/\s+/).filter(Boolean).length} words drafted`}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {t("自动滚动预览中", "Live preview")}
+                          </span>
+                        </CardFooter>
+                      </Card>
+                    )}
                   </div>
                 </div>
               )}
@@ -1804,7 +2160,7 @@ export function V6ContentPlannerPage() {
                     </CardTitle>
                     <CardDescription className="font-mono text-xs">
                       {new Date(p.createdAt).toLocaleDateString()} ·{" "}
-                      {p.items.length} {t("条", "items")} · {p.modelUsed}
+                      {p.items.length} {t("条", "items")}
                     </CardDescription>
                   </CardHeader>
                   {p.focusNote && (
@@ -1919,22 +2275,42 @@ export function V6ContentPlannerPage() {
                   {/* Direct Script Editor */}
                   <FieldGroup>
                     <Field>
-                      <FieldLabel htmlFor="review-script-editor">
-                        {t("完整口播稿（可直接编辑）", "Full spoken script (editable)")}
-                      </FieldLabel>
-                      <Textarea
-                        id="review-script-editor"
-                        rows={11}
-                        value={reviewItem.scriptText}
-                        onChange={(e) =>
-                          updatePlanItem(activePlan.id, reviewItem.id, (prev) => ({
-                            ...prev,
-                            scriptText: e.target.value,
-                            status: "draft_ready",
-                          }))
-                        }
-                        className="leading-relaxed"
-                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <FieldLabel htmlFor="review-script-editor">
+                          {t("完整口播稿（可直接编辑）", "Full spoken script (editable)")}
+                        </FieldLabel>
+                        {rewriting && (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <Spinner className="size-3" />
+                            {t("正在实时改写...", "Rewriting live...")}
+                          </span>
+                        )}
+                      </div>
+                      {rewriting ? (
+                        <StreamingScriptViewport
+                          content={rewritingPreview}
+                          placeholder={t(
+                            "正在组织改稿内容...",
+                            "Composing revised script..."
+                          )}
+                          animation={flowAnimation}
+                          className="h-[264px] rounded-md border border-primary/35 bg-muted/25 px-3 py-2 text-sm leading-relaxed text-foreground"
+                        />
+                      ) : (
+                        <Textarea
+                          id="review-script-editor"
+                          rows={11}
+                          value={reviewItem.scriptText}
+                          onChange={(e) =>
+                            updatePlanItem(activePlan.id, reviewItem.id, (prev) => ({
+                              ...prev,
+                              scriptText: e.target.value,
+                              status: "draft_ready",
+                            }))
+                          }
+                          className="leading-relaxed"
+                        />
+                      )}
                     </Field>
                   </FieldGroup>
 
@@ -2015,11 +2391,16 @@ export function V6ContentPlannerPage() {
                     variant="outline"
                     onClick={() => void handleCopy(reviewItem)}
                   >
-                    {copiedId === reviewItem.id ? (
-                      <Check data-icon="inline-start" aria-hidden="true" />
-                    ) : (
-                      <Copy data-icon="inline-start" aria-hidden="true" />
-                    )}
+                    <AppMorphIcon
+                      icon={
+                        copiedId === reviewItem.id
+                          ? v6CopyMorphIcons.active
+                          : v6CopyMorphIcons.idle
+                      }
+                      spring={statusMorphSpring}
+                      size={14}
+                      data-icon="inline-start"
+                    />
                     {t("复制", "Copy")}
                   </Button>
 
@@ -2037,7 +2418,16 @@ export function V6ContentPlannerPage() {
                       toast.success(t("已核准此脚本", "Script approved"))
                     }}
                   >
-                    <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
+                    <AppMorphIcon
+                      icon={
+                        reviewItem.status === "approved"
+                          ? v6PhotoSlotMorphIcons.active
+                          : v6PhotoSlotMorphIcons.idle
+                      }
+                      spring={statusMorphSpring}
+                      size={14}
+                      data-icon="inline-start"
+                    />
                     {reviewItem.status === "approved"
                       ? t("已核准", "Approved")
                       : t("核准脚本", "Approve")}
@@ -2061,6 +2451,8 @@ export function V6ContentPlannerPage() {
           )}
         </SheetContent>
       </Sheet>
+
+      <V6CreateWizardDialog open={wizardOpen} onOpenChange={setWizardOpen} />
     </main>
   )
 }

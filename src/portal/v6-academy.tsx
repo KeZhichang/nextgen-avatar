@@ -1,22 +1,16 @@
-import { useEffect, useMemo, useState } from "react"
-import { Link, useNavigate } from "react-router"
+import { useEffect, useId, useMemo, useState } from "react"
 import { LayoutGroup, motion, useReducedMotion } from "motion/react"
 import {
   ArrowRight,
   BookOpen,
   Calendar,
-  Check,
-  ChevronDown,
   Clock,
-  Compass,
-  Copy,
   FileText,
   Film,
   Layers,
   Plus,
   RefreshCw,
   Search,
-  SlidersHorizontal,
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "cn"
@@ -81,7 +75,15 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { usePortal } from "./demo"
+import {
+  AppMorphIcon,
+  statusMorphSpring,
+  v6CopyMorphIcons,
+  v6ExpandMorphIcons,
+} from "./morph-icons"
 import { saveScriptHandoff } from "./script-handoff"
+import { V6CreateWizardDialog } from "./v6-create"
+import { useV6Studio } from "./v6-store"
 import { v6SpringTransition } from "./v6-types"
 
 export type V6IndustryOption = {
@@ -117,10 +119,6 @@ export type V6AcademyPreset = {
   outlineEn: string
 }
 
-/**
- * Preset Content Academy showcase items using existing local placeholder imagery & videos.
- * Ready to be swapped 1-for-1 when the client provides final Academy media and copy.
- */
 export const V6_ACADEMY_PRESETS: readonly V6AcademyPreset[] = [
   {
     id: "preset-re-rates",
@@ -162,10 +160,10 @@ export const V6_ACADEMY_PRESETS: readonly V6AcademyPreset[] = [
     previewVideo: "/marketing/assets/media/6a96155102832ae8618252bb.mp4",
     titleZh: "年底前企业主必须核对的 3 项税务与现金流清单",
     titleEn: "3 Year-End Tax & Liquidity Checks for Founders",
-    summaryZh: "标准口播 · 清晰结构化清单，高收藏与转发转化。",
-    summaryEn: "Standard Presenter · High-save checklist format for business owners.",
-    outlineZh: "1. 截止日前容易过期的三类节税空间\n2. 闲置现金收益与合规支出归集\n3. 引导获取年度检查清单",
-    outlineEn: "1. Three tax-saving moves that expire December 31\n2. Idle cash yield & deductible expense review\n3. CTA to download the year-end checklist",
+    summaryZh: "标准口播 · 专业可信赖，适合理财/税务顾问周期性获客。",
+    summaryEn: "Standard Presenter · Authoritative recurring lead magnet for advisors.",
+    outlineZh: "1. 企业主年底最容易遗漏的节税节点\n2. 现金流缓冲与账户结构核对\n3. 预约免费年度财务诊断",
+    outlineEn: "1. Commonly missed year-end deductions\n2. Liquidity buffer and entity structure check\n3. Invite to book a complimentary diagnostic",
   },
   {
     id: "preset-saas-launch",
@@ -173,32 +171,32 @@ export const V6_ACADEMY_PRESETS: readonly V6AcademyPreset[] = [
     style: "cinematic",
     durationSeconds: 60,
     aspectRatio: "16:9",
-    coverImage: "/portal-media/review.jpg",
-    previewVideo: "/marketing/assets/media/6a9730d3a227fec6bd9b41ec.mp4",
-    titleZh: "创始人 60 秒产品发布：把 3 小时流程缩到 5 分钟",
-    titleEn: "60-Second Founder Launch: 3 Hours Down to 5 Minutes",
-    summaryZh: "电影口播 · 适合官网首屏、LinkedIn 与产品更新发布。",
-    summaryEn: "Cinematic · Built for landing pages, LinkedIn, and product launches.",
-    outlineZh: "1. 精准点出团队重复手工工作痛点\n2. 对比展示核心自动化工作流效果\n3. 引导预约 Demo 或体验试用",
-    outlineEn: "1. Spotlight the repetitive manual bottleneck\n2. Before/after workflow walkthrough\n3. Direct CTA to book a live demo",
+    coverImage: "/portal-media/workspace.jpg",
+    previewVideo: "/marketing/assets/media/6a96154cf6e7b31b8e2bd858.mp4",
+    titleZh: "为什么我们重新设计了团队工作流：创始人 60 秒发布片",
+    titleEn: "Why We Rebuilt Team Workflows: 60-Second Founder Launch",
+    summaryZh: "电影口播 · 强节奏叙事，适合官网首屏与 Product Hunt 发布。",
+    summaryEn: "Cinematic · Crisp founder narrative for hero banners and launches.",
+    outlineZh: "1. 客户真实痛点引入\n2. 新方案的核心提效变化\n3. 引导立即免费试用",
+    outlineEn: "1. The workflow bottleneck teams hit every week\n2. What changes in the new release\n3. Direct CTA to start a free trial",
   },
   {
-    id: "preset-legal-faq",
+    id: "preset-legal-visa",
     industryId: "legal",
     style: "presenter",
     durationSeconds: 60,
     aspectRatio: "9:16",
-    coverImage: "/portal-media/studio.jpg",
-    previewVideo: "/marketing/assets/media/6a987114efeed0ae259d460f.mp4",
-    titleZh: "最常导致补件的 3 个申请材料误区一次讲清",
-    titleEn: "3 Common Application Mistakes That Trigger Delays",
-    summaryZh: "标准口播 · 专业可信赖口吻，适合高频问答获客。",
-    summaryEn: "Standard Presenter · Authoritative FAQ structure for client intake.",
-    outlineZh: "1. 80% 延迟往往源于材料结构而非条件本身\n2. 时间线一致性与核心佐证拆解\n3. 温和引导预约资质评估",
-    outlineEn: "1. Why most delays are structural rather than eligibility issues\n2. Timeline consistency & supporting evidence\n3. Warm CTA for an eligibility review",
+    coverImage: "/portal-media/billing.jpg",
+    previewVideo: "/marketing/assets/media/6a9888c488f50741957ee278.mp4",
+    titleZh: "递交申请前，最容易导致补件的 3 个材料细节",
+    titleEn: "3 Documentation Mistakes That Trigger Delays Before Filing",
+    summaryZh: "标准口播 · 干货清单型，适合律所与移民机构建立专业权威。",
+    summaryEn: "Standard Presenter · Practical checklist format for legal authority.",
+    outlineZh: "1. 为什么看似齐全的材料仍会被要求补件\n2. 三个高频踩坑细节拆解\n3. 领取自查清单并预约评估",
+    outlineEn: "1. Why complete-looking packets still get delayed\n2. Three common documentation pitfalls\n3. Offer self-check list and case evaluation",
   },
   {
-    id: "preset-health-visit",
+    id: "preset-health-clinic",
     industryId: "healthcare",
     style: "presenter",
     durationSeconds: 60,
@@ -215,7 +213,6 @@ export const V6_ACADEMY_PRESETS: readonly V6AcademyPreset[] = [
 ]
 
 type AcademyLang = "zh-CN" | "en" | "es"
-
 type LocalizedText = Record<AcademyLang, string>
 
 type AcademyIndustry = {
@@ -286,16 +283,31 @@ type AcademyMaterialsPayload = {
 }
 
 let cachedAcademyMaterials: AcademyMaterialsPayload | null = null
+let pendingAcademyFetch: Promise<AcademyMaterialsPayload> | null = null
 
 async function fetchAcademyMaterials(): Promise<AcademyMaterialsPayload> {
   if (cachedAcademyMaterials) return cachedAcademyMaterials
-  const response = await fetch("/portal-media/academy-materials.json")
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`)
-  }
-  const parsed = (await response.json()) as AcademyMaterialsPayload
-  cachedAcademyMaterials = parsed
-  return parsed
+  if (pendingAcademyFetch) return pendingAcademyFetch
+  pendingAcademyFetch = fetch("/portal-media/academy-materials.json")
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return response.json() as Promise<AcademyMaterialsPayload>
+    })
+    .then((parsed) => {
+      cachedAcademyMaterials = parsed
+      return parsed
+    })
+    .finally(() => {
+      pendingAcademyFetch = null
+    })
+  return pendingAcademyFetch
+}
+
+export function prefetchAcademyMaterials() {
+  if (cachedAcademyMaterials || pendingAcademyFetch) return
+  void fetchAcademyMaterials().catch(() => {
+    // Ignore background prefetch errors; page handles retry on demand
+  })
 }
 
 function estimateSpeakingSeconds(script: string, lang: AcademyLang) {
@@ -318,10 +330,125 @@ function toHandoffStyle(format: string): "presenter" | "cinematic" {
   return format === "C" ? "cinematic" : "presenter"
 }
 
-export function V6ContentAcademyPage() {
-  const { t, href, zh } = usePortal()
-  const navigate = useNavigate()
+/**
+ * Matches user's recorded industry / role / summary to the best profession in academy-materials.json.
+ */
+function matchRecommendedProfession(
+  materials: AcademyMaterialsPayload,
+  hints: { industry?: string; role?: string; summary?: string }
+): AcademyProfession | null {
+  const combined = `${hints.industry || ""} ${hints.role || ""} ${hints.summary || ""}`
+    .trim()
+    .toLowerCase()
+  if (!combined) return null
+
+  // 1. Direct keyword match against profession names
+  for (const prof of materials.professions) {
+    const zhName = prof.name["zh-CN"].toLowerCase()
+    const enName = prof.name.en.toLowerCase()
+    if (
+      (zhName && combined.includes(zhName)) ||
+      (enName && combined.includes(enName))
+    ) {
+      return prof
+    }
+  }
+
+  // 2. Semantic mapping from V6 industry IDs & common terms
+  const keywordToProfessionId: Array<[RegExp, string]> = [
+    [/wealth|portfolio|retire|财富|理财|资产/i, "FI09"],
+    [/tax|cpa|税务|会计/i, "FI10"],
+    [/insurance|保险/i, "FI07"],
+    [/mortgage|loan|lending|贷款|融资/i, "FI01"],
+    [/finance|金融/i, "FI09"],
+    [/luxury|豪宅/i, "RE03"],
+    [/buyer|买方/i, "RE02"],
+    [/real_estate|real estate|property|listing|地产|房产/i, "RE01"],
+    [/immigration|visa|移民|签证/i, "PR02"],
+    [/legal|law|attorney|法律|律师/i, "PR01"],
+    [/dental|dentist|牙科|口腔/i, "HE01"],
+    [/healthcare|health|clinic|medical|医疗|诊所|健康/i, "HE04"],
+    [/saas|founder|tech|software|科技|创始人|软件/i, "B201"],
+    [/ecommerce|e-commerce|dtc|电商|消费/i, "LO06"],
+    [/education|coaching|consult|教育|培训|咨询/i, "ED04"],
+    [/construction|renovation|hvac|装修|施工/i, "HS01"],
+  ]
+
+  for (const [pattern, profId] of keywordToProfessionId) {
+    if (pattern.test(combined)) {
+      const found = materials.professions.find((p) => p.id === profId)
+      if (found) return found
+    }
+  }
+
+  return null
+}
+
+/**
+ * Matches the top-right LanguageSwitch pill style, keeping Spanish accessible
+ * while syncing Chinese/English seamlessly with the global header toggle.
+ */
+function ScriptLanguagePill({
+  value,
+  onChange,
+}: {
+  value: AcademyLang
+  onChange: (lang: AcademyLang) => void
+}) {
+  const { t } = usePortal()
   const prefersReducedMotion = useReducedMotion()
+  const layoutId = `academy-lang-switch-${useId()}`
+  const options: Array<{ value: AcademyLang; label: string }> = [
+    { value: "zh-CN", label: "中文" },
+    { value: "en", label: "EN" },
+    { value: "es", label: "ES" },
+  ]
+
+  return (
+    <LayoutGroup id={layoutId}>
+      <div
+        role="radiogroup"
+        aria-label={t("口播稿语言", "Script language")}
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-border bg-muted p-0.5 text-foreground"
+      >
+        {options.map((opt) => {
+          const selected = value === opt.value
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => onChange(opt.value)}
+              className={cn(
+                "relative inline-flex h-7 min-w-10 items-center justify-center rounded-md px-2.5 text-xs font-medium outline-none transition-colors duration-200",
+                selected
+                  ? "text-primary"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {selected && (
+                <motion.span
+                  layoutId={layoutId}
+                  aria-hidden="true"
+                  transition={
+                    prefersReducedMotion ? { duration: 0 } : v6SpringTransition
+                  }
+                  className="pointer-events-none absolute inset-0 z-0 rounded-md bg-card shadow-xs"
+                />
+              )}
+              <span className="relative z-10">{opt.label}</span>
+            </button>
+          )
+        })}
+      </div>
+    </LayoutGroup>
+  )
+}
+
+export function V6ContentAcademyPage() {
+  const { t, zh } = usePortal()
+  const { projects, defaultBrandProfile } = useV6Studio()
 
   const [materials, setMaterials] = useState<AcademyMaterialsPayload | null>(
     cachedAcademyMaterials
@@ -329,14 +456,24 @@ export function V6ContentAcademyPage() {
   const [loading, setLoading] = useState(!cachedAcademyMaterials)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<"library" | "guide">("library")
-  const [scriptLang, setScriptLang] = useState<AcademyLang>(
-    zh ? "zh-CN" : "en"
+  const [langOverride, setLangOverride] = useState<{
+    baseZh: boolean
+    lang: AcademyLang
+  } | null>(null)
+  const scriptLang: AcademyLang =
+    langOverride && langOverride.baseZh === zh
+      ? langOverride.lang
+      : zh
+        ? "zh-CN"
+        : "en"
+
+  const [userPickedIndustry, setUserPickedIndustry] = useState<string | null>(
+    null
   )
-  const [industryId, setIndustryId] = useState<string>("all")
+  const [userPickedProfessionId, setUserPickedProfessionId] = useState<
+    string | null
+  >(null)
   const [searchQuery, setSearchQuery] = useState("")
-  const [selectedProfessionId, setSelectedProfessionId] = useState<string>(
-    () => cachedAcademyMaterials?.professions[0]?.id ?? ""
-  )
   const [goalFilter, setGoalFilter] = useState<string>("all")
   const [formatFilter, setFormatFilter] = useState<string>("all")
   const [guidanceOpen, setGuidanceOpen] = useState(false)
@@ -345,16 +482,31 @@ export function V6ContentAcademyPage() {
     topic: AcademyTopic
   } | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [wizardOpen, setWizardOpen] = useState(false)
 
-  async function loadMaterials() {
+  const userProfileHints = useMemo(() => {
+    const latest = projects.find(
+      (p) =>
+        p.aboutSnapshot.industry ||
+        p.aboutSnapshot.industryOther ||
+        p.aboutSnapshot.businessSummary
+    )
+    return {
+      industry: latest?.aboutSnapshot.industry || "",
+      role:
+        latest?.aboutSnapshot.industryOther ||
+        defaultBrandProfile?.titleOrRole ||
+        "",
+      summary: latest?.aboutSnapshot.businessSummary || "",
+    }
+  }, [projects, defaultBrandProfile])
+
+  async function retryLoadMaterials() {
     setLoading(true)
     setLoadError(null)
     try {
       const data = await fetchAcademyMaterials()
       setMaterials(data)
-      if (!selectedProfessionId && data.professions.length > 0) {
-        setSelectedProfessionId(data.professions[0].id)
-      }
     } catch {
       setLoadError(
         t(
@@ -374,7 +526,6 @@ export function V6ContentAcademyPage() {
       .then((data) => {
         if (cancelled) return
         setMaterials(data)
-        setSelectedProfessionId((prev) => prev || data.professions[0]?.id || "")
         setLoading(false)
       })
       .catch(() => {
@@ -391,37 +542,51 @@ export function V6ContentAcademyPage() {
     }
   }, [zh])
 
-  const normalizedQuery = searchQuery.trim().toLowerCase()
+  const recommendedProfession = useMemo(() => {
+    if (!materials) return null
+    return matchRecommendedProfession(materials, userProfileHints)
+  }, [materials, userProfileHints])
 
-  const filteredProfessions = useMemo(() => {
+  const effectiveIndustryId =
+    userPickedIndustry ?? recommendedProfession?.industryId ?? "all"
+
+  const industryProfessions = useMemo(() => {
     if (!materials) return []
-    return materials.professions.filter((prof) => {
-      if (industryId !== "all" && prof.industryId !== industryId) return false
-      if (!normalizedQuery) return true
-      const nameMatch =
-        prof.id.toLowerCase().includes(normalizedQuery) ||
-        prof.name["zh-CN"].toLowerCase().includes(normalizedQuery) ||
-        prof.name.en.toLowerCase().includes(normalizedQuery) ||
-        prof.name.es.toLowerCase().includes(normalizedQuery)
-      if (nameMatch) return true
-      return prof.topics.some((topic) => {
-        const entry = topic.content[scriptLang]
-        return (
-          topic.id.toLowerCase().includes(normalizedQuery) ||
-          entry.title.toLowerCase().includes(normalizedQuery) ||
-          entry.angle.toLowerCase().includes(normalizedQuery)
-        )
-      })
-    })
-  }, [materials, industryId, normalizedQuery, scriptLang])
+    if (effectiveIndustryId === "all") return materials.professions
+    return materials.professions.filter(
+      (p) => p.industryId === effectiveIndustryId
+    )
+  }, [materials, effectiveIndustryId])
 
   const currentProfession = useMemo(() => {
-    if (!filteredProfessions.length) return null
-    return (
-      filteredProfessions.find((p) => p.id === selectedProfessionId) ??
-      filteredProfessions[0]
-    )
-  }, [filteredProfessions, selectedProfessionId])
+    if (!materials || !industryProfessions.length) return null
+    if (userPickedProfessionId) {
+      const explicit = industryProfessions.find(
+        (p) => p.id === userPickedProfessionId
+      )
+      if (explicit) return explicit
+    }
+    if (
+      recommendedProfession &&
+      industryProfessions.some((p) => p.id === recommendedProfession.id)
+    ) {
+      return recommendedProfession
+    }
+    return industryProfessions[0]
+  }, [
+    materials,
+    industryProfessions,
+    userPickedProfessionId,
+    recommendedProfession,
+  ])
+
+  const isRecommendedMatch = Boolean(
+    recommendedProfession &&
+      currentProfession &&
+      recommendedProfession.id === currentProfession.id
+  )
+
+  const normalizedQuery = searchQuery.trim().toLowerCase()
 
   const filteredTopics = useMemo(() => {
     if (!currentProfession) return []
@@ -429,14 +594,8 @@ export function V6ContentAcademyPage() {
       if (goalFilter !== "all" && topic.goal !== goalFilter) return false
       if (formatFilter !== "all" && topic.format !== formatFilter) return false
       if (!normalizedQuery) return true
-      const profNameHit =
-        currentProfession.id.toLowerCase().includes(normalizedQuery) ||
-        currentProfession.name["zh-CN"].toLowerCase().includes(normalizedQuery) ||
-        currentProfession.name.en.toLowerCase().includes(normalizedQuery)
-      if (profNameHit) return true
       const entry = topic.content[scriptLang]
       return (
-        topic.id.toLowerCase().includes(normalizedQuery) ||
         entry.title.toLowerCase().includes(normalizedQuery) ||
         entry.angle.toLowerCase().includes(normalizedQuery)
       )
@@ -448,6 +607,10 @@ export function V6ContentAcademyPage() {
     const set = new Set(currentProfession.topics.map((tp) => tp.goal))
     return Object.entries(materials.goalLabels).filter(([key]) => set.has(key))
   }, [currentProfession, materials])
+
+  function handleLanguageChange(lang: AcademyLang) {
+    setLangOverride({ baseZh: zh, lang })
+  }
 
   function handleUseTopicForVideo(
     topic: AcademyTopic,
@@ -462,13 +625,7 @@ export function V6ContentAcademyPage() {
       style: toHandoffStyle(topic.format),
       topicId: topic.id,
     })
-    toast.success(
-      t(
-        "已将口播稿带入视频创建向导",
-        "Script loaded into the video creation wizard"
-      )
-    )
-    void navigate(href("create"))
+    setWizardOpen(true)
   }
 
   async function handleCopyScript(topic: AcademyTopic, lang: AcademyLang) {
@@ -488,56 +645,28 @@ export function V6ContentAcademyPage() {
 
   return (
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:gap-6 sm:px-8 sm:py-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      {/* Clean Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">
-              {t("短视频学院", "Content Academy")}
-            </h2>
-            {materials && (
-              <Badge variant="secondary" className="font-mono text-xs tabular-nums">
-                {materials.stats.industryCount} {t("行业", "industries")} ·{" "}
-                {materials.stats.professionCount} {t("职业", "professions")} ·{" "}
-                {materials.stats.topicCount} {t("选题", "topics")}
-              </Badge>
-            )}
-          </div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">
+            {t("短视频学院", "Content Academy")}
+          </h2>
           <p className="text-sm text-muted-foreground">
             {t(
-              "按行业与职业浏览三语口播选题库与发布节奏，挑选任意口播稿一键带入制作。",
-              "Browse trilingual spoken scripts and publishing playbooks by profession, then send any script directly to production."
+              "按您的行业推荐口播选题，挑选即可直接开始制作。",
+              "Curated spoken scripts tailored to your profession—pick one to start creating."
             )}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <ToggleGroup
-            type="single"
+        <div className="flex flex-wrap items-center gap-2.5">
+          <ScriptLanguagePill
             value={scriptLang}
-            onValueChange={(v) => {
-              if (v === "zh-CN" || v === "en" || v === "es") setScriptLang(v)
-            }}
-            variant="outline"
-            size="sm"
-            aria-label={t("口播稿语言", "Script language")}
-          >
-            <ToggleGroupItem value="zh-CN">中文</ToggleGroupItem>
-            <ToggleGroupItem value="en">EN</ToggleGroupItem>
-            <ToggleGroupItem value="es">ES</ToggleGroupItem>
-          </ToggleGroup>
-
-          <Button size="sm" variant="outline" asChild>
-            <Link to={href("content-planner")}>
-              <Compass data-icon="inline-start" aria-hidden="true" />
-              {t("AI 内容策划", "AI Content Planner")}
-            </Link>
-          </Button>
-
-          <Button size="sm" asChild>
-            <Link to={href("create")}>
-              <Plus data-icon="inline-start" aria-hidden="true" />
-              {t("开始新视频", "Start a New Video")}
-            </Link>
+            onChange={handleLanguageChange}
+          />
+          <Button size="sm" onClick={() => setWizardOpen(true)}>
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            {t("开始新视频", "Start a New Video")}
           </Button>
         </div>
       </div>
@@ -550,7 +679,7 @@ export function V6ContentAcademyPage() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => void loadMaterials()}
+              onClick={() => void retryLoadMaterials()}
             >
               <RefreshCw data-icon="inline-start" aria-hidden="true" />
               {t("重试", "Retry")}
@@ -560,24 +689,13 @@ export function V6ContentAcademyPage() {
       )}
 
       {loading && !materials ? (
-        <div className="grid gap-5 lg:grid-cols-[288px_1fr]">
-          <Card className="p-4">
-            <div className="flex flex-col gap-3">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-              <Separator />
-              {Array.from({ length: 8 }).map((_, idx) => (
-                <Skeleton key={idx} className="h-10 w-full" />
-              ))}
-            </div>
-          </Card>
-          <div className="flex flex-col gap-4">
-            <Skeleton className="h-28 w-full rounded-xl" />
-            <div className="grid gap-4 sm:grid-cols-2">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <Skeleton key={idx} className="h-44 w-full rounded-xl" />
-              ))}
-            </div>
+        <div className="flex flex-col gap-4">
+          <Skeleton className="h-11 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <Skeleton key={idx} className="h-44 w-full rounded-xl" />
+            ))}
           </div>
         </div>
       ) : materials ? (
@@ -586,235 +704,157 @@ export function V6ContentAcademyPage() {
           onValueChange={(v) => setActiveTab(v as "library" | "guide")}
           className="flex flex-col gap-5"
         >
-          <TabsList className="w-fit">
-            <TabsTrigger value="library">
-              <BookOpen data-icon="inline-start" aria-hidden="true" />
-              {t("行业选题与口播库", "Topic & Script Library")}
-            </TabsTrigger>
-            <TabsTrigger value="guide">
-              <Calendar data-icon="inline-start" aria-hidden="true" />
-              {t("12 周发布指南", "12-Week Publishing Playbook")}
-            </TabsTrigger>
-          </TabsList>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <TabsList className="w-fit">
+              <TabsTrigger value="library">
+                <BookOpen data-icon="inline-start" aria-hidden="true" />
+                {t("选题与口播", "Topics & Scripts")}
+              </TabsTrigger>
+              <TabsTrigger value="guide">
+                <Calendar data-icon="inline-start" aria-hidden="true" />
+                {t("发布指南", "Publishing Playbook")}
+              </TabsTrigger>
+            </TabsList>
 
-          <TabsContent value="library" className="m-0">
-            <div className="grid items-start gap-5 lg:grid-cols-[288px_minmax(0,1fr)]">
-              {/* Left Master Rail: Search + Industry Select + Profession List */}
-              <Card className="flex flex-col overflow-hidden">
-                <CardHeader className="gap-3 pb-3">
-                  <CardTitle className="text-sm font-semibold">
-                    {t("按行业与职业筛选", "Browse by profession")}
-                  </CardTitle>
-                  <div className="flex flex-col gap-2.5">
-                    <InputGroup>
-                      <InputGroupAddon>
-                        <Search aria-hidden="true" />
-                      </InputGroupAddon>
-                      <InputGroupInput
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder={t(
-                          "搜索职业、ID 或选题关键词...",
-                          "Search profession, ID, or topic..."
-                        )}
-                        aria-label={t("搜索职业或选题", "Search professions or topics")}
-                      />
-                    </InputGroup>
+            {activeTab === "library" && currentProfession && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={effectiveIndustryId}
+                  onValueChange={(v) => {
+                    setUserPickedIndustry(v)
+                    setUserPickedProfessionId(null)
+                    setGoalFilter("all")
+                    setFormatFilter("all")
+                  }}
+                >
+                  <SelectTrigger className="w-auto min-w-[140px] bg-card">
+                    <SelectValue placeholder={t("选择行业", "Industry")} />
+                  </SelectTrigger>
+                  <SelectContent className="w-max min-w-(--radix-select-trigger-width)">
+                    <SelectGroup>
+                      <SelectItem value="all" className="whitespace-nowrap">
+                        {t("全部行业", "All industries")}
+                      </SelectItem>
+                      {materials.industries.map((ind) => (
+                        <SelectItem
+                          key={ind.id}
+                          value={ind.id}
+                          className="whitespace-nowrap"
+                        >
+                          {ind.name[scriptLang]}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
 
-                    <Select
-                      value={industryId}
-                      onValueChange={(v) => {
-                        setIndustryId(v)
-                        setGoalFilter("all")
-                        setFormatFilter("all")
-                      }}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue
-                          placeholder={t("全部行业", "All industries")}
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="all">
-                            {t("全部行业 (7)", "All industries (7)")}
-                          </SelectItem>
-                          {materials.industries.map((ind) => (
-                            <SelectItem key={ind.id} value={ind.id}>
-                              {ind.name[scriptLang]} ({ind.professionCount})
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </CardHeader>
+                <Select
+                  value={currentProfession.id}
+                  onValueChange={(v) => {
+                    setUserPickedProfessionId(v)
+                    setGoalFilter("all")
+                    setFormatFilter("all")
+                    setGuidanceOpen(false)
+                  }}
+                >
+                  <SelectTrigger className="w-auto min-w-[160px] bg-card">
+                    <SelectValue placeholder={t("选择职业", "Profession")} />
+                  </SelectTrigger>
+                  <SelectContent className="w-max min-w-(--radix-select-trigger-width)">
+                    <SelectGroup>
+                      {industryProfessions.map((prof) => (
+                        <SelectItem
+                          key={prof.id}
+                          value={prof.id}
+                          className="whitespace-nowrap"
+                        >
+                          {prof.name[scriptLang]}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </div>
 
-                <Separator />
-
-                <ScrollArea className="h-[420px] lg:h-[620px]">
-                  <LayoutGroup id="academy-professions">
-                    <div className="flex flex-col gap-1 p-2">
-                      {filteredProfessions.length === 0 ? (
-                        <div className="px-3 py-8 text-center text-xs text-muted-foreground">
-                          {t("未找到匹配的职业", "No matching professions")}
-                        </div>
-                      ) : (
-                        filteredProfessions.map((prof) => {
-                          const active = currentProfession?.id === prof.id
-                          return (
-                            <button
-                              key={prof.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedProfessionId(prof.id)
-                                setGoalFilter("all")
-                                setFormatFilter("all")
-                                setGuidanceOpen(false)
-                              }}
-                              className={cn(
-                                "relative flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                active
-                                  ? "font-medium text-foreground"
-                                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                              )}
-                            >
-                              {active && (
-                                <motion.span
-                                  layoutId="academy-active-profession"
-                                  aria-hidden="true"
-                                  transition={
-                                    prefersReducedMotion
-                                      ? { duration: 0 }
-                                      : v6SpringTransition
-                                  }
-                                  className="pointer-events-none absolute inset-0 rounded-lg bg-accent/80 ring-1 ring-foreground/10"
-                                />
-                              )}
-                              <span className="relative z-10 flex min-w-0 items-center gap-2">
-                                <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
-                                  {prof.id}
-                                </span>
-                                <span className="truncate">
-                                  {prof.name[scriptLang]}
-                                </span>
-                              </span>
-                              <Badge
-                                variant={active ? "default" : "secondary"}
-                                className="relative z-10 shrink-0 font-mono text-[0.6875rem] tabular-nums"
-                              >
-                                {prof.topics.length}
-                              </Badge>
-                            </button>
-                          )
-                        })
+          <TabsContent value="library" className="m-0 flex flex-col gap-4">
+            {!currentProfession ? (
+              <Empty className="rounded-xl border bg-card py-16">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Film aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>
+                    {t("暂无可选职业", "No professions available")}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {t(
+                      "请切换行业分类查看对应口播选题。",
+                      "Switch industry to browse available scripts."
+                    )}
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setUserPickedIndustry("all")
+                      setUserPickedProfessionId(null)
+                    }}
+                  >
+                    {t("查看全部行业", "Show all industries")}
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <>
+                {/* Minimalist Profession Bar + Stable Collapsible Playbook */}
+                <Card>
+                  <CardHeader className="gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CardTitle className="text-base font-semibold">
+                        {currentProfession.name[scriptLang]}
+                      </CardTitle>
+                      {isRecommendedMatch && (
+                        <Badge variant="secondary" className="text-xs">
+                          {t("为您推荐", "Recommended for you")}
+                        </Badge>
                       )}
                     </div>
-                  </LayoutGroup>
-                </ScrollArea>
-              </Card>
+                    <CardDescription className="text-xs">
+                      {activeGuidance?.cadence}
+                    </CardDescription>
+                    <CardAction>
+                      <Collapsible
+                        open={guidanceOpen}
+                        onOpenChange={setGuidanceOpen}
+                      >
+                        <CollapsibleTrigger asChild>
+                          <Button size="sm" variant="outline">
+                            {t("发布建议", "Playbook")}
+                            <AppMorphIcon
+                              icon={
+                                guidanceOpen
+                                  ? v6ExpandMorphIcons.active
+                                  : v6ExpandMorphIcons.idle
+                              }
+                              spring={statusMorphSpring}
+                              size={14}
+                              data-icon="inline-end"
+                            />
+                          </Button>
+                        </CollapsibleTrigger>
+                      </Collapsible>
+                    </CardAction>
+                  </CardHeader>
 
-              {/* Right Detail Canvas */}
-              {!currentProfession ? (
-                <Empty className="rounded-xl border bg-card py-16">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <Film aria-hidden="true" />
-                    </EmptyMedia>
-                    <EmptyTitle>
-                      {t("没有符合筛选条件的职业", "No professions match your filter")}
-                    </EmptyTitle>
-                    <EmptyDescription>
-                      {t(
-                        "请清空搜索词或切换行业分类。",
-                        "Clear your search or switch to another industry."
-                      )}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                  <EmptyContent>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setSearchQuery("")
-                        setIndustryId("all")
-                      }}
-                    >
-                      {t("重置筛选", "Reset filters")}
-                    </Button>
-                  </EmptyContent>
-                </Empty>
-              ) : (
-                <div className="flex min-w-0 flex-col gap-4">
-                  {/* Profession Summary & Collapsible Guidance */}
-                  <Card>
-                    <CardHeader className="gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="outline" className="font-mono text-xs">
-                          {currentProfession.id}
-                        </Badge>
-                        <CardTitle className="text-base font-semibold">
-                          {currentProfession.name[scriptLang]}
-                        </CardTitle>
-                      </div>
-                      <CardDescription className="text-sm">
-                        {activeGuidance?.cadence}
-                      </CardDescription>
-                      <CardAction>
-                        <Collapsible
-                          open={guidanceOpen}
-                          onOpenChange={setGuidanceOpen}
-                        >
-                          <CollapsibleTrigger asChild>
-                            <Button size="sm" variant="outline">
-                              <SlidersHorizontal
-                                data-icon="inline-start"
-                                aria-hidden="true"
-                              />
-                              {guidanceOpen
-                                ? t("收起职业指南", "Hide playbook")
-                                : t("查看受众与发布建议", "Profession playbook")}
-                              <ChevronDown
-                                data-icon="inline-end"
-                                aria-hidden="true"
-                                className={cn(
-                                  "transition-transform duration-200",
-                                  guidanceOpen && "rotate-180"
-                                )}
-                              />
-                            </Button>
-                          </CollapsibleTrigger>
-                        </Collapsible>
-                      </CardAction>
-                    </CardHeader>
-
-                    {activeGuidance?.starterPlan &&
-                      activeGuidance.starterPlan.length > 0 && (
-                        <CardContent className="pt-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-medium text-muted-foreground">
-                              {t("起步建议顺序：", "Suggested starter sequence:")}
-                            </span>
-                            {activeGuidance.starterPlan.map((stepTitle, idx) => (
-                              <Badge
-                                key={`${stepTitle}-${idx}`}
-                                variant="secondary"
-                                className="text-xs font-normal"
-                              >
-                                <span className="font-mono text-muted-foreground tabular-nums">
-                                  {idx + 1}.
-                                </span>{" "}
-                                {stepTitle}
-                              </Badge>
-                            ))}
-                          </div>
-                        </CardContent>
-                      )}
-
-                    <Collapsible open={guidanceOpen} onOpenChange={setGuidanceOpen}>
-                      <CollapsibleContent>
-                        <Separator />
-                        <CardContent className="grid gap-3 pt-4 text-sm sm:grid-cols-2">
+                  <Collapsible open={guidanceOpen} onOpenChange={setGuidanceOpen}>
+                    <CollapsibleContent>
+                      <Separator />
+                      <CardContent className="flex flex-col gap-4 pt-4 text-sm">
+                        <div className="grid gap-3 sm:grid-cols-2">
                           <div className="flex flex-col gap-1">
                             <span className="text-xs font-medium text-muted-foreground">
                               {t("目标受众", "Target audience")}
@@ -825,7 +865,7 @@ export function V6ContentAcademyPage() {
                           </div>
                           <div className="flex flex-col gap-1">
                             <span className="text-xs font-medium text-muted-foreground">
-                              {t("建议渠道", "Recommended channels")}
+                              {t("建议渠道", "Channels")}
                             </span>
                             <p className="text-foreground">
                               {activeGuidance?.channels}
@@ -833,7 +873,7 @@ export function V6ContentAcademyPage() {
                           </div>
                           <div className="flex flex-col gap-1">
                             <span className="text-xs font-medium text-muted-foreground">
-                              {t("行动引导 (CTA)", "Call to action")}
+                              {t("行动引导", "Call to action")}
                             </span>
                             <p className="text-foreground">
                               {activeGuidance?.callToAction}
@@ -847,245 +887,281 @@ export function V6ContentAcademyPage() {
                               {activeGuidance?.checks}
                             </p>
                           </div>
-                        </CardContent>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  </Card>
+                        </div>
 
-                  {/* Topic Filters */}
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Select value={goalFilter} onValueChange={setGoalFilter}>
-                        <SelectTrigger className="w-[210px] bg-card">
-                          <SelectValue
-                            placeholder={t("全部内容目标", "All content goals")}
-                          />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            <SelectItem value="all">
-                              {t("全部内容目标", "All content goals")}
+                        {activeGuidance?.starterPlan &&
+                          activeGuidance.starterPlan.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <span className="text-xs font-medium text-muted-foreground">
+                                {t("起步顺序：", "Starter order:")}
+                              </span>
+                              {activeGuidance.starterPlan.map((stepTitle, idx) => (
+                                <Badge
+                                  key={`${stepTitle}-${idx}`}
+                                  variant="secondary"
+                                  className="text-xs font-normal"
+                                >
+                                  <span className="font-mono text-muted-foreground tabular-nums">
+                                    {idx + 1}.
+                                  </span>{" "}
+                                  {stepTitle}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                      </CardContent>
+                    </CollapsibleContent>
+                  </Collapsible>
+                </Card>
+
+                {/* Lightweight Topic Filter Row */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <InputGroup className="w-[220px] bg-card">
+                      <InputGroupAddon>
+                        <Search aria-hidden="true" />
+                      </InputGroupAddon>
+                      <InputGroupInput
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={t("搜索选题...", "Search topics...")}
+                        aria-label={t("搜索选题", "Search topics")}
+                      />
+                    </InputGroup>
+
+                    <Select value={goalFilter} onValueChange={setGoalFilter}>
+                      <SelectTrigger className="w-auto min-w-[132px] bg-card">
+                        <SelectValue
+                          placeholder={t("全部目标", "All goals")}
+                        />
+                      </SelectTrigger>
+                      <SelectContent className="w-max min-w-(--radix-select-trigger-width)">
+                        <SelectGroup>
+                          <SelectItem value="all" className="whitespace-nowrap">
+                            {t("全部目标", "All goals")}
+                          </SelectItem>
+                          {availableGoals.map(([key, labels]) => (
+                            <SelectItem
+                              key={key}
+                              value={key}
+                              className="whitespace-nowrap"
+                            >
+                              {labels[scriptLang]}
                             </SelectItem>
-                            {availableGoals.map(([key, labels]) => (
-                              <SelectItem key={key} value={key}>
-                                {labels[scriptLang]}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
 
-                      <ToggleGroup
-                        type="single"
-                        value={formatFilter}
-                        onValueChange={(v) => setFormatFilter(v || "all")}
-                        variant="outline"
-                        size="sm"
-                      >
-                        <ToggleGroupItem value="all">
-                          {t("全部形式", "All")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="S">
-                          {t("标准口播", "Presenter")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="C">
-                          {t("电影口播", "Cinematic")}
-                        </ToggleGroupItem>
-                        <ToggleGroupItem value="H">
-                          {t("口播+素材", "Hybrid")}
-                        </ToggleGroupItem>
-                      </ToggleGroup>
-                    </div>
-
-                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                      {filteredTopics.length} / {currentProfession.topics.length}{" "}
-                      {t("条选题", "topics")}
-                    </span>
+                    <ToggleGroup
+                      type="single"
+                      value={formatFilter}
+                      onValueChange={(v) => setFormatFilter(v || "all")}
+                      variant="outline"
+                      size="sm"
+                    >
+                      <ToggleGroupItem value="all">
+                        {t("全部", "All")}
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="S">
+                        {t("标准口播", "Presenter")}
+                      </ToggleGroupItem>
+                      <ToggleGroupItem value="C">
+                        {t("电影口播", "Cinematic")}
+                      </ToggleGroupItem>
+                    </ToggleGroup>
                   </div>
 
-                  {/* Topic Cards Grid */}
-                  {filteredTopics.length === 0 ? (
-                    <Empty className="rounded-xl border bg-card py-12">
-                      <EmptyHeader>
-                        <EmptyMedia variant="icon">
-                          <FileText aria-hidden="true" />
-                        </EmptyMedia>
-                        <EmptyTitle>
-                          {t("当前筛选下暂无选题", "No topics match these filters")}
-                        </EmptyTitle>
-                        <EmptyDescription>
-                          {t(
-                            "切换内容目标或视频形式即可查看该职业全部口播稿。",
-                            "Clear the goal or format filter to see all scripts for this profession."
-                          )}
-                        </EmptyDescription>
-                      </EmptyHeader>
-                      <EmptyContent>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setGoalFilter("all")
-                            setFormatFilter("all")
-                          }}
-                        >
-                          {t("查看该职业全部选题", "Show all topics")}
-                        </Button>
-                      </EmptyContent>
-                    </Empty>
-                  ) : (
-                    <div className="grid gap-3.5 sm:grid-cols-2">
-                      {filteredTopics.map((topic) => {
-                        const entry = topic.content[scriptLang]
-                        const goalLabel =
-                          materials.goalLabels[topic.goal]?.[scriptLang] ??
-                          topic.goal
-                        const formatLabel =
-                          materials.formatLabels[topic.format]?.[scriptLang] ??
-                          topic.format
-                        const estSec = estimateSpeakingSeconds(
-                          entry.script,
-                          scriptLang
-                        )
-                        return (
-                          <Card
-                            key={topic.id}
-                            className="flex flex-col transition-shadow hover:shadow-sm"
-                          >
-                            <CardHeader className="gap-2">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge
-                                  variant="outline"
-                                  className="font-mono text-[0.6875rem] tabular-nums"
-                                >
-                                  {topic.id}
-                                </Badge>
-                                <Badge
-                                  variant="secondary"
-                                  className="text-[0.6875rem]"
-                                >
-                                  {goalLabel}
-                                </Badge>
-                                <Badge
-                                  variant="outline"
-                                  className="text-[0.6875rem]"
-                                >
-                                  {formatLabel}
-                                </Badge>
-                              </div>
-                              <CardTitle className="text-sm font-semibold leading-snug text-foreground">
-                                {entry.title}
-                              </CardTitle>
-                              <CardAction>
-                                <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
-                                  <Clock className="size-3" aria-hidden="true" />
-                                  ~{estSec}s
-                                </span>
-                              </CardAction>
-                              <CardDescription className="line-clamp-2 text-xs">
-                                {entry.angle}
-                              </CardDescription>
-                            </CardHeader>
-
-                            <CardFooter className="mt-auto justify-between gap-2 pt-2">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                onClick={() =>
-                                  setActiveTopic({
-                                    profession: currentProfession,
-                                    topic,
-                                  })
-                                }
-                              >
-                                <FileText
-                                  data-icon="inline-start"
-                                  aria-hidden="true"
-                                />
-                                {t("阅读口播稿", "Read script")}
-                              </Button>
-
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() => handleUseTopicForVideo(topic)}
-                              >
-                                {t("用于制作", "Use script")}
-                                <ArrowRight
-                                  data-icon="inline-end"
-                                  aria-hidden="true"
-                                />
-                              </Button>
-                            </CardFooter>
-                          </Card>
-                        )
-                      })}
-                    </div>
-                  )}
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {filteredTopics.length} {t("条选题", "topics")}
+                  </span>
                 </div>
-              )}
-            </div>
+
+                {/* Clean 3-column Topic Grid */}
+                {filteredTopics.length === 0 ? (
+                  <Empty className="rounded-xl border bg-card py-12">
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <FileText aria-hidden="true" />
+                      </EmptyMedia>
+                      <EmptyTitle>
+                        {t("没有匹配的选题", "No matching topics")}
+                      </EmptyTitle>
+                      <EmptyDescription>
+                        {t(
+                          "清空搜索词或切换筛选即可查看全部选题。",
+                          "Clear your search or filters to view all topics."
+                        )}
+                      </EmptyDescription>
+                    </EmptyHeader>
+                    <EmptyContent>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setSearchQuery("")
+                          setGoalFilter("all")
+                          setFormatFilter("all")
+                        }}
+                      >
+                        {t("重置筛选", "Reset filters")}
+                      </Button>
+                    </EmptyContent>
+                  </Empty>
+                ) : (
+                  <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {filteredTopics.map((topic) => {
+                      const entry = topic.content[scriptLang]
+                      const goalLabel =
+                        materials.goalLabels[topic.goal]?.[scriptLang] ??
+                        topic.goal
+                      const estSec = estimateSpeakingSeconds(
+                        entry.script,
+                        scriptLang
+                      )
+                      return (
+                        <Card
+                          key={topic.id}
+                          className="flex flex-col transition-shadow hover:shadow-sm"
+                        >
+                          <CardHeader className="gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <Badge
+                                variant="secondary"
+                                className="text-[0.6875rem] font-normal"
+                              >
+                                {goalLabel}
+                              </Badge>
+                              <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
+                                <Clock className="size-3" aria-hidden="true" />
+                                ~{estSec}s
+                              </span>
+                            </div>
+                            <CardTitle className="text-sm font-semibold leading-snug text-foreground">
+                              {entry.title}
+                            </CardTitle>
+                            <CardDescription className="line-clamp-2 text-xs">
+                              {entry.angle}
+                            </CardDescription>
+                          </CardHeader>
+
+                          <CardFooter className="mt-auto justify-between gap-2 pt-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                setActiveTopic({
+                                  profession: currentProfession,
+                                  topic,
+                                })
+                              }
+                            >
+                              <FileText
+                                data-icon="inline-start"
+                                aria-hidden="true"
+                              />
+                              {t("阅读口播稿", "Read script")}
+                            </Button>
+
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleUseTopicForVideo(topic)}
+                            >
+                              {t("用于制作", "Use script")}
+                              <ArrowRight
+                                data-icon="inline-end"
+                                aria-hidden="true"
+                              />
+                            </Button>
+                          </CardFooter>
+                        </Card>
+                      )
+                    })}
+                  </div>
+                )}
+              </>
+            )}
           </TabsContent>
 
-          {/* 12-Week Publishing Playbook Tab */}
-          <TabsContent value="guide" className="m-0 flex flex-col gap-5">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {materials.publishingGuide.method.map((step, idx) => (
-                <Card key={idx}>
-                  <CardHeader>
-                    <Badge
-                      variant="secondary"
-                      className="w-fit font-mono text-xs tabular-nums"
+          {/* Publishing Playbook Tab — Unified Editorial Document Layout */}
+          <TabsContent value="guide" className="m-0">
+            <Card className="overflow-hidden">
+              {/* Section 1: 4-step editorial principles strip */}
+              <div className="px-6 py-5">
+                <div className="mb-4 flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {t("内容策划四步法", "Four-step content method")}
+                  </h3>
+                  <span className="text-xs text-muted-foreground">
+                    {t("单条视频只解决一个真实问题", "One video, one concrete decision")}
+                  </span>
+                </div>
+                <div className="grid divide-y divide-border/70 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+                  {materials.publishingGuide.method.map((step, idx) => (
+                    <div
+                      key={idx}
+                      className={cn(
+                        "flex flex-col gap-1.5 py-3 sm:py-2",
+                        idx > 0 && "lg:pl-5",
+                        idx < materials.publishingGuide.method.length - 1 &&
+                          "lg:pr-5"
+                      )}
                     >
-                      0{idx + 1}
-                    </Badge>
-                    <CardTitle className="text-sm font-semibold">
-                      {step.title[scriptLang]}
-                    </CardTitle>
-                    <CardDescription className="text-xs leading-relaxed">
-                      {step.body[scriptLang]}
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
-              ))}
-            </div>
+                      <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
+                        0{idx + 1}
+                      </span>
+                      <p className="text-sm font-semibold text-foreground">
+                        {step.title[scriptLang]}
+                      </p>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {step.body[scriptLang]}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
 
-            <div className="grid gap-4 md:grid-cols-3">
-              {materials.publishingGuide.schedule.map((phase, idx) => (
-                <Card key={idx}>
-                  <CardHeader>
-                    <CardTitle className="text-sm font-semibold">
-                      {phase.title[scriptLang]}
-                    </CardTitle>
-                    <CardDescription className="text-xs leading-relaxed">
-                      {phase.body[scriptLang]}
-                    </CardDescription>
-                  </CardHeader>
-                </Card>
-              ))}
-            </div>
+              <Separator />
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base font-semibold">
+              {/* Section 2: 12-week horizontal timeline */}
+              <div className="bg-muted/20 px-6 py-5">
+                <h3 className="mb-4 text-sm font-semibold text-foreground">
+                  {t("12 周起步节奏", "12-week rollout cadence")}
+                </h3>
+                <ol className="grid gap-5 md:grid-cols-3">
+                  {materials.publishingGuide.schedule.map((phase, idx) => (
+                    <li key={idx} className="relative flex flex-col gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand-navy font-mono text-xs font-semibold text-white tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <span className="text-sm font-semibold text-foreground">
+                          {phase.title[scriptLang]}
+                        </span>
+                      </div>
+                      <p className="pl-8 text-xs leading-relaxed text-muted-foreground">
+                        {phase.body[scriptLang]}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <Separator />
+
+              {/* Section 3: Platform cadence table */}
+              <div className="px-6 py-5">
+                <h3 className="mb-3 text-sm font-semibold text-foreground">
                   {t("各平台起步发布节奏", "Platform starter cadence")}
-                </CardTitle>
-                <CardDescription>
-                  {t(
-                    "建议围绕同一类客户高频问题做系列，按答疑、对比、演示、回复评论轮换。",
-                    "Build a repeatable series around one buyer question, rotating through Q&A, comparisons, demos, and comment replies."
-                  )}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
+                </h3>
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t("平台", "Platform")}</TableHead>
-                      <TableHead>{t("建议节奏", "Cadence")}</TableHead>
+                      <TableHead className="w-[160px]">{t("平台", "Platform")}</TableHead>
+                      <TableHead className="w-[140px]">{t("建议节奏", "Cadence")}</TableHead>
                       <TableHead>{t("执行方法", "Approach")}</TableHead>
-                      <TableHead>{t("关注指标", "What to track")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1095,17 +1171,14 @@ export function V6ContentAcademyPage() {
                         <TableCell className="whitespace-nowrap font-mono text-xs">
                           {pf.cadence[scriptLang]}
                         </TableCell>
-                        <TableCell className="max-w-md whitespace-normal text-xs text-muted-foreground">
+                        <TableCell className="whitespace-normal text-xs leading-relaxed text-muted-foreground">
                           {pf.approach[scriptLang]}
-                        </TableCell>
-                        <TableCell className="max-w-xs whitespace-normal text-xs text-muted-foreground">
-                          {pf.measure[scriptLang]}
                         </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
-              </CardContent>
+              </div>
             </Card>
           </TabsContent>
         </Tabs>
@@ -1124,9 +1197,6 @@ export function V6ContentAcademyPage() {
             <>
               <SheetHeader className="gap-2 border-b pb-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="font-mono text-xs">
-                    {activeTopic.topic.id}
-                  </Badge>
                   <Badge variant="secondary" className="text-xs">
                     {activeTopic.profession.name[scriptLang]}
                   </Badge>
@@ -1146,29 +1216,18 @@ export function V6ContentAcademyPage() {
                   {activeTopic.topic.content[scriptLang].angle}
                 </SheetDescription>
                 <div className="pt-1">
-                  <ToggleGroup
-                    type="single"
+                  <ScriptLanguagePill
                     value={scriptLang}
-                    onValueChange={(v) => {
-                      if (v === "zh-CN" || v === "en" || v === "es") {
-                        setScriptLang(v)
-                      }
-                    }}
-                    variant="outline"
-                    size="sm"
-                  >
-                    <ToggleGroupItem value="zh-CN">简体中文</ToggleGroupItem>
-                    <ToggleGroupItem value="en">English</ToggleGroupItem>
-                    <ToggleGroupItem value="es">Español</ToggleGroupItem>
-                  </ToggleGroup>
+                    onChange={handleLanguageChange}
+                  />
                 </div>
               </SheetHeader>
 
               <ScrollArea className="flex-1 px-6 py-5">
-                <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-3">
                   <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
                     <Layers className="size-3.5" aria-hidden="true" />
-                    {t("完整口播稿（可直接朗读或按需微调）", "Full spoken script")}
+                    {t("完整口播稿", "Full spoken script")}
                   </div>
                   <div className="rounded-xl border bg-muted/35 p-4 text-sm leading-relaxed whitespace-pre-line text-foreground">
                     {activeTopic.topic.content[scriptLang].script}
@@ -1184,14 +1243,17 @@ export function V6ContentAcademyPage() {
                     void handleCopyScript(activeTopic.topic, scriptLang)
                   }
                 >
-                  {copiedId === activeTopic.topic.id ? (
-                    <Check data-icon="inline-start" aria-hidden="true" />
-                  ) : (
-                    <Copy data-icon="inline-start" aria-hidden="true" />
-                  )}
-                  {copiedId === activeTopic.topic.id
-                    ? t("已复制", "Copied")
-                    : t("复制口播稿", "Copy script")}
+                  <AppMorphIcon
+                    icon={
+                      copiedId === activeTopic.topic.id
+                        ? v6CopyMorphIcons.active
+                        : v6CopyMorphIcons.idle
+                    }
+                    spring={statusMorphSpring}
+                    size={15}
+                    data-icon="inline-start"
+                  />
+                  {t("复制口播稿", "Copy script")}
                 </Button>
 
                 <Button
@@ -1202,7 +1264,7 @@ export function V6ContentAcademyPage() {
                     handleUseTopicForVideo(target, scriptLang)
                   }}
                 >
-                  {t("带入脚本去制作视频", "Create video with this script")}
+                  {t("带入脚本去制作", "Create video")}
                   <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </Button>
               </SheetFooter>
@@ -1210,6 +1272,9 @@ export function V6ContentAcademyPage() {
           )}
         </SheetContent>
       </Sheet>
+
+      {/* Reused Workspace Create Video Wizard Modal */}
+      <V6CreateWizardDialog open={wizardOpen} onOpenChange={setWizardOpen} />
     </main>
   )
 }

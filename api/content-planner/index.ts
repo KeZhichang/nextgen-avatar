@@ -10,6 +10,7 @@ import {
   getProviderKeyAvailability,
   resolveProviderApiKey,
   runOpenAiCompatibleChat,
+  streamOpenAiCompatibleChat,
   type PlannerAiConfig,
   type PlannerAiProviderId,
 } from "../_lib/planner-ai.js"
@@ -18,6 +19,76 @@ function sendJson(res: ServerResponse, status: number, payload: unknown) {
   res.statusCode = status
   res.setHeader("Content-Type", "application/json; charset=utf-8")
   res.end(JSON.stringify(payload))
+}
+
+function initSse(res: ServerResponse) {
+  res.statusCode = 200
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8")
+  res.setHeader("Cache-Control", "no-cache, no-transform")
+  res.setHeader("Connection", "keep-alive")
+  res.setHeader("X-Accel-Buffering", "no")
+  const flushable = res as ServerResponse & { flushHeaders?: () => void }
+  flushable.flushHeaders?.()
+}
+
+function writeSseEvent(res: ServerResponse, event: string, data: unknown) {
+  if (res.writableEnded) return
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+}
+
+function unescapeJsonFragment(fragment: string): string {
+  return fragment
+    .replace(/\\n/g, "\n")
+    .replace(/\\r/g, "")
+    .replace(/\\t/g, "  ")
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, "\\")
+}
+
+function extractInProgressPreview(partialLine: string): {
+  title: string
+  scriptPreview: string
+} {
+  const titleMatch = partialLine.match(/"title"\s*:\s*"((?:\\.|[^"\\])*)/)
+  const scriptMatch = partialLine.match(
+    /"scriptText"\s*:\s*"((?:\\.|[^"\\])*)/
+  )
+  return {
+    title: titleMatch?.[1] ? unescapeJsonFragment(titleMatch[1]) : "",
+    scriptPreview: scriptMatch?.[1]
+      ? unescapeJsonFragment(scriptMatch[1])
+      : "",
+  }
+}
+
+type RawPlanItem = {
+  title?: string
+  angle?: string
+  pillar?: string
+  whySelected?: string
+  suggestedStyle?: string
+  scriptText?: string
+  claimNotes?: string[]
+}
+
+function normalizePlanItem(item: RawPlanItem) {
+  return {
+    title: String(item.title || "Untitled topic"),
+    angle: String(item.angle || ""),
+    pillar: String(item.pillar || "Education"),
+    whySelected: String(item.whySelected || ""),
+    suggestedStyle:
+      item.suggestedStyle === "cinematic"
+        ? ("cinematic" as const)
+        : ("presenter" as const),
+    scriptText: String(item.scriptText || ""),
+    claimNotes: Array.isArray(item.claimNotes)
+      ? item.claimNotes
+          .map((n) => String(n).trim())
+          .filter(Boolean)
+          .slice(0, 4)
+      : [],
+  }
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -36,13 +107,17 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return JSON.parse(text) as Record<string, unknown>
 }
 
-function getAdminSupabase(): SupabaseClient | null {
-  const env = resolveRuntimeEnv(process.env)
-  if (!env.supabaseUrl || !env.supabaseServiceRoleKey) return null
-  return createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
+function getAdminSupabase(
+  env: Record<string, string | undefined>
+): SupabaseClient | null {
+  const resolved = resolveRuntimeEnv(env)
+  if (!resolved.supabaseUrl || !resolved.supabaseServiceRoleKey) return null
+  return createClient(resolved.supabaseUrl, resolved.supabaseServiceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
 }
+
+let inMemoryConfig: PlannerAiConfig = { ...DEFAULT_PLANNER_AI_CONFIG }
 
 async function getBearerUser(
   req: IncomingMessage,
@@ -72,7 +147,7 @@ async function getBearerUser(
 }
 
 async function loadAiConfig(admin: SupabaseClient | null): Promise<PlannerAiConfig> {
-  if (!admin) return { ...DEFAULT_PLANNER_AI_CONFIG }
+  if (!admin) return { ...inMemoryConfig }
   const { data, error } = await admin
     .from("planner_ai_settings")
     .select("*")
@@ -134,21 +209,26 @@ async function logUsage(
 }
 
 function languageInstruction(lang: string): string {
-  if (lang === "en") return "Write in natural, conversational American English."
-  if (lang === "es") return "Write in natural, conversational Spanish."
-  return "Write in natural, conversational Simplified Chinese (简体中文)."
+  if (lang === "en") {
+    return "STRICT LANGUAGE RULE: Write EVERY output field (title, angle, pillar, whySelected, scriptText, claimNotes) strictly in natural, conversational American English, regardless of the language used in the user's business profile."
+  }
+  if (lang === "es") {
+    return "STRICT LANGUAGE RULE: Write EVERY output field (title, angle, pillar, whySelected, scriptText, claimNotes) strictly in natural, conversational Spanish, regardless of the language used in the user's business profile."
+  }
+  return "STRICT LANGUAGE RULE: Write EVERY output field (title, angle, pillar, whySelected, scriptText, claimNotes) strictly in natural, conversational Simplified Chinese (简体中文), even if the user's business profile or notes are in English."
 }
 
-export default async function handler(
+export async function handleContentPlannerRequest(
   req: IncomingMessage,
-  res: ServerResponse
+  res: ServerResponse,
+  env: Record<string, string | undefined> = process.env
 ) {
-  if (applyPublicCors(req, res, process.env)) return
+  if (applyPublicCors(req, res, env)) return
   if (req.method !== "POST") {
     return sendJson(res, 405, { code: "method_not_allowed", message: "Use POST" })
   }
 
-  const admin = getAdminSupabase()
+  const admin = getAdminSupabase(env)
   let body: Record<string, unknown>
   try {
     body = await readJsonBody(req)
@@ -161,7 +241,7 @@ export default async function handler(
 
   const action = String(body.action || "")
   const user = await getBearerUser(req, admin)
-  const keyAvailability = getProviderKeyAvailability(process.env)
+  const keyAvailability = getProviderKeyAvailability(env)
 
   if (action === "get_config") {
     const config = await loadAiConfig(admin)
@@ -213,6 +293,8 @@ export default async function handler(
       updatedAt: new Date().toISOString(),
     }
 
+    inMemoryConfig = { ...nextConfig }
+
     if (admin) {
       const { error } = await admin.from("planner_ai_settings").upsert({
         id: "default",
@@ -251,7 +333,7 @@ export default async function handler(
     const provider = (body.provider as PlannerAiProviderId) || stored.provider
     const baseUrl = String(body.baseUrl || stored.baseUrl).trim()
     const model = String(body.model || stored.fastModel || stored.defaultModel).trim()
-    const { key, envVarName } = resolveProviderApiKey(provider, process.env)
+    const { key, envVarName } = resolveProviderApiKey(provider, env)
     if (!key) {
       return sendJson(res, 422, {
         code: "missing_api_key",
@@ -326,7 +408,7 @@ export default async function handler(
     })
   }
 
-  const { key, envVarName } = resolveProviderApiKey(config.provider, process.env)
+  const { key, envVarName } = resolveProviderApiKey(config.provider, env)
   if (!key) {
     return sendJson(res, 503, {
       code: "missing_api_key",
@@ -434,6 +516,172 @@ export default async function handler(
     const avoidTitles = Array.isArray(body.avoidTitles)
       ? body.avoidTitles.map(String).slice(0, 20)
       : []
+    const wantStream = body.stream === true && action === "generate_plan"
+
+    const userPromptContent = [
+      languageInstruction(language),
+      `Generate exactly ${count} video item(s).`,
+      `Role / Profession: ${String(profile.roleLabel || "Business professional")}`,
+      `Business Description: ${String(profile.description || "")}`,
+      `Services: ${Array.isArray(profile.services) ? profile.services.join(", ") : ""}`,
+      `Ideal Customers: ${Array.isArray(profile.audiences) ? profile.audiences.join(", ") : ""}`,
+      `Marketing Goals: ${Array.isArray(profile.goals) ? profile.goals.join(", ") : "Build trust & educate audience"}`,
+      `Tone: ${String(profile.tone || "conversational")}`,
+      profile.market ? `Market / Area: ${String(profile.market)}` : "",
+      profile.brandNotes ? `Brand Notes / Boundaries: ${String(profile.brandNotes)}` : "",
+      focusNote ? `This Period Focus / Update: ${focusNote}` : "",
+      avoidTitles.length
+        ? `Do NOT repeat these existing/previous topics: ${avoidTitles.join(" | ")}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+
+    const commonRules =
+      "You are an expert short-video content strategist and spoken-script writer for NextGen Avatar. Generate practical, evergreen, business-specific short-video topics and complete ready-to-read spoken scripts (~45-65 seconds each). Rules: 1) Spoken script must contain ONLY what the presenter says aloud—no stage directions, camera cues, or [brackets]. 2) Never invent fake client results, unverified statistics, or guaranteed outcomes. 3) Keep topics diverse across customer questions, comparisons, process explanations, and misconceptions. 4) claimNotes must ONLY list specific numbers, policy claims, or client case details in the script that the user needs to verify—return an empty array [] if none exist; NEVER write meta notes about what was omitted."
+
+    if (wantStream) {
+      initSse(res)
+      let ndjsonBuffer = ""
+      let emittedCount = 0
+      let lastPreviewAt = 0
+      let lastPreviewKey = ""
+
+      const tryFlushCompleteLines = () => {
+        let newlineIdx = ndjsonBuffer.indexOf("\n")
+        while (newlineIdx !== -1) {
+          const line = ndjsonBuffer.slice(0, newlineIdx).trim()
+          ndjsonBuffer = ndjsonBuffer.slice(newlineIdx + 1)
+          if (
+            line &&
+            !line.startsWith("```") &&
+            line.startsWith("{") &&
+            line.endsWith("}") &&
+            emittedCount < count
+          ) {
+            try {
+              const parsedItem = JSON.parse(line) as RawPlanItem
+              if (parsedItem && (parsedItem.title || parsedItem.scriptText)) {
+                const normalized = normalizePlanItem(parsedItem)
+                writeSseEvent(res, "item", {
+                  index: emittedCount,
+                  item: normalized,
+                })
+                emittedCount += 1
+              }
+            } catch {
+              // Skip unparseable line
+            }
+          }
+          newlineIdx = ndjsonBuffer.indexOf("\n")
+        }
+      }
+
+      try {
+        const completion = await streamOpenAiCompatibleChat({
+          baseUrl: config.baseUrl,
+          apiKey: key,
+          model: config.defaultModel,
+          temperature: 0.7,
+          maxTokens: count * 750 + 600,
+          messages: [
+            {
+              role: "system",
+              content: `${commonRules} Output strictly in NDJSON format: output exactly ${count} lines, where each line is one single-line JSON object with keys "title", "angle", "pillar", "whySelected", "suggestedStyle" ("presenter" | "cinematic"), "scriptText", "claimNotes" (string[]). Do NOT wrap in an array, do NOT use markdown code fences.`,
+            },
+            {
+              role: "user",
+              content: userPromptContent,
+            },
+          ],
+          onDelta: (chunk) => {
+            ndjsonBuffer += chunk
+            tryFlushCompleteLines()
+            const now = Date.now()
+            if (emittedCount < count && now - lastPreviewAt >= 45) {
+              const preview = extractInProgressPreview(ndjsonBuffer)
+              if (preview.title || preview.scriptPreview) {
+                const previewKey = `${emittedCount}|${preview.title}|${preview.scriptPreview}`
+                if (previewKey !== lastPreviewKey) {
+                  lastPreviewKey = previewKey
+                  lastPreviewAt = now
+                  writeSseEvent(res, "preview", {
+                    index: emittedCount,
+                    title: preview.title,
+                    scriptPreview: preview.scriptPreview,
+                  })
+                }
+              }
+            }
+          },
+        })
+
+        // Flush final trailing line if model omitted trailing newline
+        if (ndjsonBuffer.trim()) {
+          ndjsonBuffer += "\n"
+          tryFlushCompleteLines()
+        }
+
+        // Fallback if model returned single JSON object instead of NDJSON
+        if (emittedCount === 0) {
+          const fallbackParsed = extractJsonObject<{ items?: RawPlanItem[] }>(
+            completion.content
+          )
+          const fallbackItems = Array.isArray(fallbackParsed.items)
+            ? fallbackParsed.items.slice(0, count)
+            : []
+          for (const rawItem of fallbackItems) {
+            writeSseEvent(res, "item", {
+              index: emittedCount,
+              item: normalizePlanItem(rawItem),
+            })
+            emittedCount += 1
+          }
+        }
+
+        await logUsage(admin, {
+          userId: user?.id,
+          action,
+          provider: config.provider,
+          model: completion.model,
+          inputTokens: completion.inputTokens,
+          outputTokens: completion.outputTokens,
+          latencyMs: completion.latencyMs,
+          status: "ok",
+        })
+
+        if (emittedCount === 0) {
+          writeSseEvent(res, "error", { message: "empty_plan_items" })
+        } else {
+          writeSseEvent(res, "done", {
+            total: emittedCount,
+            model: completion.model,
+            usage: {
+              inputTokens: completion.inputTokens,
+              outputTokens: completion.outputTokens,
+            },
+          })
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "plan_generation_failed"
+        await logUsage(admin, {
+          userId: user?.id,
+          action,
+          provider: config.provider,
+          model: config.defaultModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          latencyMs: 0,
+          status: "error",
+          errorCode: message.slice(0, 120),
+        })
+        writeSseEvent(res, "error", { message })
+      } finally {
+        if (!res.writableEnded) res.end()
+      }
+      return
+    }
 
     try {
       const completion = await runOpenAiCompatibleChat({
@@ -446,29 +694,11 @@ export default async function handler(
         messages: [
           {
             role: "system",
-            content:
-              "You are an expert short-video content strategist and spoken-script writer for NextGen Avatar. Generate practical, evergreen, business-specific short-video topics and complete ready-to-read spoken scripts (~45-65 seconds each). Rules: 1) Spoken script must contain ONLY what the presenter says aloud—no stage directions, camera cues, or [brackets]. 2) Never invent fake client results, unverified statistics, or guaranteed outcomes. 3) Keep topics diverse across customer questions, comparisons, process explanations, and misconceptions. Return valid JSON ONLY with shape: { \"items\": [ { \"title\": string, \"angle\": string, \"pillar\": string, \"whySelected\": string, \"suggestedStyle\": \"presenter\" | \"cinematic\", \"scriptText\": string, \"claimNotes\": string[] } ] }.",
+            content: `${commonRules} Return valid JSON ONLY with shape: { "items": [ { "title": string, "angle": string, "pillar": string, "whySelected": string, "suggestedStyle": "presenter" | "cinematic", "scriptText": string, "claimNotes": string[] } ] }.`,
           },
           {
             role: "user",
-            content: [
-              languageInstruction(language),
-              `Generate exactly ${count} video item(s).`,
-              `Role / Profession: ${String(profile.roleLabel || "Business professional")}`,
-              `Business Description: ${String(profile.description || "")}`,
-              `Services: ${Array.isArray(profile.services) ? profile.services.join(", ") : ""}`,
-              `Ideal Customers: ${Array.isArray(profile.audiences) ? profile.audiences.join(", ") : ""}`,
-              `Marketing Goals: ${Array.isArray(profile.goals) ? profile.goals.join(", ") : "Build trust & educate audience"}`,
-              `Tone: ${String(profile.tone || "conversational")}`,
-              profile.market ? `Market / Area: ${String(profile.market)}` : "",
-              profile.brandNotes ? `Brand Notes / Boundaries: ${String(profile.brandNotes)}` : "",
-              focusNote ? `This Period Focus / Update: ${focusNote}` : "",
-              avoidTitles.length
-                ? `Do NOT repeat these existing/previous topics: ${avoidTitles.join(" | ")}`
-                : "",
-            ]
-              .filter(Boolean)
-              .join("\n"),
+            content: userPromptContent,
           },
         ],
       })
@@ -484,32 +714,13 @@ export default async function handler(
         status: "ok",
       })
 
-      const parsed = extractJsonObject<{
-        items?: Array<{
-          title?: string
-          angle?: string
-          pillar?: string
-          whySelected?: string
-          suggestedStyle?: string
-          scriptText?: string
-          claimNotes?: string[]
-        }>
-      }>(completion.content)
+      const parsed = extractJsonObject<{ items?: RawPlanItem[] }>(
+        completion.content
+      )
 
       const items = (Array.isArray(parsed.items) ? parsed.items : [])
         .slice(0, count)
-        .map((item) => ({
-          title: String(item.title || "Untitled topic"),
-          angle: String(item.angle || ""),
-          pillar: String(item.pillar || "Education"),
-          whySelected: String(item.whySelected || ""),
-          suggestedStyle:
-            item.suggestedStyle === "cinematic" ? "cinematic" : "presenter",
-          scriptText: String(item.scriptText || ""),
-          claimNotes: Array.isArray(item.claimNotes)
-            ? item.claimNotes.slice(0, 4).map(String)
-            : [],
-        }))
+        .map(normalizePlanItem)
 
       if (!items.length) {
         throw new Error("empty_plan_items")
@@ -553,6 +764,70 @@ export default async function handler(
         code: "invalid_rewrite",
         message: "scriptText and instruction are required.",
       })
+    }
+
+    if (body.stream === true) {
+      initSse(res)
+      try {
+        const completion = await streamOpenAiCompatibleChat({
+          baseUrl: config.baseUrl,
+          apiKey: key,
+          model: config.fastModel || config.defaultModel,
+          temperature: 0.5,
+          maxTokens: 1200,
+          messages: [
+            {
+              role: "system",
+              content:
+                "You revise a short-video spoken script based on the user's editing instruction. Keep all verified facts intact, never invent claims or numbers, and output ONLY the revised spoken script text—no JSON, no markdown, no title, no camera notes or stage directions.",
+            },
+            {
+              role: "user",
+              content: `${languageInstruction(language)}\nTitle: ${title}\nInstruction: ${instruction}\nCurrent Script:\n${scriptText}`,
+            },
+          ],
+          onDelta: (chunk) => {
+            writeSseEvent(res, "delta", { text: chunk })
+          },
+        })
+
+        await logUsage(admin, {
+          userId: user?.id,
+          action: "rewrite_script",
+          provider: config.provider,
+          model: completion.model,
+          inputTokens: completion.inputTokens,
+          outputTokens: completion.outputTokens,
+          latencyMs: completion.latencyMs,
+          status: "ok",
+        })
+
+        writeSseEvent(res, "done", {
+          scriptText: completion.content,
+          model: completion.model,
+          usage: {
+            inputTokens: completion.inputTokens,
+            outputTokens: completion.outputTokens,
+          },
+        })
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "rewrite_failed"
+        await logUsage(admin, {
+          userId: user?.id,
+          action: "rewrite_script",
+          provider: config.provider,
+          model: config.fastModel || config.defaultModel,
+          inputTokens: 0,
+          outputTokens: 0,
+          latencyMs: 0,
+          status: "error",
+          errorCode: message.slice(0, 120),
+        })
+        writeSseEvent(res, "error", { message })
+      } finally {
+        if (!res.writableEnded) res.end()
+      }
+      return
     }
 
     try {
@@ -621,4 +896,11 @@ export default async function handler(
   }
 
   return sendJson(res, 400, { code: "unknown_action", message: `Unknown action: ${action}` })
+}
+
+export default async function handler(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  return handleContentPlannerRequest(req, res, process.env)
 }

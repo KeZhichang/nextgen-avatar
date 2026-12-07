@@ -5,7 +5,6 @@ import {
   Globe,
   RefreshCw,
   Save,
-  ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react"
 import { toast } from "sonner"
@@ -100,9 +99,9 @@ const PROVIDER_PRESETS: Record<
     baseUrl: "https://zx.token6688.com/v1",
     envVar: "ZHIXIN_API_KEY",
     models: [
-      { id: "deepseek-v4-flash", noteZh: "极速高性价比（推荐）", noteEn: "Fast & low cost (Recommended)" },
-      { id: "gm-3.8-flash", noteZh: "Flash 口播均衡", noteEn: "Balanced Flash copywriting" },
-      { id: "gpt-5.4-mini", noteZh: "英文口播自然", noteEn: "Natural English scripts" },
+      { id: "deepseek-v4.1-flash", noteZh: "最新极速低价（推荐）", noteEn: "Latest fast & low cost (Recommended)" },
+      { id: "gm-3.8-flash", noteZh: "Flash 均衡口播", noteEn: "Balanced Flash scripts" },
+      { id: "gpt-6.2-sol", noteZh: "英文口播自然", noteEn: "Natural English copy" },
       { id: "gemini-4-neon", noteZh: "强推理多语言", noteEn: "Stronger multilingual reasoning" },
     ],
   },
@@ -112,8 +111,9 @@ const PROVIDER_PRESETS: Record<
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     envVar: "GEMINI_API_KEY",
     models: [
-      { id: "gemini-2.5-flash", noteZh: "主力推荐 · 快且稳定", noteEn: "Recommended · Fast & reliable" },
-      { id: "gemini-2.5-flash-lite", noteZh: "超低成本 · 适合改稿提取", noteEn: "Ultra low cost · Fast edits" },
+      { id: "gemini-3.8-flash", noteZh: "最新主力 Flash（推荐）", noteEn: "Latest flagship Flash (Recommended)" },
+      { id: "gemini-3.5-flash-lite", noteZh: "超低成本 · 适合改稿提取", noteEn: "Ultra low cost · Fast edits" },
+      { id: "gemini-4-neon", noteZh: "Gemini 4 · 强推理多语言", noteEn: "Gemini 4 · Strong multilingual" },
     ],
   },
   openai: {
@@ -122,8 +122,9 @@ const PROVIDER_PRESETS: Record<
     baseUrl: "https://api.openai.com/v1",
     envVar: "OPENAI_API_KEY",
     models: [
-      { id: "gpt-4.1-mini", noteZh: "美式英语口播推荐", noteEn: "Recommended for US English" },
-      { id: "gpt-4o-mini", noteZh: "经济稳定", noteEn: "Cost-effective & stable" },
+      { id: "gpt-6-luna", noteZh: "最新高性价比高速（推荐）", noteEn: "Latest fast & cost-efficient (Recommended)" },
+      { id: "gpt-6.1-terra", noteZh: "高速均衡", noteEn: "Fast & balanced" },
+      { id: "gpt-6.2-sol", noteZh: "主力全能", noteEn: "Primary all-rounder" },
     ],
   },
   deepseek: {
@@ -132,7 +133,8 @@ const PROVIDER_PRESETS: Record<
     baseUrl: "https://api.deepseek.com/v1",
     envVar: "DEEPSEEK_API_KEY",
     models: [
-      { id: "deepseek-chat", noteZh: "中文口播高性价比", noteEn: "High value for Chinese scripts" },
+      { id: "deepseek-flash", noteZh: "V4.1 Flash · 极速高性价比（推荐）", noteEn: "V4.1 Flash · Fast & low cost (Recommended)" },
+      { id: "deepseek-v4-pro", noteZh: "深度推理备用", noteEn: "Deep reasoning" },
     ],
   },
   custom: {
@@ -144,50 +146,11 @@ const PROVIDER_PRESETS: Record<
   },
 }
 
-const MODEL_COST_BENCHMARKS = [
-  {
-    tierZh: "超低成本 Flash-Lite / DeepSeek",
-    tierEn: "Ultra-budget Flash-Lite / DeepSeek",
-    models: "gemini-2.5-flash-lite / deepseek-chat",
-    unitPrice: "$0.10–$0.27 in · $0.40–$1.10 out / 1M",
-    perBatch: "~$0.001–$0.003 (¥0.01–¥0.02)",
-    recommendationZh: "官网提取、一键改稿首选",
-    recommendationEn: "Best for extraction & quick edits",
-  },
-  {
-    tierZh: "均衡主力 Flash / Mini（推荐）",
-    tierEn: "Balanced Flash / Mini (Recommended)",
-    models: "gemini-2.5-flash / gpt-4.1-mini / gpt-4o-mini",
-    unitPrice: "$0.15–$0.40 in · $0.60–$2.50 out / 1M",
-    perBatch: "~$0.002–$0.007 (¥0.015–¥0.05)",
-    recommendationZh: "官方直连稳定、口播自然，成本可忽略",
-    recommendationEn: "Official SLA, natural speech, negligible cost",
-  },
-  {
-    tierZh: "中转站（如智信 AIGC）",
-    tierEn: "Relay gateway (e.g. Zhixin AIGC)",
-    models: "deepseek-v4-flash / gm-3.8-flash / gpt-5.4-mini",
-    unitPrice: "按实时渠道估价计费",
-    perBatch: "接近或略低于官方价",
-    recommendationZh: "适合测试联调；生产建议保留官方直连兜底",
-    recommendationEn: "Good for testing; keep official fallback for prod",
-  },
-  {
-    tierZh: "旗舰大模型（不推荐日常写稿）",
-    tierEn: "Flagship models (Overkill for scripts)",
-    models: "GPT-5 / Claude Sonnet / Gemini Pro",
-    unitPrice: "$1.25–$3.00 in · $10–$15 out / 1M",
-    perBatch: "~$0.03–$0.05 (¥0.20–¥0.40)",
-    recommendationZh: "贵 10–30 倍且延迟更高，写口播无必要",
-    recommendationEn: "10–30x pricier and slower without clear gain",
-  },
-] as const
-
 const DEFAULT_STATE: PlannerAiSettingsState = {
   provider: "zhixin",
   baseUrl: PROVIDER_PRESETS.zhixin.baseUrl,
-  defaultModel: "deepseek-v4-flash",
-  fastModel: "deepseek-v4-flash",
+  defaultModel: "deepseek-v4.1-flash",
+  fastModel: "deepseek-v4.1-flash",
   enabled: true,
   allowWebsiteFetch: true,
 }
@@ -233,13 +196,9 @@ export function AdminAiSettingsView() {
   } | null>(null)
 
   async function fetchConfig() {
-    if (!isLiveSupabase) {
-      setConfig(readLocalConfig())
-      return
-    }
     setLoading(true)
     try {
-      const token = await getAccessToken()
+      const token = isLiveSupabase ? await getAccessToken() : null
       const res = await fetch("/api/content-planner", {
         method: "POST",
         headers: {
@@ -265,11 +224,10 @@ export function AdminAiSettingsView() {
   }
 
   useEffect(() => {
-    if (!isLiveSupabase) return
     let cancelled = false
     void (async () => {
       try {
-        const token = await getAccessToken()
+        const token = isLiveSupabase ? await getAccessToken() : null
         const res = await fetch("/api/content-planner", {
           method: "POST",
           headers: {
@@ -325,29 +283,29 @@ export function AdminAiSettingsView() {
     setSaving(true)
     try {
       localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(config))
-      if (isLiveSupabase) {
-        const token = await getAccessToken()
-        const res = await fetch("/api/content-planner", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({
-            action: "save_config",
-            ...config,
-          }),
-        })
-        const data = (await res.json()) as {
-          config?: PlannerAiSettingsState
-          message?: string
-        }
-        if (!res.ok) {
-          toast.error(data.message || t("保存失败", "Failed to save"))
-          return
-        }
-        if (data.config) setConfig(data.config)
+      const token = isLiveSupabase ? await getAccessToken() : null
+      const res = await fetch("/api/content-planner", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          action: "save_config",
+          ...config,
+        }),
+      })
+      const data = (await res.json()) as {
+        config?: PlannerAiSettingsState
+        keyAvailability?: Record<PlannerAiProviderId, boolean>
+        message?: string
       }
+      if (!res.ok) {
+        toast.error(data.message || t("保存失败", "Failed to save"))
+        return
+      }
+      if (data.config) setConfig(data.config)
+      if (data.keyAvailability) setKeyAvailability(data.keyAvailability)
       toast.success(t("AI 模型配置已保存", "AI model settings saved"))
     } catch {
       toast.error(t("保存失败，请检查网络", "Save failed. Check connection."))
@@ -357,20 +315,10 @@ export function AdminAiSettingsView() {
   }
 
   async function handleTestConnection() {
-    if (!isLiveSupabase) {
-      setTestResult({
-        ok: true,
-        message: t(
-          "当前为本地演示模式，部署到测试/生产环境并配置服务端 API Key 后即可发起真实连通性测试。",
-          "Local demo mode active. Configure the server API key in staging/production to run a live ping."
-        ),
-      })
-      return
-    }
     setTesting(true)
     setTestResult(null)
     try {
-      const token = await getAccessToken()
+      const token = isLiveSupabase ? await getAccessToken() : null
       const res = await fetch("/api/content-planner", {
         method: "POST",
         headers: {
@@ -381,7 +329,7 @@ export function AdminAiSettingsView() {
           action: "test_connection",
           provider: config.provider,
           baseUrl: config.baseUrl,
-          model: config.fastModel || config.defaultModel,
+          model: config.defaultModel || config.fastModel,
         }),
       })
       const data = (await res.json()) as {
@@ -404,7 +352,6 @@ export function AdminAiSettingsView() {
           `Connected · Model ${data.model} · ${data.latencyMs}ms`
         ),
       })
-      void fetchConfig()
     } catch {
       setTestResult({
         ok: false,
@@ -420,19 +367,6 @@ export function AdminAiSettingsView() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Alert>
-        <ShieldCheck aria-hidden="true" />
-        <AlertTitle>
-          {t("统一 OpenAI 兼容协议 · 密钥仅存服务端", "OpenAI-compatible routing · Keys stay server-side")}
-        </AlertTitle>
-        <AlertDescription>
-          {t(
-            "在此切换中转站（智信 AIGC）或官方直连（Gemini / OpenAI / DeepSeek）与 Flash 模型，无需改代码。API Key 统一在 Vercel 环境变量中配置，前端不保存任何密钥。",
-            "Switch between relay gateways and official providers (Gemini / OpenAI / DeepSeek) without code changes. API keys are read strictly from server environment variables."
-          )}
-        </AlertDescription>
-      </Alert>
-
       <form onSubmit={(e) => void handleSave(e)}>
         <Card>
           <CardHeader>
@@ -525,7 +459,7 @@ export function AdminAiSettingsView() {
                       defaultModel: e.target.value,
                     }))
                   }
-                  placeholder="deepseek-v4-flash"
+                  placeholder="deepseek-v4.1-flash"
                   className="font-mono text-sm"
                 />
                 {preset.models.length > 0 && (
@@ -566,7 +500,7 @@ export function AdminAiSettingsView() {
                       fastModel: e.target.value,
                     }))
                   }
-                  placeholder="deepseek-v4-flash"
+                  placeholder="deepseek-v4.1-flash"
                   className="font-mono text-sm"
                 />
                 <FieldDescription>
@@ -580,51 +514,25 @@ export function AdminAiSettingsView() {
 
             <Separator />
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/25 px-4 py-3">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-sm font-medium text-foreground">
-                    {t("启用 AI 内容策划", "Enable AI Content Planner")}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {t(
-                      "关闭后客户无法发起新的 AI 生成任务，已保存草稿不受影响。",
-                      "Pauses new AI generation requests while preserving saved plans."
-                    )}
-                  </span>
-                </div>
-                <Switch
-                  checked={config.enabled}
-                  onCheckedChange={(checked) =>
-                    setConfig((prev) => ({ ...prev, enabled: checked }))
-                  }
-                  aria-label={t("启用 AI 内容策划", "Enable AI Content Planner")}
-                />
+            <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/25 px-4 py-3">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium text-foreground">
+                  {t("启用 AI 内容策划", "Enable AI Content Planner")}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {t(
+                    "关闭后客户无法发起新的 AI 生成任务，已保存草稿不受影响。",
+                    "Pauses new AI generation requests while preserving saved plans."
+                  )}
+                </span>
               </div>
-
-              <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/25 px-4 py-3">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-sm font-medium text-foreground">
-                    {t("允许后端抓取客户官网", "Allow public website reading")}
-                  </span>
-                  <span className="text-xs text-muted-foreground">
-                    {t(
-                      "已内置 SSRF 内网地址拦截；关闭后客户仅走手动描述建档。",
-                      "SSRF-protected public fetch; disable to require manual business description."
-                    )}
-                  </span>
-                </div>
-                <Switch
-                  checked={config.allowWebsiteFetch}
-                  onCheckedChange={(checked) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      allowWebsiteFetch: checked,
-                    }))
-                  }
-                  aria-label={t("允许后端抓取客户官网", "Allow public website reading")}
-                />
-              </div>
+              <Switch
+                checked={config.enabled}
+                onCheckedChange={(checked) =>
+                  setConfig((prev) => ({ ...prev, enabled: checked }))
+                }
+                aria-label={t("启用 AI 内容策划", "Enable AI Content Planner")}
+              />
             </div>
 
             {testResult && (
@@ -684,58 +592,6 @@ export function AdminAiSettingsView() {
           </CardFooter>
         </Card>
       </form>
-
-      {/* Model Cost Comparison Reference Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base font-semibold">
-            {t(
-              "主流模型成本参考（按单次生成 4 篇 60 秒口播稿估算）",
-              "Model cost benchmark (per 4-script batch, ~3k in / 2.5k out tokens)"
-            )}
-          </CardTitle>
-          <CardDescription>
-            {t(
-              "写短视频口播文案属于轻量结构化生成任务，优先选用 Flash / Mini 级小模型，官方直连单次仅需几分钱且稳定性更高。",
-              "Short-video spoken scripts work best on Flash / Mini models—fast, natural, and under a cent per batch on official APIs."
-            )}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("档位", "Tier")}</TableHead>
-                <TableHead>{t("代表模型", "Models")}</TableHead>
-                <TableHead>{t("参考单价", "Reference rate")}</TableHead>
-                <TableHead>{t("单次 4 篇估算", "Est. per batch")}</TableHead>
-                <TableHead>{t("适用建议", "Recommendation")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {MODEL_COST_BENCHMARKS.map((row) => (
-                <TableRow key={row.models}>
-                  <TableCell className="font-medium">
-                    {zh ? row.tierZh : row.tierEn}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {row.models}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {row.unitPrice}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap font-mono text-xs font-semibold tabular-nums">
-                    {row.perBatch}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {zh ? row.recommendationZh : row.recommendationEn}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
 
       {/* Recent Usage Logs (Live Supabase) */}
       {recentUsage.length > 0 && (

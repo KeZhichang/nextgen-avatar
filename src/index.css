@@ -233,3 +233,47 @@
     }
   }
 }
+
+/* Prevent Radix react-remove-scroll from double-compensating when html already reserves scrollbar-gutter: stable */
+html body[data-scroll-locked] {
+  margin-right: 0 !important;
+  padding-right: 0 !important;
+}
+
+/* Smooth page flip when toggling global language */
+@keyframes nextgen-lang-flip-out {
+  from {
+    opacity: 1;
+    transform: perspective(1200px) rotateX(0deg) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: perspective(1200px) rotateX(8deg) translateY(-6px);
+  }
+}
+
+@keyframes nextgen-lang-flip-in {
+  from {
+    opacity: 0;
+    transform: perspective(1200px) rotateX(-8deg) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(1200px) rotateX(0deg) translateY(0);
+  }
+}
+
+html[data-lang-flip="1"]::view-transition-old(root) {
+  animation: nextgen-lang-flip-out 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html[data-lang-flip="1"]::view-transition-new(root) {
+  animation: nextgen-lang-flip-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-lang-flip="1"]::view-transition-old(root),
+  html[data-lang-flip="1"]::view-transition-new(root) {
+    animation: none;
+  }
+}

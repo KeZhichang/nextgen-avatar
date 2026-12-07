@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react"
+import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import {
   Link,
   Navigate,
@@ -58,6 +58,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { appRuntimeEnv } from "@/lib/app-env"
 import {
@@ -95,6 +96,7 @@ import {
 } from "./v6-profile-assets"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
+import { prefetchAcademyMaterials } from "./v6-academy"
 import { WorkbenchLayout } from "./workbench-layout"
 
 function formatNotificationTime(iso: string, zh: boolean) {
@@ -188,6 +190,13 @@ export function ClientConsoleShell() {
   const { pathname } = useLocation()
   const [query] = useSearchParams()
   const [notifOpen, setNotifOpen] = useState(false)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      prefetchAcademyMaterials()
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   const activeV6Projects = v6Projects.filter((p) => p.status !== "draft")
   const unreadNotifications = data.notifications.filter((item) => !item.isRead)
@@ -533,7 +542,20 @@ export function ClientConsoleShell() {
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         className="flex min-h-0 flex-1 flex-col"
       >
-        <Outlet />
+        <Suspense
+          fallback={
+            <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:px-8 sm:py-6">
+              <Skeleton className="h-24 w-full rounded-xl" />
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Skeleton className="h-40 w-full rounded-xl" />
+                <Skeleton className="h-40 w-full rounded-xl" />
+                <Skeleton className="h-40 w-full rounded-xl" />
+              </div>
+            </div>
+          }
+        >
+          <Outlet />
+        </Suspense>
       </motion.div>
     </WorkbenchLayout>
   )

@@ -28,6 +28,8 @@ import { DemoProvider, useDemo, usePortal, useTeamAuth } from "./demo"
 import { V6StudioProvider } from "./v6-store"
 import { defaultLocale, isLocale, setDocumentLocale } from "./i18n"
 import { ActionLink, PageWidth } from "./layout"
+import { V6ContentAcademyPage } from "./v6-academy"
+import { V6ContentPlannerPage } from "./v6-content-planner"
 
 const AuthPage = lazy(() =>
   import("./purchase").then(({ AuthPage }) => ({ default: AuthPage }))
@@ -53,16 +55,6 @@ const WorkspacePage = lazy(() =>
 const V6CreateWizardPage = lazy(() =>
   import("./v6-create").then(({ V6CreateWizardPage }) => ({
     default: V6CreateWizardPage,
-  }))
-)
-const V6ContentAcademyPage = lazy(() =>
-  import("./v6-academy").then(({ V6ContentAcademyPage }) => ({
-    default: V6ContentAcademyPage,
-  }))
-)
-const V6ContentPlannerPage = lazy(() =>
-  import("./v6-content-planner").then(({ V6ContentPlannerPage }) => ({
-    default: V6ContentPlannerPage,
   }))
 )
 const ClientOrderHubRoute = lazy(() =>
@@ -197,7 +189,11 @@ function LocaleLayout() {
 
   const isTeamConsoleRoute = route === "admin" || route.startsWith("admin-")
   const isClientConsoleRoute =
-    route === "workspace" || route === "order-chat" || route === "video-review"
+    route === "workspace" ||
+    route === "content-planner" ||
+    route === "academy" ||
+    route === "order-chat" ||
+    route === "video-review"
 
   return (
     <div className="product-surface min-h-dvh bg-background text-foreground">

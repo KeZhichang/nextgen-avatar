@@ -22,8 +22,8 @@ export type PlannerAiConfig = {
 export const DEFAULT_PLANNER_AI_CONFIG: PlannerAiConfig = {
   provider: "zhixin",
   baseUrl: "https://zx.token6688.com/v1",
-  defaultModel: "deepseek-v4-flash",
-  fastModel: "deepseek-v4-flash",
+  defaultModel: "deepseek-v4.1-flash",
+  fastModel: "deepseek-v4.1-flash",
   enabled: true,
   allowWebsiteFetch: true,
 }
@@ -242,6 +242,25 @@ export type ChatCompletionResult = {
   latencyMs: number
 }
 
+export function buildFastReasoningOverrides(
+  model: string
+): Record<string, unknown> {
+  const m = model.trim().toLowerCase()
+  if (/^deepseek-v4\.1-flash|^deepseek-flash$/.test(m)) {
+    return { reasoning_effort: "none" }
+  }
+  if (/^deepseek-v4-flash/.test(m)) {
+    return { thinking: false }
+  }
+  if (/^gpt-6|^gpt-5/.test(m)) {
+    return { reasoning_effort: "low" }
+  }
+  if (/^gemini-4/.test(m)) {
+    return { thinking_budget: "low" }
+  }
+  return {}
+}
+
 export async function runOpenAiCompatibleChat(options: {
   baseUrl: string
   apiKey: string
@@ -251,25 +270,31 @@ export async function runOpenAiCompatibleChat(options: {
   maxTokens?: number
   expectJson?: boolean
   timeoutMs?: number
+  disableReasoning?: boolean
 }): Promise<ChatCompletionResult> {
   const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`
   const startedAt = Date.now()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 45_000)
 
-  try {
+  const makeRequest = async (withReasoningOverrides: boolean) => {
+    const reasoningOverrides =
+      withReasoningOverrides && options.disableReasoning !== false
+        ? buildFastReasoningOverrides(options.model)
+        : {}
     const body: Record<string, unknown> = {
       model: options.model,
       messages: options.messages,
       temperature: options.temperature ?? 0.65,
       max_tokens: options.maxTokens ?? 3200,
       stream: false,
+      ...reasoningOverrides,
     }
     if (options.expectJson) {
       body.response_format = { type: "json_object" }
     }
 
-    const response = await fetch(endpoint, {
+    return fetch(endpoint, {
       method: "POST",
       signal: controller.signal,
       headers: {
@@ -278,6 +303,17 @@ export async function runOpenAiCompatibleChat(options: {
       },
       body: JSON.stringify(body),
     })
+  }
+
+  try {
+    const hasOverrides =
+      options.disableReasoning !== false &&
+      Object.keys(buildFastReasoningOverrides(options.model)).length > 0
+
+    let response = await makeRequest(true)
+    if (response.status === 400 && hasOverrides) {
+      response = await makeRequest(false)
+    }
 
     const rawText = await response.text()
     if (!response.ok) {
@@ -309,6 +345,147 @@ export async function runOpenAiCompatibleChat(options: {
         parsed.usage?.prompt_tokens ?? parsed.usage?.input_tokens ?? 0,
       outputTokens:
         parsed.usage?.completion_tokens ?? parsed.usage?.output_tokens ?? 0,
+      latencyMs: Date.now() - startedAt,
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function streamOpenAiCompatibleChat(options: {
+  baseUrl: string
+  apiKey: string
+  model: string
+  messages: ChatMessage[]
+  temperature?: number
+  maxTokens?: number
+  timeoutMs?: number
+  disableReasoning?: boolean
+  onDelta: (chunk: string) => void
+}): Promise<ChatCompletionResult> {
+  const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/chat/completions`
+  const startedAt = Date.now()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 60_000)
+
+  const makeRequest = async (withReasoningOverrides: boolean) => {
+    const reasoningOverrides =
+      withReasoningOverrides && options.disableReasoning !== false
+        ? buildFastReasoningOverrides(options.model)
+        : {}
+    const body: Record<string, unknown> = {
+      model: options.model,
+      messages: options.messages,
+      temperature: options.temperature ?? 0.65,
+      max_tokens: options.maxTokens ?? 3200,
+      stream: true,
+      ...reasoningOverrides,
+    }
+
+    return fetch(endpoint, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${options.apiKey}`,
+      },
+      body: JSON.stringify(body),
+    })
+  }
+
+  try {
+    const hasOverrides =
+      options.disableReasoning !== false &&
+      Object.keys(buildFastReasoningOverrides(options.model)).length > 0
+
+    let response = await makeRequest(true)
+    if (response.status === 400 && hasOverrides) {
+      response = await makeRequest(false)
+    }
+
+    if (!response.ok || !response.body) {
+      const rawText = await response.text().catch(() => "")
+      throw new Error(
+        `provider_http_${response.status}: ${rawText.slice(0, 240)}`
+      )
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let lineBuffer = ""
+    let fullContent = ""
+    let actualModel = options.model
+    let inputTokens = 0
+    let outputTokens = 0
+
+    const processLine = (rawLine: string) => {
+      const line = rawLine.trim()
+      if (!line.startsWith("data:")) return
+      const payloadStr = line.slice(5).trim()
+      if (!payloadStr || payloadStr === "[DONE]") return
+      try {
+        const chunk = JSON.parse(payloadStr) as {
+          model?: string
+          choices?: Array<{
+            delta?: { content?: string }
+            message?: { content?: string }
+          }>
+          usage?: {
+            prompt_tokens?: number
+            completion_tokens?: number
+            input_tokens?: number
+            output_tokens?: number
+          }
+        }
+        if (chunk.model) actualModel = chunk.model
+        if (chunk.usage) {
+          inputTokens =
+            chunk.usage.prompt_tokens ?? chunk.usage.input_tokens ?? inputTokens
+          outputTokens =
+            chunk.usage.completion_tokens ??
+            chunk.usage.output_tokens ??
+            outputTokens
+        }
+        const delta =
+          chunk.choices?.[0]?.delta?.content ??
+          chunk.choices?.[0]?.message?.content ??
+          ""
+        if (delta) {
+          fullContent += delta
+          options.onDelta(delta)
+        }
+      } catch {
+        // Ignore partial or non-JSON keepalive SSE frames
+      }
+    }
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      lineBuffer += decoder.decode(value, { stream: true })
+      let newlineIdx = lineBuffer.indexOf("\n")
+      while (newlineIdx !== -1) {
+        const line = lineBuffer.slice(0, newlineIdx)
+        lineBuffer = lineBuffer.slice(newlineIdx + 1)
+        processLine(line)
+        newlineIdx = lineBuffer.indexOf("\n")
+      }
+    }
+
+    const tail = decoder.decode()
+    if (tail) lineBuffer += tail
+    if (lineBuffer.trim()) processLine(lineBuffer)
+
+    const trimmed = fullContent.trim()
+    if (!trimmed) {
+      throw new Error("empty_model_response")
+    }
+
+    return {
+      content: trimmed,
+      model: actualModel,
+      inputTokens,
+      outputTokens,
       latencyMs: Date.now() - startedAt,
     }
   } finally {

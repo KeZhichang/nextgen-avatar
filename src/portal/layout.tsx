@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { flushSync } from "react-dom"
 import { Link, useLocation, useNavigate } from "react-router"
 import { Check, ChevronLeft, Copy } from "lucide-react"
 import { LayoutGroup, motion, useReducedMotion } from "motion/react"
@@ -131,14 +132,35 @@ export function LanguageSwitch({ dark = false }: { dark?: boolean }) {
               lang={option.lang}
               onClick={() => {
                 if (isLocale(option.value) && option.value !== locale) {
-                  void navigate(
-                    {
-                      pathname: `/${option.value}${pathname.slice(locale.length + 1)}`,
-                      search,
-                      hash,
-                    },
-                    { replace: true }
-                  )
+                  const runNavigate = () => {
+                    void navigate(
+                      {
+                        pathname: `/${option.value}${pathname.slice(locale.length + 1)}`,
+                        search,
+                        hash,
+                      },
+                      { replace: true }
+                    )
+                  }
+                  const docWithVt =
+                    typeof document !== "undefined"
+                      ? (document as Document & {
+                          startViewTransition?: (cb: () => void) => {
+                            finished: Promise<void>
+                          }
+                        })
+                      : null
+                  if (!prefersReducedMotion && docWithVt?.startViewTransition) {
+                    document.documentElement.dataset.langFlip = "1"
+                    const vt = docWithVt.startViewTransition(() => {
+                      flushSync(runNavigate)
+                    })
+                    void vt.finished.finally(() => {
+                      delete document.documentElement.dataset.langFlip
+                    })
+                  } else {
+                    runNavigate()
+                  }
                 }
               }}
               className={cn(

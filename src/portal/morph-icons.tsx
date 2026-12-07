@@ -5,12 +5,15 @@ import {
   BookOpen,
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   CircleCheck,
   CirclePlay,
   Clapperboard,
   ClipboardCheck,
   ContactRound,
+  Copy,
   CreditCard,
   Eye,
   FilePenLine,
@@ -28,6 +31,7 @@ import {
   Lock,
   Mic,
   PenLine,
+  Plus,
   ReceiptText,
   Send,
   ShieldCheck,
@@ -158,6 +162,21 @@ export const v6ContentModeMorphIcons: Record<
   own_script: { idle: PenLine, active: FilePenLine },
   help_write: { idle: FileText, active: ClipboardCheck },
   find_topic: { idle: Lightbulb, active: Layers },
+}
+
+export const v6CopyMorphIcons: MorphIconPair = {
+  idle: Copy,
+  active: Check,
+}
+
+export const v6ExpandMorphIcons: MorphIconPair = {
+  idle: ChevronDown,
+  active: ChevronUp,
+}
+
+export const v6CheckToggleMorphIcons: MorphIconPair = {
+  idle: Plus,
+  active: Check,
 }
 
 export function AppMorphIcon({
