@@ -1377,13 +1377,20 @@ export function V6CreateWizardDialog({
   forceNewAvatar?: boolean
 }) {
   const [sessionNonce, setSessionNonce] = useState(0)
-  const [activeDraftId, setActiveDraftId] = useState<string | null | undefined>(
-    initialDraftId
-  )
-  const wizardInstanceKey = `${sessionNonce}:${initialDraftId ?? "new"}:${initialStep ?? ""}`
+  const [ignoreInitialDraft, setIgnoreInitialDraft] = useState(false)
+  const effectiveDraftId = ignoreInitialDraft ? null : initialDraftId
+  const wizardInstanceKey = `${sessionNonce}:${effectiveDraftId ?? "new"}:${initialStep ?? ""}`
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      setIgnoreInitialDraft(false)
+      setSessionNonce((n) => n + 1)
+    }
+    onOpenChange(nextOpen)
+  }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
         className="flex max-h-[90dvh] w-full flex-col gap-0 overflow-hidden rounded-2xl border border-border/80 bg-card p-0 shadow-2xl ring-0 sm:max-w-3xl"
@@ -1391,14 +1398,13 @@ export function V6CreateWizardDialog({
         <V6CreateWizardBody
           key={wizardInstanceKey}
           variant="dialog"
-          initialDraftId={initialDraftId ?? activeDraftId}
+          initialDraftId={effectiveDraftId}
           initialTopicId={initialTopicId}
           initialStep={initialStep}
           forceNewAvatar={forceNewAvatar}
-          onDraftCreated={(id) => setActiveDraftId(id)}
-          onRequestClose={() => onOpenChange(false)}
+          onRequestClose={() => handleOpenChange(false)}
           onCreateAnother={() => {
-            setActiveDraftId(null)
+            setIgnoreInitialDraft(true)
             setSessionNonce((n) => n + 1)
           }}
         />

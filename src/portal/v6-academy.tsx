@@ -81,7 +81,7 @@ import {
   v6CopyMorphIcons,
   v6ExpandMorphIcons,
 } from "./morph-icons"
-import { saveScriptHandoff } from "./script-handoff"
+import { clearScriptHandoff, saveScriptHandoff } from "./script-handoff"
 import { V6CreateWizardDialog } from "./v6-create"
 import { useV6Studio } from "./v6-store"
 import { v6SpringTransition } from "./v6-types"
@@ -476,7 +476,7 @@ export function V6ContentAcademyPage() {
   const [searchQuery, setSearchQuery] = useState("")
   const [goalFilter, setGoalFilter] = useState<string>("all")
   const [formatFilter, setFormatFilter] = useState<string>("all")
-  const [guidanceOpen, setGuidanceOpen] = useState(false)
+  const [guidanceOpen, setGuidanceOpen] = useState(true)
   const [activeTopic, setActiveTopic] = useState<{
     profession: AcademyProfession
     topic: AcademyTopic
@@ -664,7 +664,13 @@ export function V6ContentAcademyPage() {
             value={scriptLang}
             onChange={handleLanguageChange}
           />
-          <Button size="sm" onClick={() => setWizardOpen(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              clearScriptHandoff()
+              setWizardOpen(true)
+            }}
+          >
             <Plus data-icon="inline-start" aria-hidden="true" />
             {t("开始新视频", "Start a New Video")}
           </Button>
@@ -754,7 +760,6 @@ export function V6ContentAcademyPage() {
                     setUserPickedProfessionId(v)
                     setGoalFilter("all")
                     setFormatFilter("all")
-                    setGuidanceOpen(false)
                   }}
                 >
                   <SelectTrigger className="w-auto min-w-[160px] bg-card">
@@ -823,9 +828,7 @@ export function V6ContentAcademyPage() {
                         </Badge>
                       )}
                     </div>
-                    <CardDescription className="text-xs">
-                      {activeGuidance?.cadence}
-                    </CardDescription>
+
                     <CardAction>
                       <Collapsible
                         open={guidanceOpen}

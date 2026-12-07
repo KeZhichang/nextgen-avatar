@@ -47,14 +47,22 @@ function unescapeJsonFragment(fragment: string): string {
 
 function extractInProgressPreview(partialLine: string): {
   title: string
+  angle: string
   scriptPreview: string
 } {
   const titleMatch = partialLine.match(/"title"\s*:\s*"((?:\\.|[^"\\])*)/)
+  const whyMatch = partialLine.match(/"whySelected"\s*:\s*"((?:\\.|[^"\\])*)/)
+  const angleMatch = partialLine.match(/"angle"\s*:\s*"((?:\\.|[^"\\])*)/)
   const scriptMatch = partialLine.match(
     /"scriptText"\s*:\s*"((?:\\.|[^"\\])*)/
   )
   return {
     title: titleMatch?.[1] ? unescapeJsonFragment(titleMatch[1]) : "",
+    angle: whyMatch?.[1]
+      ? unescapeJsonFragment(whyMatch[1])
+      : angleMatch?.[1]
+        ? unescapeJsonFragment(angleMatch[1])
+        : "",
     scriptPreview: scriptMatch?.[1]
       ? unescapeJsonFragment(scriptMatch[1])
       : "",
@@ -516,7 +524,7 @@ export async function handleContentPlannerRequest(
     const avoidTitles = Array.isArray(body.avoidTitles)
       ? body.avoidTitles.map(String).slice(0, 20)
       : []
-    const wantStream = body.stream === true && action === "generate_plan"
+    const wantStream = body.stream === true
 
     const userPromptContent = [
       languageInstruction(language),
@@ -600,14 +608,15 @@ export async function handleContentPlannerRequest(
             const now = Date.now()
             if (emittedCount < count && now - lastPreviewAt >= 45) {
               const preview = extractInProgressPreview(ndjsonBuffer)
-              if (preview.title || preview.scriptPreview) {
-                const previewKey = `${emittedCount}|${preview.title}|${preview.scriptPreview}`
+              if (preview.title || preview.angle || preview.scriptPreview) {
+                const previewKey = `${emittedCount}|${preview.title}|${preview.angle}|${preview.scriptPreview}`
                 if (previewKey !== lastPreviewKey) {
                   lastPreviewKey = previewKey
                   lastPreviewAt = now
                   writeSseEvent(res, "preview", {
                     index: emittedCount,
                     title: preview.title,
+                    angle: preview.angle,
                     scriptPreview: preview.scriptPreview,
                   })
                 }

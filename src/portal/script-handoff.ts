@@ -56,3 +56,11 @@ export function consumeScriptHandoff(): ScriptHandoffPayload | null {
     return null
   }
 }
+
+export function clearScriptHandoff(): void {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+}

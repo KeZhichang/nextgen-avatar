@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router"
 import { AnimatedMarkdown } from "flowtoken"
 import "flowtoken/dist/styles.css"
-import { useReducedMotion } from "motion/react"
+import { motion, useReducedMotion } from "motion/react"
 import { useStickToBottom } from "use-stick-to-bottom"
 import {
   ArrowRight,
@@ -78,15 +78,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useDemo, usePortal } from "./demo"
+import { SmoothHeight } from "./layout"
 import {
   AppMorphIcon,
   statusMorphSpring,
   v6BalancePoolMorphIcons,
   v6CheckToggleMorphIcons,
   v6CopyMorphIcons,
-  v6PhotoSlotMorphIcons,
 } from "./morph-icons"
-import { saveScriptHandoff } from "./script-handoff"
+import { clearScriptHandoff, saveScriptHandoff } from "./script-handoff"
 import { V6CreateWizardDialog } from "./v6-create"
 import { useV6Studio } from "./v6-store"
 
@@ -439,6 +439,38 @@ function StreamingScriptViewport({
   )
 }
 
+function AutoGrowTextarea({
+  value,
+  onChange,
+  id,
+  className,
+}: {
+  value: string
+  onChange: (value: string) => void
+  id?: string
+  className?: string
+}) {
+  const ref = useRef<HTMLTextAreaElement | null>(null)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = "auto"
+    const nextHeight = Math.max(240, el.scrollHeight + 4)
+    el.style.height = `${nextHeight}px`
+  }, [value])
+
+  return (
+    <Textarea
+      ref={ref}
+      id={id}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={`resize-none overflow-hidden ${className ?? ""}`}
+    />
+  )
+}
+
 export function V6ContentPlannerPage() {
   const { t, href, zh } = usePortal()
   const { data, authUser, isLiveSupabase } = useDemo()
@@ -518,9 +550,16 @@ export function V6ContentPlannerPage() {
   const [streamingPreview, setStreamingPreview] = useState<{
     index: number
     title: string
+    angle: string
     scriptPreview: string
   } | null>(null)
   const [replacingId, setReplacingId] = useState<string | null>(null)
+  const [replacingPreview, setReplacingPreview] = useState<{
+    itemId: string
+    title: string
+    angle: string
+    scriptPreview: string
+  } | null>(null)
   const [rewriting, setRewriting] = useState(false)
   const [rewritingPreview, setRewritingPreview] = useState("")
   const [customRewrite, setCustomRewrite] = useState("")
@@ -788,13 +827,14 @@ export function V6ContentPlannerPage() {
 
         setPlans([streamedPlan, ...basePlans])
         setActivePlanId(planId)
-        setStreamingPreview({ index: 0, title: "", scriptPreview: "" })
+        setStreamingPreview({ index: 0, title: "", angle: "", scriptPreview: "" })
 
         await consumeSseStream(res, (event, data) => {
           if (event === "preview") {
             setStreamingPreview({
               index: Number(data.index ?? streamedPlan.items.length),
               title: typeof data.title === "string" ? data.title : "",
+              angle: typeof data.angle === "string" ? data.angle : "",
               scriptPreview:
                 typeof data.scriptPreview === "string" ? data.scriptPreview : "",
             })
@@ -844,6 +884,7 @@ export function V6ContentPlannerPage() {
               setStreamingPreview({
                 index: streamedPlan.items.length,
                 title: "",
+                angle: "",
                 scriptPreview: "",
               })
             } else {
@@ -1003,22 +1044,37 @@ export function V6ContentPlannerPage() {
     itemId: string,
     updater: (item: PlanItem) => PlanItem
   ) {
-    const next = plans.map((p) =>
-      p.id === planId
-        ? {
-            ...p,
-            items: p.items.map((item) =>
-              item.id === itemId ? updater(item) : item
-            ),
-          }
-        : p
-    )
-    persistPlans(next)
+    setPlans((prev) => {
+      const next = prev.map((p) =>
+        p.id === planId
+          ? {
+              ...p,
+              items: p.items.map((item) =>
+                item.id === itemId ? updater(item) : item
+              ),
+            }
+          : p
+      )
+      try {
+        localStorage.setItem(keys.plans, JSON.stringify(next.slice(0, 12)))
+      } catch {
+        // Ignore
+      }
+      return next
+    })
   }
 
   async function handleReplaceItem(item: PlanItem) {
     if (!activePlan) return
+    const targetPlanId = activePlan.id
+    const targetLang = activePlan.language
     setReplacingId(item.id)
+    setReplacingPreview({
+      itemId: item.id,
+      title: "",
+      angle: "",
+      scriptPreview: "",
+    })
     try {
       const token = await getAccessToken()
       const res = await fetch("/api/content-planner", {
@@ -1029,7 +1085,8 @@ export function V6ContentPlannerPage() {
         },
         body: JSON.stringify({
           action: "replace_item",
-          language: activePlan.language,
+          stream: true,
+          language: targetLang,
           focusNote: activePlan.focusNote,
           avoidTitles: activePlan.items.map((i) => i.title),
           profile: {
@@ -1044,42 +1101,88 @@ export function V6ContentPlannerPage() {
           },
         }),
       })
-      const payload = (await res.json()) as {
-        items?: Array<{
-          title: string
-          angle: string
-          pillar: string
-          whySelected: string
-          suggestedStyle: "presenter" | "cinematic"
-          scriptText: string
-          claimNotes?: string[]
-        }>
+
+      type ReplacementPayload = {
+        title: string
+        angle: string
+        pillar: string
+        whySelected: string
+        suggestedStyle: "presenter" | "cinematic"
+        scriptText: string
+        claimNotes?: string[]
       }
-      const replacement =
-        res.ok && payload.items?.[0]
-          ? payload.items[0]
-          : buildLocalFallbackItems(
-              profile,
-              1,
-              activePlan.language,
-              activePlan.focusNote
-            )[0]
+
+      let replacement: ReplacementPayload | null = null
+      const contentType = res.headers.get("content-type") || ""
+
+      if (res.ok && contentType.includes("text/event-stream")) {
+        let streamError: string | null = null
+        await consumeSseStream(res, (event, data) => {
+          if (event === "preview") {
+            setReplacingPreview({
+              itemId: item.id,
+              title: typeof data.title === "string" ? data.title : "",
+              angle: typeof data.angle === "string" ? data.angle : "",
+              scriptPreview:
+                typeof data.scriptPreview === "string" ? data.scriptPreview : "",
+            })
+            return
+          }
+          if (event === "item" && data.item && typeof data.item === "object") {
+            const raw = data.item as Partial<ReplacementPayload>
+            replacement = {
+              title: String(raw.title || "Untitled topic"),
+              angle: String(raw.angle || ""),
+              pillar: String(raw.pillar || "Education"),
+              whySelected: String(raw.whySelected || ""),
+              suggestedStyle:
+                raw.suggestedStyle === "cinematic" ? "cinematic" : "presenter",
+              scriptText: String(raw.scriptText || ""),
+              claimNotes: Array.isArray(raw.claimNotes)
+                ? raw.claimNotes.map(String).filter(Boolean)
+                : [],
+            }
+            return
+          }
+          if (event === "error") {
+            streamError =
+              typeof data.message === "string" ? data.message : "replace_failed"
+          }
+        })
+        if (!replacement && streamError) {
+          throw new Error(streamError)
+        }
+      } else {
+        const payload = (await res.json()) as { items?: ReplacementPayload[] }
+        if (res.ok && payload.items?.[0]) {
+          replacement = payload.items[0]
+        }
+      }
+
+      const finalReplacement =
+        replacement ??
+        buildLocalFallbackItems(
+          profile,
+          1,
+          targetLang,
+          activePlan.focusNote
+        )[0]
 
       const now = new Date().toISOString()
-      updatePlanItem(activePlan.id, item.id, () => ({
+      updatePlanItem(targetPlanId, item.id, () => ({
         ...item,
-        title: replacement.title,
-        angle: replacement.angle,
-        pillar: replacement.pillar,
-        whySelected: replacement.whySelected,
-        suggestedStyle: replacement.suggestedStyle,
-        scriptText: replacement.scriptText,
-        claimNotes: replacement.claimNotes ?? [],
+        title: finalReplacement.title,
+        angle: finalReplacement.angle,
+        pillar: finalReplacement.pillar,
+        whySelected: finalReplacement.whySelected,
+        suggestedStyle: finalReplacement.suggestedStyle,
+        scriptText: finalReplacement.scriptText,
+        claimNotes: finalReplacement.claimNotes ?? [],
         status: "draft_ready",
         versions: [
           {
             id: `v-${Date.now()}`,
-            text: replacement.scriptText,
+            text: finalReplacement.scriptText,
             note: zh ? "换题生成" : "Replaced topic",
             createdAt: now,
           },
@@ -1088,13 +1191,14 @@ export function V6ContentPlannerPage() {
       }))
       toast.success(
         t(
-          "已替换该选题，其他已审核稿件保持不变",
+          "已替换该选题，其他稿件保持不变",
           "Topic replaced; all other items remain untouched"
         )
       )
     } catch {
       toast.error(t("换题失败，请重试", "Failed to replace topic"))
     } finally {
+      setReplacingPreview(null)
       setReplacingId(null)
     }
   }
@@ -1272,24 +1376,25 @@ export function V6ContentPlannerPage() {
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">
-              {t("AI 内容策划", "AI Content Planner")}
-            </h2>
-            <Badge variant="secondary" className="text-xs">
-              {t("生成计划不扣视频额度", "Planning uses 0 video credits")}
-            </Badge>
-          </div>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">
+            {t("AI 内容策划", "AI Content Planner")}
+          </h2>
           <p className="text-sm text-muted-foreground">
             {t(
-              "一次建立业务档案，系统主动为您准备个性化选题与完整口播稿，确认后一键交接进入视频制作。",
-              "Set up your business profile once to get tailored video topics and ready-to-read scripts, then hand off directly to production."
+              "基于您的业务档案，为您准备可直接制作的口播脚本。",
+              "Tailored video topics and ready-to-read scripts built from your business profile."
             )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" onClick={() => setWizardOpen(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              clearScriptHandoff()
+              setWizardOpen(true)
+            }}
+          >
             <Plus data-icon="inline-start" aria-hidden="true" />
             {t("开始新视频", "Start a New Video")}
           </Button>
@@ -1588,20 +1693,9 @@ export function V6ContentPlannerPage() {
               {/* Generator Control Card */}
               <Card>
                 <CardHeader>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <CardTitle className="text-base font-semibold">
-                      {t("准备下一批个性化视频内容", "Prepare your next batch of videos")}
-                    </CardTitle>
-                    <Badge variant="outline" className="text-xs">
-                      {profile.roleLabel || t("已建档", "Profile ready")}
-                    </Badge>
-                  </div>
-                  <CardDescription>
-                    {t(
-                      "如果没有特别想讲的主题，直接留空点击生成即可；有新品、活动或近期案例可填一句补充。",
-                      "Leave the focus blank for an evergreen mix, or drop a quick note about a new offer or recent client case."
-                    )}
-                  </CardDescription>
+                  <CardTitle className="text-base font-semibold">
+                    {t("准备下一批个性化视频内容", "Prepare your next batch of videos")}
+                  </CardTitle>
                   <CardAction>
                     <Button
                       size="sm"
@@ -1621,10 +1715,7 @@ export function V6ContentPlannerPage() {
                   <FieldGroup>
                     <Field>
                       <FieldLabel htmlFor="planner-focus">
-                        {t(
-                          "本期重点 / 新产品 / 近期案例（可选，可跳过）",
-                          "This month's focus or business update (Optional)"
-                        )}
+                        {t("本期重点（可选）", "This month's focus (Optional)")}
                       </FieldLabel>
                       <Textarea
                         id="planner-focus"
@@ -1632,8 +1723,8 @@ export function V6ContentPlannerPage() {
                         value={focusNote}
                         onChange={(e) => setFocusNote(e.target.value)}
                         placeholder={t(
-                          "例如：本月主推春季卖方免费估值咨询；或刚帮一位自雇客户通过银行流水方案批下贷款...",
-                          "e.g. Promoting our spring seller consultation, or a recent anonymized client win..."
+                          "留空则自动生成常青选题；可补充新品、活动或近期案例...",
+                          "Leave blank for an evergreen mix, or note a new offer or recent case..."
                         )}
                       />
                     </Field>
@@ -1734,22 +1825,96 @@ export function V6ContentPlannerPage() {
                     <h3 className="text-base font-semibold text-foreground">
                       {activePlan.periodLabel}
                     </h3>
-                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                      {
-                        activePlan.items.filter(
-                          (i) =>
-                            i.status === "approved" || i.status === "handed_off"
-                        ).length
-                      }{" "}
-                      / {activePlan.items.length} {t("条已核准", "approved")}
-                    </span>
                   </div>
 
                   <div className="grid gap-4 md:grid-cols-2">
                     {activePlan.items.map((item, index) => {
-                      const isApproved =
-                        item.status === "approved" ||
-                        item.status === "handed_off"
+                      const isReplacingThis =
+                        replacingId === item.id &&
+                        replacingPreview?.itemId === item.id
+
+                      if (isReplacingThis && replacingPreview) {
+                        const wordCount =
+                          activePlan.language === "zh-CN"
+                            ? replacingPreview.scriptPreview.replace(/\s+/g, "")
+                                .length
+                            : replacingPreview.scriptPreview
+                                .split(/\s+/)
+                                .filter(Boolean).length
+                        return (
+                          <Card
+                            key={item.id}
+                            className="flex flex-col border-primary/30 bg-card/90"
+                          >
+                            <CardHeader className="gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <Badge
+                                  variant="outline"
+                                  className="font-mono text-[0.6875rem] tabular-nums"
+                                >
+                                  #{String(index + 1).padStart(2, "0")}
+                                </Badge>
+                                <Badge
+                                  variant="secondary"
+                                  className="inline-flex items-center gap-1.5 text-[0.6875rem]"
+                                >
+                                  <Spinner className="size-3" />
+                                  {t("正在重新撰写...", "Replacing live...")}
+                                </Badge>
+                              </div>
+                              <CardTitle className="text-sm font-semibold leading-snug text-foreground [&_p]:m-0 [&_span]:!inline">
+                                {replacingPreview.title ? (
+                                  <AnimatedMarkdown
+                                    key={`replace-title-${item.id}`}
+                                    content={replacingPreview.title}
+                                    animation={flowAnimation}
+                                    sep="diff"
+                                    animationDuration="0.45s"
+                                    animationTimingFunction="ease-out"
+                                  />
+                                ) : (
+                                  t("正在构思新选题...", "Drafting new topic...")
+                                )}
+                              </CardTitle>
+                              <CardDescription className="min-h-8 text-xs leading-relaxed [&_p]:m-0 [&_span]:!inline">
+                                {replacingPreview.angle ? (
+                                  <AnimatedMarkdown
+                                    key={`replace-angle-${item.id}`}
+                                    content={replacingPreview.angle}
+                                    animation={flowAnimation}
+                                    sep="diff"
+                                    animationDuration="0.45s"
+                                    animationTimingFunction="ease-out"
+                                  />
+                                ) : (
+                                  t("正在匹配切入角度...", "Finding a fresh angle...")
+                                )}
+                              </CardDescription>
+                            </CardHeader>
+                            <CardContent className="flex flex-1 flex-col pt-0">
+                              <StreamingScriptViewport
+                                streamKey={`replace-script-${item.id}`}
+                                content={replacingPreview.scriptPreview}
+                                placeholder={t(
+                                  "正在组织口播内容...",
+                                  "Composing spoken script..."
+                                )}
+                                animation={flowAnimation}
+                                fadeTop
+                                className="h-[104px] flex-1 rounded-lg border bg-muted/35 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+                              />
+                            </CardContent>
+                            <CardFooter className="mt-auto justify-between gap-2 pt-2">
+                              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                {activePlan.language === "zh-CN"
+                                  ? `已撰写 ${wordCount} 字`
+                                  : `${wordCount} words drafted`}
+                              </span>
+                            </CardFooter>
+                          </Card>
+                        )
+                      }
+
                       const estSec = estimateSeconds(
                         item.scriptText,
                         activePlan.language
@@ -1772,36 +1937,11 @@ export function V6ContentPlannerPage() {
                               <Badge variant="secondary" className="text-[0.6875rem]">
                                 {item.pillar}
                               </Badge>
-                              <Badge variant="outline" className="text-[0.6875rem]">
-                                {item.suggestedStyle === "cinematic"
-                                  ? "AI Cinematic"
-                                  : "AI Presenter"}
-                              </Badge>
-                              <Badge
-                                variant={
-                                  item.status === "handed_off"
-                                    ? "default"
-                                    : isApproved
-                                      ? "secondary"
-                                      : "outline"
-                                }
-                                className="inline-flex items-center gap-1 text-[0.6875rem]"
-                              >
-                                <AppMorphIcon
-                                  icon={
-                                    isApproved
-                                      ? v6PhotoSlotMorphIcons.active
-                                      : v6PhotoSlotMorphIcons.idle
-                                  }
-                                  spring={statusMorphSpring}
-                                  size={12}
-                                />
-                                {item.status === "handed_off"
-                                  ? t("已带入制作", "Sent to production")
-                                  : isApproved
-                                    ? t("已核准", "Approved")
-                                    : t("待审阅", "Draft ready")}
-                              </Badge>
+                              {item.status === "handed_off" && (
+                                <Badge variant="default" className="text-[0.6875rem]">
+                                  {t("已带入制作", "Sent to production")}
+                                </Badge>
+                              )}
                             </div>
 
                             <CardTitle className="text-sm font-semibold leading-snug text-foreground">
@@ -1821,8 +1961,8 @@ export function V6ContentPlannerPage() {
                           </CardHeader>
 
                           <CardContent className="pt-0">
-                            <div className="line-clamp-3 rounded-lg border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                              {item.scriptText}
+                            <div className="rounded-lg border bg-muted/30 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
+                              <p className="line-clamp-3">{item.scriptText}</p>
                             </div>
                           </CardContent>
 
@@ -1877,9 +2017,9 @@ export function V6ContentPlannerPage() {
                     })}
 
                     {streamingPreview && (
-                      <Card className="flex flex-col border-primary/30 bg-card/85">
+                      <Card className="flex flex-col border-primary/30 bg-card/90">
                         <CardHeader className="gap-2">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <Badge
                               variant="outline"
                               className="font-mono text-[0.6875rem] tabular-nums"
@@ -1908,8 +2048,22 @@ export function V6ContentPlannerPage() {
                               t("正在构思下一条选题...", "Drafting next topic...")
                             )}
                           </CardTitle>
+                          <CardDescription className="min-h-8 text-xs leading-relaxed [&_p]:m-0 [&_span]:!inline">
+                            {streamingPreview.angle ? (
+                              <AnimatedMarkdown
+                                key={`angle-${streamingPreview.index}`}
+                                content={streamingPreview.angle}
+                                animation={flowAnimation}
+                                sep="diff"
+                                animationDuration="0.45s"
+                                animationTimingFunction="ease-out"
+                              />
+                            ) : (
+                              t("正在匹配切入角度...", "Shaping the content angle...")
+                            )}
+                          </CardDescription>
                         </CardHeader>
-                        <CardContent className="pt-0">
+                        <CardContent className="flex flex-1 flex-col pt-0">
                           <StreamingScriptViewport
                             streamKey={`script-${streamingPreview.index}`}
                             content={streamingPreview.scriptPreview}
@@ -1919,7 +2073,7 @@ export function V6ContentPlannerPage() {
                             )}
                             animation={flowAnimation}
                             fadeTop
-                            className="h-[76px] rounded-lg border bg-muted/35 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+                            className="h-[104px] flex-1 rounded-lg border bg-muted/35 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
                           />
                         </CardContent>
                         <CardFooter className="mt-auto justify-between gap-2 pt-2">
@@ -1927,9 +2081,6 @@ export function V6ContentPlannerPage() {
                             {activePlan.language === "zh-CN"
                               ? `已撰写 ${streamingPreview.scriptPreview.replace(/\s+/g, "").length} 字`
                               : `${streamingPreview.scriptPreview.split(/\s+/).filter(Boolean).length} words drafted`}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {t("自动滚动预览中", "Live preview")}
                           </span>
                         </CardFooter>
                       </Card>
@@ -2204,11 +2355,6 @@ export function V6ContentPlannerPage() {
                   <Badge variant="secondary" className="text-xs">
                     {reviewItem.pillar}
                   </Badge>
-                  <Badge variant="outline" className="text-xs">
-                    {reviewItem.suggestedStyle === "cinematic"
-                      ? "AI Cinematic"
-                      : "AI Presenter"}
-                  </Badge>
                   <Badge variant="outline" className="font-mono text-xs tabular-nums">
                     ~{estimateSeconds(reviewItem.scriptText, activePlan.language)}s
                   </Badge>
@@ -2221,12 +2367,12 @@ export function V6ContentPlannerPage() {
                 </SheetDescription>
               </SheetHeader>
 
-              <ScrollArea className="flex-1 px-6 py-5">
-                <div className="flex flex-col gap-5">
+              <ScrollArea className="flex-1">
+                <div className="flex flex-col gap-5 px-6 py-5">
                   {/* One-click AI rewrites */}
                   <div className="flex flex-col gap-2">
                     <span className="text-xs font-medium text-muted-foreground">
-                      {t("一键 AI 改稿（无需写 Prompt）", "One-click AI adjustments")}
+                      {t("一键 AI 改稿", "One-click AI adjustments")}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       {REWRITE_PRESETS.map((preset) => (
@@ -2252,9 +2398,10 @@ export function V6ContentPlannerPage() {
                         value={customRewrite}
                         onChange={(e) => setCustomRewrite(e.target.value)}
                         placeholder={t(
-                          "或输入一句修改要求，例如：结尾加上预约免费评估...",
-                          "Or add a custom edit note, e.g. mention free spring consultation..."
+                          "输入修改要求，如：结尾加预约引导",
+                          "Custom edit, e.g. add a booking CTA"
                         )}
+                        className="text-xs placeholder:text-xs"
                       />
                       <InputGroupButton
                         type="button"
@@ -2272,12 +2419,12 @@ export function V6ContentPlannerPage() {
                     </InputGroup>
                   </div>
 
-                  {/* Direct Script Editor */}
+                  {/* Direct Script Editor with SmoothHeight transition */}
                   <FieldGroup>
                     <Field>
                       <div className="flex items-center justify-between gap-2">
                         <FieldLabel htmlFor="review-script-editor">
-                          {t("完整口播稿（可直接编辑）", "Full spoken script (editable)")}
+                          {t("完整口播稿", "Full spoken script")}
                         </FieldLabel>
                         {rewriting && (
                           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -2286,31 +2433,48 @@ export function V6ContentPlannerPage() {
                           </span>
                         )}
                       </div>
-                      {rewriting ? (
-                        <StreamingScriptViewport
-                          content={rewritingPreview}
-                          placeholder={t(
-                            "正在组织改稿内容...",
-                            "Composing revised script..."
-                          )}
-                          animation={flowAnimation}
-                          className="h-[264px] rounded-md border border-primary/35 bg-muted/25 px-3 py-2 text-sm leading-relaxed text-foreground"
-                        />
-                      ) : (
-                        <Textarea
-                          id="review-script-editor"
-                          rows={11}
-                          value={reviewItem.scriptText}
-                          onChange={(e) =>
-                            updatePlanItem(activePlan.id, reviewItem.id, (prev) => ({
-                              ...prev,
-                              scriptText: e.target.value,
-                              status: "draft_ready",
-                            }))
-                          }
-                          className="leading-relaxed"
-                        />
-                      )}
+                      <SmoothHeight className="-mx-1">
+                        {rewriting ? (
+                          <motion.div
+                            key="streaming-editor"
+                            className="p-1"
+                            initial={prefersReducedMotion ? false : { opacity: 0.7 }}
+                            animate={{ opacity: 1 }}
+                            transition={{ duration: 0.18 }}
+                          >
+                            <StreamingScriptViewport
+                              content={rewritingPreview}
+                              placeholder={t(
+                                "正在组织改稿内容...",
+                                "Composing revised script..."
+                              )}
+                              animation={flowAnimation}
+                              className="min-h-[240px] max-h-[520px] rounded-md border border-primary/35 bg-muted/25 px-3 py-2 text-sm leading-relaxed text-foreground"
+                            />
+                          </motion.div>
+                        ) : (
+                          <motion.div
+                            key="textarea-editor"
+                            className="p-1"
+                            initial={prefersReducedMotion ? false : { opacity: 0.75 }}
+                            animate={{ opacity: 1 }}
+                            transition={{ duration: 0.18 }}
+                          >
+                            <AutoGrowTextarea
+                              id="review-script-editor"
+                              value={reviewItem.scriptText}
+                              onChange={(val) =>
+                                updatePlanItem(activePlan.id, reviewItem.id, (prev) => ({
+                                  ...prev,
+                                  scriptText: val,
+                                  status: "draft_ready",
+                                }))
+                              }
+                              className="leading-relaxed"
+                            />
+                          </motion.div>
+                        )}
+                      </SmoothHeight>
                     </Field>
                   </FieldGroup>
 
@@ -2384,55 +2548,24 @@ export function V6ContentPlannerPage() {
               </ScrollArea>
 
               <SheetFooter className="border-t pt-4 sm:flex-row sm:justify-between">
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void handleCopy(reviewItem)}
-                  >
-                    <AppMorphIcon
-                      icon={
-                        copiedId === reviewItem.id
-                          ? v6CopyMorphIcons.active
-                          : v6CopyMorphIcons.idle
-                      }
-                      spring={statusMorphSpring}
-                      size={14}
-                      data-icon="inline-start"
-                    />
-                    {t("复制", "Copy")}
-                  </Button>
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={
-                      reviewItem.status === "approved" ? "secondary" : "outline"
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleCopy(reviewItem)}
+                >
+                  <AppMorphIcon
+                    icon={
+                      copiedId === reviewItem.id
+                        ? v6CopyMorphIcons.active
+                        : v6CopyMorphIcons.idle
                     }
-                    onClick={() => {
-                      updatePlanItem(activePlan.id, reviewItem.id, (prev) => ({
-                        ...prev,
-                        status: "approved",
-                      }))
-                      toast.success(t("已核准此脚本", "Script approved"))
-                    }}
-                  >
-                    <AppMorphIcon
-                      icon={
-                        reviewItem.status === "approved"
-                          ? v6PhotoSlotMorphIcons.active
-                          : v6PhotoSlotMorphIcons.idle
-                      }
-                      spring={statusMorphSpring}
-                      size={14}
-                      data-icon="inline-start"
-                    />
-                    {reviewItem.status === "approved"
-                      ? t("已核准", "Approved")
-                      : t("核准脚本", "Approve")}
-                  </Button>
-                </div>
+                    spring={statusMorphSpring}
+                    size={14}
+                    data-icon="inline-start"
+                  />
+                  {t("复制", "Copy")}
+                </Button>
 
                 <Button
                   type="button"
