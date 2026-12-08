@@ -139,7 +139,6 @@ function AuthForm({ destination }: { destination: string }) {
   const [query] = useSearchParams()
   const navigate = useNavigate()
   const {
-    update,
     data,
     isLiveSupabase,
     authLoading,
@@ -149,8 +148,6 @@ function AuthForm({ destination }: { destination: string }) {
     signInWithGoogle,
     signInDemoClient,
     sendPasswordReset,
-    setPortalTransition,
-    finishPortalTransition,
   } = useDemo()
   const [mode, setMode] = useState<AuthMode>(() => {
     const raw = query.get("mode")?.trim().toLowerCase()
@@ -200,34 +197,7 @@ function AuthForm({ destination }: { destination: string }) {
   }
 
   function finishDemo(address: string, displayName?: string) {
-    setPortalTransition({
-      portal: "client",
-      step: 0,
-      captionZh: "正在进入客户工作台",
-      captionEn: "Entering Workspace",
-    })
-    window.setTimeout(() => {
-      setPortalTransition({
-        portal: "client",
-        step: 1,
-        captionZh: "同步视频项目与余额",
-        captionEn: "Syncing projects & balance",
-      })
-      window.setTimeout(() => {
-        finishPortalTransition("client", {
-          zh: "工作台已就绪",
-          en: "Workspace ready",
-        })
-      }, 240)
-    }, 180)
-    update((current) => ({
-      ...current,
-      account: {
-        ...current.account,
-        email: address,
-        name: displayName || current.account.name,
-      },
-    }))
+    signInDemoClient(address, displayName)
     void navigate(destination)
   }
 

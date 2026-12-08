@@ -119,6 +119,76 @@ export const demoExperienceEnabled =
 export const demoClientEmail = "sarah.lin@gmail.com"
 export const demoClientPassword = "nextgen-demo"
 export const demoTeamPassword = "studio-demo"
+const demoAuthStorageKey = "nextgen-avatar-demo-auth-v1"
+
+type PersistedDemoAuth = {
+  client?: { email: string; fullName?: string } | null
+  teamMemberId?: string | null
+}
+
+function readPersistedDemoAuth(): PersistedDemoAuth {
+  if (!demoExperienceEnabled || typeof window === "undefined") return {}
+  try {
+    const raw = window.localStorage.getItem(demoAuthStorageKey)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Partial<PersistedDemoAuth>
+    return {
+      client:
+        parsed.client && typeof parsed.client.email === "string"
+          ? {
+              email: parsed.client.email,
+              fullName:
+                typeof parsed.client.fullName === "string"
+                  ? parsed.client.fullName
+                  : undefined,
+            }
+          : null,
+      teamMemberId:
+        typeof parsed.teamMemberId === "string" ? parsed.teamMemberId : null,
+    }
+  } catch {
+    return {}
+  }
+}
+
+function writePersistedDemoAuth(patch: Partial<PersistedDemoAuth>) {
+  if (!demoExperienceEnabled || typeof window === "undefined") return
+  try {
+    const current = readPersistedDemoAuth()
+    const next: PersistedDemoAuth = {
+      client: patch.client !== undefined ? patch.client : current.client,
+      teamMemberId:
+        patch.teamMemberId !== undefined
+          ? patch.teamMemberId
+          : current.teamMemberId,
+    }
+    if (!next.client && !next.teamMemberId) {
+      window.localStorage.removeItem(demoAuthStorageKey)
+    } else {
+      window.localStorage.setItem(demoAuthStorageKey, JSON.stringify(next))
+    }
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
+}
+
+function clearPersistedDemoAuth() {
+  if (typeof window === "undefined") return
+  try {
+    window.localStorage.removeItem(demoAuthStorageKey)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function buildDemoClientAuthUser(email?: string, fullName?: string): AuthUser {
+  return {
+    id: "demo-client",
+    email: email?.trim() || demoClientEmail,
+    fullName: fullName?.trim() || initialDemo.account.name,
+    isDemo: true,
+  }
+}
 
 export type AuthUser = {
   id: string
@@ -541,35 +611,96 @@ function normalizeAddons(raw: unknown): Addon[] {
   return initialDemo.addons
 }
 
-function restore(): DemoState {
-  if (supabaseConfigured) return initialLive
+function restoreDemoSessionState(): DemoState | null {
   try {
     const saved = sessionStorage.getItem(storageKey)
-    if (saved) {
-      const parsed = JSON.parse(saved) as Partial<DemoState>
-      return {
-        ...initialDemo,
-        ...parsed,
-        plans: normalizePlans(parsed.plans),
-        addons: normalizeAddons(parsed.addons),
-        teamRoles:
-          Array.isArray(parsed.teamRoles) && parsed.teamRoles.length
-            ? parsed.teamRoles
-            : initialDemo.teamRoles,
-        teamMembers:
-          Array.isArray(parsed.teamMembers) && parsed.teamMembers.length
-            ? parsed.teamMembers
-            : initialDemo.teamMembers,
-        teamSession:
-          typeof parsed.teamSession === "string" || parsed.teamSession === null
-            ? parsed.teamSession
-            : initialDemo.teamSession,
-      }
+    if (!saved) return null
+    const parsed = JSON.parse(saved) as Partial<DemoState>
+    return {
+      ...initialDemo,
+      ...parsed,
+      plans: normalizePlans(parsed.plans),
+      addons: normalizeAddons(parsed.addons),
+      teamRoles:
+        Array.isArray(parsed.teamRoles) && parsed.teamRoles.length
+          ? parsed.teamRoles
+          : initialDemo.teamRoles,
+      teamMembers:
+        Array.isArray(parsed.teamMembers) && parsed.teamMembers.length
+          ? parsed.teamMembers
+          : initialDemo.teamMembers,
+      teamSession:
+        typeof parsed.teamSession === "string" || parsed.teamSession === null
+          ? parsed.teamSession
+          : initialDemo.teamSession,
     }
   } catch {
-    // The sample pages work in memory when storage is unavailable.
+    return null
+  }
+}
+
+function restore(): DemoState {
+  if (supabaseConfigured) return initialLive
+  const saved = restoreDemoSessionState()
+  if (saved) return saved
+  const persisted = readPersistedDemoAuth()
+  if (persisted.teamMemberId) {
+    return applyDemoTeamToState(initialDemo, persisted.teamMemberId) ?? initialDemo
   }
   return initialDemo
+}
+
+function applyDemoClientToState(current: DemoState, user: AuthUser): DemoState {
+  const resolvedName = user.fullName || initialDemo.account.name
+  return {
+    ...current,
+    account: {
+      name: resolvedName,
+      email: user.email,
+      company: current.account.company || initialDemo.account.company,
+    },
+    orders:
+      current.orders.length > 0
+        ? current.orders
+        : buildDemoOrdersForAccount(resolvedName, Boolean(current.teamSession)),
+    notifications:
+      current.notifications.length > 0
+        ? current.notifications
+        : defaultDemoNotifications,
+    unread:
+      current.notifications.length > 0
+        ? current.notifications.some((item) => !item.isRead)
+        : true,
+  }
+}
+
+function applyDemoTeamToState(
+  current: DemoState,
+  memberId: string
+): DemoState | null {
+  const members =
+    current.teamMembers.length > 0 ? current.teamMembers : defaultTeamMembers
+  const target = members.find((item) => item.id === memberId && item.active)
+  if (!target) return null
+  const accountName = current.account.name || initialDemo.account.name
+  return {
+    ...current,
+    teamMembers: members,
+    teamRoles:
+      current.teamRoles.length > 0 ? current.teamRoles : defaultTeamRoles,
+    teamSession: target.id,
+    role: target.roleId === "admin" ? "admin" : "producer",
+    orders:
+      current.orders.length > 0
+        ? current.orders
+        : buildDemoOrdersForAccount(accountName, true),
+    customQuotes:
+      current.customQuotes.length > 0 ? current.customQuotes : defaultDemoQuotes,
+    unread:
+      current.notifications.length > 0
+        ? current.notifications.some((item) => !item.isRead)
+        : true,
+  }
 }
 
 function buildDemoOrdersForAccount(
@@ -817,8 +948,14 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     portal: "client",
     step: 0,
   })
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null)
-  const authUserRef = useRef<AuthUser | null>(null)
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() => {
+    if (supabaseConfigured) return null
+    const persisted = readPersistedDemoAuth()
+    return persisted.client
+      ? buildDemoClientAuthUser(persisted.client.email, persisted.client.fullName)
+      : null
+  })
+  const authUserRef = useRef<AuthUser | null>(authUser)
   const dataRef = useRef(data)
   const manualAuthInProgressRef = useRef(false)
   const inFlightSnapshotRef = useRef<{
@@ -965,13 +1102,18 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   }, [data])
 
   useEffect(() => {
-    if (supabaseConfigured) return
+    if (supabaseConfigured && (!demoExperienceEnabled || (authUser && !authUser.isDemo))) {
+      return
+    }
+    if (supabaseConfigured && !authUser?.isDemo && !data.teamSession) {
+      return
+    }
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(data))
     } catch {
       // The change is still available in the current page session.
     }
-  }, [data])
+  }, [data, authUser])
 
   const loadCatalog = useCallback(async () => {
     const sb = getSupabaseClient()
@@ -1122,40 +1264,74 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => undefined)
 
-    void sb.auth.getSession().then(async ({ data: sessionData }) => {
-      if (!active) return
-      const user = sessionData.session?.user
-      const mapped = user ? mapSupabaseUser(user) : null
-      authUserRef.current = mapped
-      setAuthUser(mapped)
-      if (mapped) {
-        const isTeamPath = window.location.pathname.includes("/admin")
-        setAuthTransition({
-          active: true,
-          portal: isTeamPath ? "team" : "client",
-          step: 1,
-        })
-        await loadSnapshotForUser(mapped)
-        if (active) {
-          finishAuthTransition(isTeamPath ? "team" : "client")
+    void sb.auth
+      .getSession()
+      .then(async ({ data: sessionData }) => {
+        if (!active) return
+        const user = sessionData.session?.user
+        if (user) {
+          clearPersistedDemoAuth()
+          const mapped = mapSupabaseUser(user)
+          authUserRef.current = mapped
+          setAuthUser(mapped)
+          const isTeamPath = window.location.pathname.includes("/admin")
+          setAuthTransition({
+            active: true,
+            portal: isTeamPath ? "team" : "client",
+            step: 1,
+          })
+          await loadSnapshotForUser(mapped)
+          if (active) {
+            finishAuthTransition(isTeamPath ? "team" : "client")
+          }
+        } else if (demoExperienceEnabled) {
+          const persisted = readPersistedDemoAuth()
+          const savedDemo =
+            persisted.client || persisted.teamMemberId
+              ? restoreDemoSessionState()
+              : null
+          if (persisted.client) {
+            const demoUser = buildDemoClientAuthUser(
+              persisted.client.email,
+              persisted.client.fullName
+            )
+            authUserRef.current = demoUser
+            setAuthUser(demoUser)
+            setData((current) =>
+              applyDemoClientToState(savedDemo ?? current, demoUser)
+            )
+          }
+          if (persisted.teamMemberId) {
+            const teamId = persisted.teamMemberId
+            setData((current) => {
+              const base = savedDemo ?? current
+              return applyDemoTeamToState(base, teamId) ?? base
+            })
+          }
         }
-      }
-      if (active) setAuthLoading(false)
-    })
+        if (active) setAuthLoading(false)
+      })
+      .catch(() => {
+        if (active) setAuthLoading(false)
+      })
 
     const { data: listener } = sb.auth.onAuthStateChange((event, session) => {
       if (manualAuthInProgressRef.current) return
       if (event === "INITIAL_SESSION") return
       const user = session?.user
       const mapped = user ? mapSupabaseUser(user) : null
-      const prevId = authUserRef.current?.id
-      authUserRef.current = mapped
-      setAuthUser(mapped)
       if (!mapped) {
+        if (authUserRef.current?.isDemo) return
+        authUserRef.current = null
+        setAuthUser(null)
         clearAuthTransition()
         void loadSnapshotForUser(null)
         return
       }
+      clearPersistedDemoAuth()
+      const prevId = authUserRef.current?.id
+      authUserRef.current = mapped
+      setAuthUser(mapped)
       if (event === "SIGNED_IN" && prevId !== mapped.id) {
         const isTeamPath = window.location.pathname.includes("/admin")
         setAuthTransition({
@@ -1438,6 +1614,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         const reason = error?.code === "email_not_confirmed" ? "email_not_confirmed" : "invalid_credentials"
         return { ok: false, reason }
       }
+      clearPersistedDemoAuth()
       setAuthTransition({ active: true, portal: "client", step: 1 })
       const mapped = mapSupabaseUser(res.user, email.trim())
       await loadSnapshotForUser(mapped)
@@ -1545,6 +1722,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         return { ok: false, reason: "account_disabled" }
       }
 
+      clearPersistedDemoAuth()
       setAuthTransition({ active: true, portal: "team", step: 1 })
       const mapped = mapSupabaseUser(res.user, email.trim())
       await loadSnapshotForUser(mapped)
@@ -1559,24 +1737,23 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
   function signInDemoClient(email?: string, name?: string) {
     playDemoAuthTransition("client")
-    const resolvedEmail = email?.trim() || demoClientEmail
-    const resolvedName = name?.trim() || initialDemo.account.name
-    const demoUser: AuthUser = {
-      id: "demo-client",
-      email: resolvedEmail,
-      fullName: resolvedName,
-      isDemo: true,
-    }
+    const demoUser = buildDemoClientAuthUser(email, name)
+    writePersistedDemoAuth({
+      client: { email: demoUser.email, fullName: demoUser.fullName },
+    })
     authUserRef.current = demoUser
     setAuthUser(demoUser)
     setData((current) => ({
       ...current,
       account: {
-        name: resolvedName,
-        email: resolvedEmail,
+        name: demoUser.fullName || initialDemo.account.name,
+        email: demoUser.email,
         company: initialDemo.account.company,
       },
-      orders: buildDemoOrdersForAccount(resolvedName, false),
+      orders: buildDemoOrdersForAccount(
+        demoUser.fullName || initialDemo.account.name,
+        false
+      ),
       notifications: defaultDemoNotifications,
       unread: true,
     }))
@@ -1590,30 +1767,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     const target = pool.find((item) => item.id === memberId && item.active)
     if (!target) return false
     playDemoAuthTransition("team")
-    setData((current) => {
-      const members =
-        current.teamMembers.length > 0
-          ? current.teamMembers
-          : defaultTeamMembers
-      const accountName = current.account.name || initialDemo.account.name
-      return {
-        ...current,
-        teamMembers: members,
-        teamRoles:
-          current.teamRoles.length > 0 ? current.teamRoles : defaultTeamRoles,
-        teamSession: target.id,
-        role: target.roleId === "admin" ? "admin" : "producer",
-        orders:
-          current.orders.length > 0
-            ? current.orders
-            : buildDemoOrdersForAccount(accountName, true),
-        customQuotes:
-          current.customQuotes.length > 0
-            ? current.customQuotes
-            : defaultDemoQuotes,
-        unread: true,
-      }
-    })
+    writePersistedDemoAuth({ teamMemberId: target.id })
+    setData((current) => applyDemoTeamToState(current, target.id) ?? current)
     return true
   }
 
@@ -1621,6 +1776,12 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     const sb = getSupabaseClient()
     const isRealUser = Boolean(authUserRef.current && !authUserRef.current.isDemo)
     manualAuthInProgressRef.current = true
+    clearPersistedDemoAuth()
+    try {
+      sessionStorage.removeItem(storageKey)
+    } catch {
+      // Ignore storage errors.
+    }
     clearAuthTransition()
     authUserRef.current = null
     setAuthUser(null)
@@ -2435,6 +2596,7 @@ export function useTeamAuth() {
     update,
     isLiveSupabase,
     authLoading,
+    authUser,
     setPortalTransition,
     finishPortalTransition,
     signInTeamWithPassword,
@@ -2482,6 +2644,7 @@ export function useTeamAuth() {
         })
       }, 240)
     }, 180)
+    writePersistedDemoAuth({ teamMemberId: target.id })
     update((current) => ({
       ...current,
       teamSession: target.id,
@@ -2491,7 +2654,8 @@ export function useTeamAuth() {
   }
 
   function signOutTeam() {
-    if (isLiveSupabase) {
+    writePersistedDemoAuth({ teamMemberId: null })
+    if (isLiveSupabase && authUser && !authUser.isDemo) {
       void signOutAll()
       return
     }

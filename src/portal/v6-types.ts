@@ -381,6 +381,20 @@ export function getCreativeBriefLabels(
   }
 }
 
+export function getMissingCreativeBriefReferences(
+  brief?: Partial<ProjectCreativeBrief> | null
+): { wardrobe: boolean; environment: boolean } {
+  const normalized = normalizeCreativeBrief(brief)
+  return {
+    wardrobe:
+      normalized.wardrobe === "my_own_reference" &&
+      (normalized.wardrobeReferenceFiles?.length ?? 0) === 0,
+    environment:
+      normalized.environment === "my_own_reference" &&
+      normalized.environmentReferenceFiles.length === 0,
+  }
+}
+
 export function formatSpokenLanguageLabel(
   spokenLanguage: string,
   spokenLanguageOther?: string,

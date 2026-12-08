@@ -60,6 +60,7 @@ import {
 } from "./v6-store"
 import {
   createDefaultCreativeBrief,
+  getMissingCreativeBriefReferences,
   V6_SUBMITTED_FIRST_TIME_NOTICE,
   v6SpringTransition,
   v6StepSlideVariants,
@@ -641,6 +642,22 @@ function V6CreateWizardBody({
           "Please specify the spoken language."
         )
       }
+
+      const missingRefs = getMissingCreativeBriefReferences(
+        draft.contentSpec.creativeBrief
+      )
+      if (missingRefs.wardrobe) {
+        errs.wardrobeReference = t(
+          "请至少上传 1 张服装参考图，或切换回预设服装。",
+          "Please upload at least 1 wardrobe reference image, or choose a preset wardrobe."
+        )
+      }
+      if (missingRefs.environment) {
+        errs.environmentReference = t(
+          "请至少上传 1 张场景参考图，或切换回预设场景。",
+          "Please upload at least 1 scene reference image, or choose a preset environment."
+        )
+      }
     }
 
     const publishDate = draft.contentSpec.targetPublishDate
@@ -649,13 +666,32 @@ function V6CreateWizardBody({
       publishDate &&
       publishDate < format(new Date(), "yyyy-MM-dd")
     ) {
-      errs[stepId] = t(
+      errs.targetPublishDate = t(
         "目标发布日期已过去，请清空或改为今天及之后的日期。",
         "The target publish date has passed. Clear it or choose today or a later date."
       )
     }
 
     if (stepId === "review") {
+      const missingRefs = getMissingCreativeBriefReferences(
+        draft.contentSpec.creativeBrief
+      )
+      if (missingRefs.wardrobe && missingRefs.environment) {
+        errs.reviewBrief = t(
+          "已选择自定义服装与场景，请先返回「视频内容」上传参考图。",
+          "Custom wardrobe and scene selected — return to Your Video to upload reference images."
+        )
+      } else if (missingRefs.wardrobe) {
+        errs.reviewBrief = t(
+          "已选择自定义参考服装，请先返回「视频内容」上传服装参考图。",
+          "Custom wardrobe selected — return to Your Video to upload wardrobe reference images."
+        )
+      } else if (missingRefs.environment) {
+        errs.reviewBrief = t(
+          "已选择自定义参考场景，请先返回「视频内容」上传场景参考图。",
+          "Custom scene selected — return to Your Video to upload scene reference images."
+        )
+      }
       if (
         !consents.likenessVoice ||
         !consents.digitalAvatar ||
@@ -669,7 +705,16 @@ function V6CreateWizardBody({
     }
 
     setFieldErrors(errs)
-    const firstError = Object.values(errs)[0]
+    const firstError =
+      stepId === "content" &&
+      !errs.content &&
+      errs.wardrobeReference &&
+      errs.environmentReference
+        ? t(
+            "请上传自定义服装和场景参考图（各至少 1 张），或切换回预设选项。",
+            "Please upload at least 1 reference image for both your custom wardrobe and scene, or choose preset options."
+          )
+        : Object.values(errs)[0]
     if (firstError) {
       toast.error(firstError)
       window.requestAnimationFrame(() => {
@@ -1143,7 +1188,9 @@ function V6CreateWizardBody({
               } : current)
               setFieldErrors({})
             }}
-            onUploadActivity={(change) => setPendingPhotoUploads((count) => count + change)}
+            onUploadActivity={(change) =>
+              setPendingPhotoUploads((count) => Math.max(0, count + change))
+            }
             error={fieldErrors.photos}
           />
         )}
@@ -1168,9 +1215,23 @@ function V6CreateWizardBody({
             title={draft.title}
             contentSpec={draft.contentSpec}
             onTitleChange={(title) => patchDraft({ title })}
-            onChange={(contentSpec) => patchDraft({ contentSpec })}
+            onChange={(nextOrUpdater) => {
+              setDraft((current) => {
+                if (!current) return current
+                const contentSpec =
+                  typeof nextOrUpdater === "function"
+                    ? nextOrUpdater(current.contentSpec)
+                    : nextOrUpdater
+                return { ...current, contentSpec }
+              })
+              setFieldErrors({})
+            }}
+            onUploadActivity={(change) =>
+              setPendingPhotoUploads((count) => Math.max(0, count + change))
+            }
             onEditStyle={() => handleJumpToStep("style")}
             error={fieldErrors.content}
+            errors={fieldErrors}
           />
         )}
 
@@ -1192,6 +1253,7 @@ function V6CreateWizardBody({
             onConsentsChange={setConsents}
             onJumpToStep={handleJumpToStep}
             error={fieldErrors.review}
+            briefError={fieldErrors.reviewBrief}
           />
         )}
       </motion.div>

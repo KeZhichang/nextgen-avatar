@@ -148,6 +148,7 @@ import {
   CREATIVE_BRIEF_WARDROBE_OPTIONS,
   formatSpokenLanguageLabel,
   getCreativeBriefLabels,
+  getMissingCreativeBriefReferences,
   normalizeCreativeBrief,
   V6_PHOTO_QUALITY_REMINDER,
   V6_VOICE_READING_SCRIPTS,
@@ -2704,16 +2705,22 @@ function V6AuxiliaryFilesField({
   projectId,
   files: persistedFiles,
   onChange,
+  onUploadActivity,
   accept = "image/*,video/mp4,.pdf",
   maxFiles = 8,
+  invalid = false,
   dropzoneLabel,
   successMessage,
 }: {
   projectId: string
   files: UploadedMediaRef[]
-  onChange: (next: UploadedMediaRef[]) => void
+  onChange: (
+    next: UploadedMediaRef[] | ((prev: UploadedMediaRef[]) => UploadedMediaRef[])
+  ) => void
+  onUploadActivity?: (change: number) => void
   accept?: string
   maxFiles?: number
+  invalid?: boolean
   dropzoneLabel?: string
   successMessage?: string
 }) {
@@ -2785,8 +2792,8 @@ function V6AuxiliaryFilesField({
           .filter((k): k is string => Boolean(k))
       )
       if (removedKeys.size > 0) {
-        onChange(
-          persistedFiles.filter((ref) => !removedKeys.has(photoCacheKey(ref)))
+        onChange((prev) =>
+          prev.filter((ref) => !removedKeys.has(photoCacheKey(ref)))
         )
       }
     }
@@ -2812,74 +2819,83 @@ function V6AuxiliaryFilesField({
     }
   ) {
     if (acceptedFiles.length === 0) return
+    onUploadActivity?.(1)
     const uploadedRefs: UploadedMediaRef[] = []
     const refByFile = new Map<File, UploadedMediaRef>()
+    const failedFiles = new Set<File>()
 
     try {
-      const remote = await uploadProjectFiles(
-        projectId,
-        "auxiliary",
-        acceptedFiles,
-        {
-          localOnly: authUser?.isDemo,
-          onProgress: (percent) => {
-            acceptedFiles.forEach((f) => options.onProgress(f, percent))
-          },
-        }
-      )
-      acceptedFiles.forEach((file, idx) => {
-        const item = remote[idx]
-        if (!item) return
-        const ref: UploadedMediaRef = {
-          fileId: item.fileId,
-          name: item.name,
-          contentType: item.type || file.type,
-          size: item.size || file.size,
-          uploadedAt: new Date().toISOString(),
-        }
-        uploadedRefs.push(ref)
-        refByFile.set(file, ref)
-      })
-    } catch {
-      for (const file of acceptedFiles) {
-        try {
-          const fallbackId = file.type.startsWith("image/")
-            ? await readAsDataUrl(file)
-            : `local-aux-${Date.now()}-${file.name}`
+      try {
+        const remote = await uploadProjectFiles(
+          projectId,
+          "auxiliary",
+          acceptedFiles,
+          {
+            localOnly: authUser?.isDemo,
+            onProgress: (percent) => {
+              acceptedFiles.forEach((f) => options.onProgress(f, percent))
+            },
+          }
+        )
+        acceptedFiles.forEach((file, idx) => {
+          const item = remote[idx]
+          if (!item) return
           const ref: UploadedMediaRef = {
-            fileId: fallbackId,
-            name: file.name,
-            contentType: file.type,
-            size: file.size,
+            fileId: item.fileId,
+            name: item.name,
+            contentType: item.type || file.type,
+            size: item.size || file.size,
             uploadedAt: new Date().toISOString(),
           }
           uploadedRefs.push(ref)
           refByFile.set(file, ref)
-        } catch {
-          options.onError(file, new Error("Upload failed"))
+        })
+      } catch {
+        for (const file of acceptedFiles) {
+          try {
+            const fallbackId = file.type.startsWith("image/")
+              ? await readAsDataUrl(file)
+              : `local-aux-${Date.now()}-${file.name}`
+            const ref: UploadedMediaRef = {
+              fileId: fallbackId,
+              name: file.name,
+              contentType: file.type,
+              size: file.size,
+              uploadedAt: new Date().toISOString(),
+            }
+            uploadedRefs.push(ref)
+            refByFile.set(file, ref)
+          } catch {
+            failedFiles.add(file)
+            options.onError(file, new Error("Upload failed"))
+          }
         }
       }
-    }
 
-    setEntries((prev) =>
-      prev.map((entry) => {
-        const ref = refByFile.get(entry.file)
-        if (!ref) return entry
-        const nextEntry: UploadSlotEntry = { ...entry, ref, uploading: false }
-        hydratedPhotoEntryCache.set(photoCacheKey(ref), nextEntry)
-        return nextEntry
-      })
-    )
-
-    refByFile.forEach((_ref, file) => {
-      options.onSuccess(file)
-    })
-
-    if (uploadedRefs.length > 0) {
-      onChange([...persistedFiles, ...uploadedRefs])
-      toast.success(
-        successMessage ?? t("辅助视觉素材已添加", "Auxiliary files added")
+      setEntries((prev) =>
+        prev
+          .filter((entry) => !failedFiles.has(entry.file))
+          .map((entry) => {
+            const ref = refByFile.get(entry.file)
+            if (!ref) return entry
+            const nextEntry: UploadSlotEntry = { ...entry, ref, uploading: false }
+            hydratedPhotoEntryCache.set(photoCacheKey(ref), nextEntry)
+            return nextEntry
+          })
       )
+
+      refByFile.forEach((_ref, file) => {
+        options.onSuccess(file)
+      })
+
+      if (uploadedRefs.length > 0) {
+        onChange((prev) => [...prev, ...uploadedRefs])
+        toast.success(
+          successMessage ?? t("辅助视觉素材已添加", "Auxiliary files added")
+        )
+      }
+    } finally {
+      onUploadActivity?.(-1)
     }
   }
 
@@ -2897,7 +2913,10 @@ function V6AuxiliaryFilesField({
       }}
       className="gap-2"
     >
-      <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-left">
+      <FileUploadDropzone
+        {...(invalid ? { "aria-invalid": true, "data-invalid": "" } : {})}
+        className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-left data-invalid:border-destructive/50 data-invalid:bg-card data-invalid:ring-2 data-invalid:ring-destructive/10"
+      >
         <span className="truncate text-xs text-muted-foreground">
           {dropzoneLabel ??
             t("拖入或选择产品图 / 场地资料", "Drop or browse visuals / PDF")}
@@ -3190,6 +3209,79 @@ function V6BrandLogoUpload({
   )
 }
 
+function V6ReferenceUploadField({
+  projectId,
+  label,
+  description,
+  files,
+  dropzoneLabel,
+  successMessage,
+  error,
+  onChange,
+  onUploadActivity,
+}: {
+  projectId: string
+  label: string
+  description: string
+  files: UploadedMediaRef[]
+  dropzoneLabel: string
+  successMessage: string
+  error?: string
+  onChange: (
+    next: UploadedMediaRef[] | ((prev: UploadedMediaRef[]) => UploadedMediaRef[])
+  ) => void
+  onUploadActivity?: (change: number) => void
+}) {
+  const { t } = usePortal()
+  const uploadedCount = files.length
+  const hasError = Boolean(error && uploadedCount === 0)
+
+  return (
+    <Field className="gap-2 rounded-lg border border-dashed border-border bg-muted/20 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-col gap-0.5">
+          <FieldLabel className="text-xs font-medium text-foreground">
+            {label} *
+          </FieldLabel>
+          <FieldDescription className="text-xs">{description}</FieldDescription>
+        </div>
+        <Badge
+          variant={uploadedCount > 0 ? "default" : "outline"}
+          className="gap-1 font-mono text-[0.6875rem]"
+        >
+          <AppMorphIcon
+            icon={
+              uploadedCount > 0
+                ? v6PhotoSlotMorphIcons.active
+                : v6PhotoSlotMorphIcons.idle
+            }
+            spring={statusMorphSpring}
+            size={12}
+            className="size-3"
+          />
+          {uploadedCount > 0
+            ? t(`${uploadedCount}/4 张`, `${uploadedCount}/4`)
+            : t("必填", "Required")}
+        </Badge>
+      </div>
+      <V6AuxiliaryFilesField
+        projectId={projectId}
+        files={files}
+        accept="image/*"
+        maxFiles={4}
+        invalid={hasError}
+        dropzoneLabel={dropzoneLabel}
+        successMessage={successMessage}
+        onChange={onChange}
+        onUploadActivity={onUploadActivity}
+      />
+      {hasError && (
+        <FieldError className="text-xs text-destructive/85">{error}</FieldError>
+      )}
+    </Field>
+  )
+}
+
 // ============================================================================
 // Step 5 — Your Video (Content, Language & Specs)
 // ============================================================================
@@ -3203,8 +3295,10 @@ export function StepVideoContent({
   contentSpec,
   onTitleChange,
   onChange,
+  onUploadActivity,
   onEditStyle,
   error,
+  errors,
 }: {
   projectId: string
   entitlementType: "presenter" | "cinematic" | "trial"
@@ -3214,22 +3308,37 @@ export function StepVideoContent({
   title: string
   contentSpec: ProjectContentSpec
   onTitleChange: (nextTitle: string) => void
-  onChange: (next: ProjectContentSpec) => void
+  onChange: (
+    next:
+      | ProjectContentSpec
+      | ((previous: ProjectContentSpec) => ProjectContentSpec)
+  ) => void
+  onUploadActivity?: (change: number) => void
   onEditStyle: () => void
   error?: string
+  errors?: Record<string, string>
 }) {
   const { t, zh } = usePortal()
   const [dateOpen, setDateOpen] = useState(false)
 
   const brief = normalizeCreativeBrief(contentSpec.creativeBrief)
 
-  function updateBrief(patch: Partial<ProjectCreativeBrief>) {
-    onChange({
-      ...contentSpec,
-      creativeBrief: {
-        ...brief,
-        ...patch,
-      },
+  function updateBrief(
+    patch:
+      | Partial<ProjectCreativeBrief>
+      | ((prev: ProjectCreativeBrief) => Partial<ProjectCreativeBrief>)
+  ) {
+    onChange((prevSpec) => {
+      const prevBrief = normalizeCreativeBrief(prevSpec.creativeBrief)
+      const resolvedPatch =
+        typeof patch === "function" ? patch(prevBrief) : patch
+      return {
+        ...prevSpec,
+        creativeBrief: {
+          ...prevBrief,
+          ...resolvedPatch,
+        },
+      }
     })
   }
 
@@ -3914,11 +4023,15 @@ export function StepVideoContent({
                 <V6AuxiliaryFilesField
                   projectId={projectId}
                   files={contentSpec.auxiliaryFiles}
-                  onChange={(nextFiles) =>
-                    onChange({
-                      ...contentSpec,
-                      auxiliaryFiles: nextFiles,
-                    })
+                  onUploadActivity={onUploadActivity}
+                  onChange={(nextOrUpdater) =>
+                    onChange((prevSpec) => ({
+                      ...prevSpec,
+                      auxiliaryFiles:
+                        typeof nextOrUpdater === "function"
+                          ? nextOrUpdater(prevSpec.auxiliaryFiles)
+                          : nextOrUpdater,
+                    }))
                   }
                 />
               </Field>
@@ -4030,39 +4143,33 @@ export function StepVideoContent({
                   transition={v6SpringTransition}
                   className="overflow-hidden"
                 >
-                  <div className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/20 p-3">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-xs font-medium text-foreground">
-                        {t(
-                          "上传服装参考图（选填）",
-                          "Upload wardrobe reference images (Optional)"
-                        )}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {t(
-                          "支持上传 1–4 张期望的穿搭/服装参考图，也可在下方补充说明。",
-                          "Upload 1–4 reference images of your preferred outfit, or describe it in Special requests below."
-                        )}
-                      </span>
-                    </div>
-                    <V6AuxiliaryFilesField
-                      projectId={projectId}
-                      files={brief.wardrobeReferenceFiles ?? []}
-                      accept="image/*"
-                      maxFiles={4}
-                      dropzoneLabel={t(
-                        "拖入或选择服装参考图（JPG / PNG / WebP）",
-                        "Drop or browse wardrobe reference images"
-                      )}
-                      successMessage={t(
-                        "服装参考图已添加",
-                        "Wardrobe reference image added"
-                      )}
-                      onChange={(nextFiles) =>
-                        updateBrief({ wardrobeReferenceFiles: nextFiles })
-                      }
-                    />
-                  </div>
+                  <V6ReferenceUploadField
+                    projectId={projectId}
+                    label={t("上传服装参考图", "Upload wardrobe reference images")}
+                    description={t(
+                      "请至少上传 1 张（最多 4 张）期望的穿搭/服装参考图，完成后方可继续下一步。",
+                      "Upload 1–4 reference images of your preferred outfit (at least 1 required to continue)."
+                    )}
+                    files={brief.wardrobeReferenceFiles ?? []}
+                    dropzoneLabel={t(
+                      "拖入或选择服装参考图（JPG / PNG / WebP）",
+                      "Drop or browse wardrobe reference images"
+                    )}
+                    successMessage={t(
+                      "服装参考图已添加",
+                      "Wardrobe reference image added"
+                    )}
+                    error={errors?.wardrobeReference}
+                    onUploadActivity={onUploadActivity}
+                    onChange={(nextOrUpdater) =>
+                      updateBrief((prevBrief) => ({
+                        wardrobeReferenceFiles:
+                          typeof nextOrUpdater === "function"
+                            ? nextOrUpdater(prevBrief.wardrobeReferenceFiles ?? [])
+                            : nextOrUpdater,
+                      }))
+                    }
+                  />
                 </motion.div>
               )}
               {brief.environment === "my_own_reference" && (
@@ -4074,39 +4181,33 @@ export function StepVideoContent({
                   transition={v6SpringTransition}
                   className="overflow-hidden"
                 >
-                  <div className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/20 p-3">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-xs font-medium text-foreground">
-                        {t(
-                          "上传场景参考图（选填）",
-                          "Upload scene reference images (Optional)"
-                        )}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {t(
-                          "支持上传 1–4 张期望的背景/空间参考图，也可在下方补充说明。",
-                          "Upload 1–4 reference images of your preferred setting, or describe it in Special requests below."
-                        )}
-                      </span>
-                    </div>
-                    <V6AuxiliaryFilesField
-                      projectId={projectId}
-                      files={brief.environmentReferenceFiles}
-                      accept="image/*"
-                      maxFiles={4}
-                      dropzoneLabel={t(
-                        "拖入或选择场景参考图（JPG / PNG / WebP）",
-                        "Drop or browse scene reference images"
-                      )}
-                      successMessage={t(
-                        "场景参考图已添加",
-                        "Scene reference image added"
-                      )}
-                      onChange={(nextFiles) =>
-                        updateBrief({ environmentReferenceFiles: nextFiles })
-                      }
-                    />
-                  </div>
+                  <V6ReferenceUploadField
+                    projectId={projectId}
+                    label={t("上传场景参考图", "Upload scene reference images")}
+                    description={t(
+                      "请至少上传 1 张（最多 4 张）期望的背景/空间参考图，完成后方可继续下一步。",
+                      "Upload 1–4 reference images of your preferred setting (at least 1 required to continue)."
+                    )}
+                    files={brief.environmentReferenceFiles}
+                    dropzoneLabel={t(
+                      "拖入或选择场景参考图（JPG / PNG / WebP）",
+                      "Drop or browse scene reference images"
+                    )}
+                    successMessage={t(
+                      "场景参考图已添加",
+                      "Scene reference image added"
+                    )}
+                    error={errors?.environmentReference}
+                    onUploadActivity={onUploadActivity}
+                    onChange={(nextOrUpdater) =>
+                      updateBrief((prevBrief) => ({
+                        environmentReferenceFiles:
+                          typeof nextOrUpdater === "function"
+                            ? nextOrUpdater(prevBrief.environmentReferenceFiles)
+                            : nextOrUpdater,
+                      }))
+                    }
+                  />
                 </motion.div>
               )}
             </AnimatePresence>
@@ -4652,6 +4753,7 @@ export function StepFinalReview({
   onConsentsChange,
   onJumpToStep,
   error,
+  briefError,
 }: {
   project: VideoProject
   usesExistingAvatar: boolean
@@ -4661,6 +4763,7 @@ export function StepFinalReview({
   onConsentsChange: (next: WizardConsentState) => void
   onJumpToStep: (stepKey: string) => void
   error?: string
+  briefError?: string
 }) {
   const { t, zh } = usePortal()
 
@@ -4791,55 +4894,79 @@ export function StepFinalReview({
           )}
         </Item>
 
-        <Item variant="outline" className="bg-card">
-          <ItemContent>
-            <ItemTitle>{t("3. 视频内容与规格", "3. Video Content & Specs")}</ItemTitle>
-            <ItemDescription>
-              {project.title} · {project.contentSpec.aspectRatio} ·{" "}
-              {project.contentSpec.durationSeconds}s ·{" "}
-              {formatSpokenLanguageLabel(
-                project.contentSpec.spokenLanguage,
-                project.contentSpec.spokenLanguageOther,
-                zh
-              )}
-            </ItemDescription>
-            {project.contentSpec.creativeBrief && (() => {
-              const brief = project.contentSpec.creativeBrief
-              const labels = getCreativeBriefLabels(brief, zh)
-              const wardrobeRefCount =
-                brief.wardrobe === "my_own_reference"
-                  ? (brief.wardrobeReferenceFiles?.length ?? 0)
-                  : 0
-              const envRefCount =
-                brief.environment === "my_own_reference"
-                  ? brief.environmentReferenceFiles.length
-                  : 0
-              return (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {labels.wardrobe}
-                  {wardrobeRefCount > 0
-                    ? ` (${t(`${wardrobeRefCount} 张参考图`, `${wardrobeRefCount} ref`)})`
-                    : ""}{" "}
-                  · {labels.environment}
-                  {envRefCount > 0
-                    ? ` (${t(`${envRefCount} 张参考图`, `${envRefCount} ref`)})`
-                    : ""}{" "}
-                  · {labels.appearance} · {labels.performance}
-                </p>
-              )
-            })()}
-          </ItemContent>
-          <ItemActions>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => onJumpToStep("content")}
-            >
-              {t("修改", "Edit")}
-            </Button>
-          </ItemActions>
-        </Item>
+        {(() => {
+          const missingBriefRefs = getMissingCreativeBriefReferences(
+            project.contentSpec.creativeBrief
+          )
+          const hasMissingBriefRefs =
+            missingBriefRefs.wardrobe || missingBriefRefs.environment
+          return (
+            <Item variant="outline" className="bg-card">
+              <ItemContent>
+                <ItemTitle>{t("3. 视频内容与规格", "3. Video Content & Specs")}</ItemTitle>
+                <ItemDescription>
+                  {project.title} · {project.contentSpec.aspectRatio} ·{" "}
+                  {project.contentSpec.durationSeconds}s ·{" "}
+                  {formatSpokenLanguageLabel(
+                    project.contentSpec.spokenLanguage,
+                    project.contentSpec.spokenLanguageOther,
+                    zh
+                  )}
+                </ItemDescription>
+                {project.contentSpec.creativeBrief && (() => {
+                  const brief = project.contentSpec.creativeBrief
+                  const labels = getCreativeBriefLabels(brief, zh)
+                  const wardrobeRefCount =
+                    brief.wardrobe === "my_own_reference"
+                      ? (brief.wardrobeReferenceFiles?.length ?? 0)
+                      : 0
+                  const envRefCount =
+                    brief.environment === "my_own_reference"
+                      ? brief.environmentReferenceFiles.length
+                      : 0
+                  return (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {labels.wardrobe}
+                      {wardrobeRefCount > 0 ? (
+                        ` (${t(`${wardrobeRefCount} 张参考图`, `${wardrobeRefCount} ref`)})`
+                      ) : missingBriefRefs.wardrobe ? (
+                        <span className="text-destructive/85">
+                          {" "}
+                          ({t("未上传参考图", "missing ref")})
+                        </span>
+                      ) : null}{" "}
+                      · {labels.environment}
+                      {envRefCount > 0 ? (
+                        ` (${t(`${envRefCount} 张参考图`, `${envRefCount} ref`)})`
+                      ) : missingBriefRefs.environment ? (
+                        <span className="text-destructive/85">
+                          {" "}
+                          ({t("未上传参考图", "missing ref")})
+                        </span>
+                      ) : null}{" "}
+                      · {labels.appearance} · {labels.performance}
+                    </p>
+                  )
+                })()}
+              </ItemContent>
+              <ItemActions>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={hasMissingBriefRefs ? "outline" : "ghost"}
+                  aria-invalid={
+                    Boolean(briefError && hasMissingBriefRefs) || undefined
+                  }
+                  onClick={() => onJumpToStep("content")}
+                >
+                  {hasMissingBriefRefs
+                    ? t("去上传", "Upload")
+                    : t("修改", "Edit")}
+                </Button>
+              </ItemActions>
+            </Item>
+          )
+        })()}
 
         <Item variant="outline" className="bg-card">
           <ItemContent>
