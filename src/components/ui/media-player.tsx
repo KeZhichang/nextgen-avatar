@@ -154,6 +154,7 @@ interface MediaPlayerContextValue {
   isVideo: boolean
   withoutTooltip: boolean
   fallbackDuration?: number
+  probedDuration: number
 }
 
 const MediaPlayerContext = React.createContext<MediaPlayerContextValue | null>(
@@ -283,6 +284,76 @@ function MediaPlayerImpl(props: MediaPlayerProps) {
   const [mediaElement, setMediaElement] = React.useState<
     HTMLVideoElement | HTMLAudioElement | null
   >(null)
+  const [probedDuration, setProbedDuration] = React.useState(0)
+
+  React.useEffect(() => {
+    if (!mediaElement) return
+    let cancelled = false
+    let probeAudio: HTMLAudioElement | null = null
+
+    const cleanupProbe = () => {
+      if (!probeAudio) return
+      probeAudio.onloadedmetadata = null
+      probeAudio.ondurationchange = null
+      probeAudio.ontimeupdate = null
+      probeAudio.onerror = null
+      probeAudio.src = ""
+      probeAudio = null
+    }
+
+    const startProbeIfNeeded = () => {
+      if (cancelled) return
+      if (Number.isFinite(mediaElement.duration) && mediaElement.duration > 0) {
+        setProbedDuration(mediaElement.duration)
+        return
+      }
+      const src = mediaElement.currentSrc || mediaElement.getAttribute("src")
+      if (!src || probeAudio) return
+      if (mediaElement instanceof HTMLAudioElement) {
+        probeAudio = new Audio()
+        probeAudio.preload = "auto"
+        probeAudio.muted = true
+        const resolveFromProbe = () => {
+          if (cancelled || !probeAudio) return
+          if (
+            Number.isFinite(probeAudio.duration) &&
+            probeAudio.duration > 0
+          ) {
+            setProbedDuration(probeAudio.duration)
+            cleanupProbe()
+          }
+        }
+        probeAudio.onloadedmetadata = () => {
+          if (!probeAudio) return
+          if (
+            Number.isFinite(probeAudio.duration) &&
+            probeAudio.duration > 0
+          ) {
+            resolveFromProbe()
+          } else if (probeAudio.duration === Infinity) {
+            probeAudio.currentTime = 1e101
+          }
+        }
+        probeAudio.ondurationchange = resolveFromProbe
+        probeAudio.ontimeupdate = resolveFromProbe
+        probeAudio.onerror = cleanupProbe
+        probeAudio.src = src
+      }
+    }
+
+    if (mediaElement.readyState >= 1) {
+      startProbeIfNeeded()
+    }
+    mediaElement.addEventListener("loadedmetadata", startProbeIfNeeded)
+    mediaElement.addEventListener("durationchange", startProbeIfNeeded)
+    return () => {
+      cancelled = true
+      mediaElement.removeEventListener("loadedmetadata", startProbeIfNeeded)
+      mediaElement.removeEventListener("durationchange", startProbeIfNeeded)
+      cleanupProbe()
+      setProbedDuration(0)
+    }
+  }, [mediaElement])
 
   const store = useStoreContext(ROOT_NAME)
 
@@ -738,6 +809,7 @@ function MediaPlayerImpl(props: MediaPlayerProps) {
       isVideo,
       withoutTooltip,
       fallbackDuration,
+      probedDuration,
     }),
     [
       mediaId,
@@ -752,6 +824,7 @@ function MediaPlayerImpl(props: MediaPlayerProps) {
       isVideo,
       withoutTooltip,
       fallbackDuration,
+      probedDuration,
     ]
   )
 
@@ -1235,7 +1308,28 @@ function MediaPlayerPlay(props: React.ComponentProps<typeof Button>) {
   const context = useMediaPlayerContext("MediaPlayerPlay")
   const dispatch = useMediaDispatch()
   const mediaPaused = useMediaSelector((state) => state.mediaPaused ?? true)
+  const [elPaused, setElPaused] = React.useState(true)
 
+  React.useEffect(() => {
+    const el = context.mediaElement
+    if (!el) return
+    const sync = () => {
+      setElPaused(el.paused || el.ended)
+    }
+    sync()
+    el.addEventListener("play", sync)
+    el.addEventListener("playing", sync)
+    el.addEventListener("pause", sync)
+    el.addEventListener("ended", sync)
+    return () => {
+      el.removeEventListener("play", sync)
+      el.removeEventListener("playing", sync)
+      el.removeEventListener("pause", sync)
+      el.removeEventListener("ended", sync)
+    }
+  }, [context.mediaElement])
+
+  const effectivePaused = context.mediaElement ? elPaused : mediaPaused
   const isDisabled = disabled || context.disabled
 
   const onPlayToggle = React.useCallback(
@@ -1245,27 +1339,27 @@ function MediaPlayerPlay(props: React.ComponentProps<typeof Button>) {
       if (event.defaultPrevented) return
 
       dispatch({
-        type: mediaPaused
+        type: effectivePaused
           ? MediaActionTypes.MEDIA_PLAY_REQUEST
           : MediaActionTypes.MEDIA_PAUSE_REQUEST,
       })
     },
-    [dispatch, onClickProp, mediaPaused]
+    [dispatch, onClickProp, effectivePaused]
   )
 
   return (
     <MediaPlayerTooltip
-      tooltip={mediaPaused ? "Play" : "Pause"}
+      tooltip={effectivePaused ? "Play" : "Pause"}
       shortcut="Space"
     >
       <Button
         type="button"
         aria-controls={context.mediaId}
-        aria-label={mediaPaused ? "Play" : "Pause"}
-        aria-pressed={!mediaPaused}
+        aria-label={effectivePaused ? "Play" : "Pause"}
+        aria-pressed={!effectivePaused}
         data-disabled={isDisabled ? "" : undefined}
         data-slot="media-player-play-button"
-        data-state={mediaPaused ? "off" : "on"}
+        data-state={effectivePaused ? "off" : "on"}
         disabled={isDisabled}
         {...playButtonProps}
         variant="ghost"
@@ -1276,7 +1370,7 @@ function MediaPlayerPlay(props: React.ComponentProps<typeof Button>) {
         )}
         onClick={onPlayToggle}
       >
-        {children ?? (mediaPaused ? <PlayIcon /> : <PauseIcon />)}
+        {children ?? (effectivePaused ? <PlayIcon /> : <PauseIcon />)}
       </Button>
     </MediaPlayerTooltip>
   )
@@ -1471,9 +1565,13 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
   const mediaCurrentTime = useMediaSelector(
     (state) => state.mediaCurrentTime ?? 0
   )
-  const [seekableStart = 0, rawSeekableEnd = 0] = useMediaSelector(
+  const [rawSeekableStart = 0, rawSeekableEnd = 0] = useMediaSelector(
     (state) => state.mediaSeekable ?? [0, 0]
   )
+  const seekableStart =
+    Number.isFinite(rawSeekableStart) && rawSeekableStart >= 0
+      ? rawSeekableStart
+      : 0
   const mediaDuration = useMediaSelector((state) => state.mediaDuration ?? 0)
   const mediaBuffered = useMediaSelector((state) => state.mediaBuffered ?? [])
   const mediaPaused = useMediaSelector((state) => state.mediaPaused ?? true)
@@ -1518,16 +1616,22 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
     }
   }, [context.mediaElement])
 
+  const finiteSeekableEnd =
+    Number.isFinite(rawSeekableEnd) && rawSeekableEnd > 0 ? rawSeekableEnd : 0
+  const finiteMediaDuration =
+    Number.isFinite(mediaDuration) && mediaDuration > 0 ? mediaDuration : 0
   const seekableEnd =
-    rawSeekableEnd > 0
-      ? rawSeekableEnd
-      : Number.isFinite(mediaDuration) && mediaDuration > 0
-        ? mediaDuration
+    finiteSeekableEnd > 0
+      ? finiteSeekableEnd
+      : finiteMediaDuration > 0
+        ? finiteMediaDuration
         : elTiming.duration > 0
           ? elTiming.duration
-          : context.fallbackDuration && context.fallbackDuration > 0
-            ? context.fallbackDuration
-            : 0
+          : context.probedDuration > 0
+            ? context.probedDuration
+            : context.fallbackDuration && context.fallbackDuration > 0
+              ? context.fallbackDuration
+              : 0
 
   const chapterCues = useMediaSelector((state) => state.mediaChaptersCues ?? [])
   const mediaPreviewTime = useMediaSelector((state) => state.mediaPreviewTime)
@@ -1593,11 +1697,14 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
     setSeekState((prev) => ({ ...prev, pendingSeekTime: null }))
   }
 
-  const baseCurrentTime =
-    mediaCurrentTime > 0 ? mediaCurrentTime : elTiming.time
+  const baseCurrentTime = context.mediaElement
+    ? elTiming.time
+    : mediaCurrentTime
   const liveCurrentTime =
     isPlaying && smoothTime !== null ? smoothTime : baseCurrentTime
-  const displayValue = seekState.pendingSeekTime ?? liveCurrentTime
+  const rawDisplayValue = seekState.pendingSeekTime ?? liveCurrentTime
+  const displayValue =
+    seekableEnd > 0 ? Math.min(seekableEnd, rawDisplayValue) : rawDisplayValue
 
   const isDisabled = disabled || context.disabled
   const menuOpen = useStore((state) => state.menuOpen)
@@ -2431,17 +2538,23 @@ function MediaPlayerTime(props: MediaPlayerTimeProps) {
     }
   }, [context.mediaElement])
 
-  const effectiveTime = mediaCurrentTime > 0 ? mediaCurrentTime : elTiming.time
+  const effectiveTime = context.mediaElement ? elTiming.time : mediaCurrentTime
+  const finiteSeekableEnd =
+    Number.isFinite(rawSeekableEnd) && rawSeekableEnd > 0 ? rawSeekableEnd : 0
+  const finiteMediaDuration =
+    Number.isFinite(mediaDuration) && mediaDuration > 0 ? mediaDuration : 0
   const seekableEnd =
-    rawSeekableEnd > 0
-      ? rawSeekableEnd
-      : Number.isFinite(mediaDuration) && mediaDuration > 0
-        ? mediaDuration
+    finiteSeekableEnd > 0
+      ? finiteSeekableEnd
+      : finiteMediaDuration > 0
+        ? finiteMediaDuration
         : elTiming.duration > 0
           ? elTiming.duration
-          : context.fallbackDuration && context.fallbackDuration > 0
-            ? context.fallbackDuration
-            : 0
+          : context.probedDuration > 0
+            ? context.probedDuration
+            : context.fallbackDuration && context.fallbackDuration > 0
+              ? context.fallbackDuration
+              : 0
 
   const times = React.useMemo(() => {
     if (variant === "remaining") {
