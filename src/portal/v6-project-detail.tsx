@@ -111,6 +111,8 @@ import {
 } from "./morph-icons"
 import { useV6Studio } from "./v6-store"
 import {
+  formatSpokenLanguageLabel,
+  getCreativeBriefLabels,
   V6_IDENTITY_CONFIRM_REMINDER,
   V6_STATUS_META,
   v6SpringTransition,
@@ -1685,7 +1687,7 @@ function V6DeliverySection({
 // 5. Project Brief Summary + Structured Notes (Replaces Live Chat)
 // ============================================================================
 function V6BriefSummaryCard({ project }: { project: VideoProject }) {
-  const { t } = usePortal()
+  const { t, zh } = usePortal()
   const [open, setOpen] = useState(false)
 
   const styleLabel = project.isTrial
@@ -1704,7 +1706,11 @@ function V6BriefSummaryCard({ project }: { project: VideoProject }) {
           <CardDescription className="text-xs">
             {styleLabel} · {project.contentSpec.durationSeconds}s ·{" "}
             {project.contentSpec.aspectRatio} ·{" "}
-            {project.contentSpec.spokenLanguage.toUpperCase()}
+            {formatSpokenLanguageLabel(
+              project.contentSpec.spokenLanguage,
+              project.contentSpec.spokenLanguageOther,
+              zh
+            )}
           </CardDescription>
           <CardAction>
             <CollapsibleTrigger asChild>
@@ -1764,6 +1770,86 @@ function V6BriefSummaryCard({ project }: { project: VideoProject }) {
                   {project.approvedScriptText ||
                     project.contentSpec.scriptText ||
                     project.contentSpec.ideaBrief}
+                </p>
+              </div>
+            )}
+            {project.contentSpec.creativeBrief && (() => {
+              const brief = project.contentSpec.creativeBrief
+              const labels = getCreativeBriefLabels(brief, zh)
+              const refFiles =
+                brief.environment === "my_own_reference"
+                  ? brief.environmentReferenceFiles
+                  : []
+              return (
+                <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3">
+                  <span className="font-medium text-foreground">
+                    {t("个人创作简报", "Personal Creative Brief")}
+                  </span>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-muted-foreground">
+                        {t("服装", "Wardrobe")}
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {labels.wardrobe}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-muted-foreground">
+                        {t("场景", "Environment")}
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {labels.environment}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-muted-foreground">
+                        {t("形象风格", "Appearance")}
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {labels.appearance}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-muted-foreground">
+                        {t("表演风格", "Performance")}
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {labels.performance}
+                      </span>
+                    </div>
+                  </div>
+                  {refFiles.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+                      <span className="text-muted-foreground">
+                        {t("场景参考图：", "Scene references:")}
+                      </span>
+                      {refFiles.map((file, idx) => (
+                        <Button
+                          key={`${file.fileId}-${idx}`}
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            void downloadOrderFile(file.fileId, "", file.name)
+                          }
+                        >
+                          <Download data-icon="inline-start" aria-hidden="true" />
+                          <span className="max-w-36 truncate">{file.name}</span>
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
+            {project.contentSpec.additionalNotes && (
+              <div className="flex flex-col gap-1">
+                <span className="text-muted-foreground">
+                  {t("其他定制要求", "Special requests")}
+                </span>
+                <p className="rounded-lg border bg-muted/20 p-2.5 leading-relaxed whitespace-pre-wrap text-foreground">
+                  {project.contentSpec.additionalNotes}
                 </p>
               </div>
             )}

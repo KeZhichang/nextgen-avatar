@@ -25,6 +25,8 @@ import {
   summarizeEntitlementBuckets,
 } from "./v6-entitlements"
 import {
+  createDefaultCreativeBrief,
+  normalizeCreativeBrief,
   V6_TERMS_VERSION,
   type AvatarCandidateImage,
   type AvatarCandidateSet,
@@ -115,12 +117,14 @@ export function createDefaultContentSpec(): ProjectContentSpec {
     scriptText: "",
     ideaBrief: "",
     spokenLanguage: "en",
+    spokenLanguageOther: "",
     durationSeconds: 60,
     extraRuntimeBlocks: 0,
     aspectRatio: "9:16",
     auxiliaryFiles: [],
     targetPublishDate: "",
     additionalNotes: "",
+    creativeBrief: createDefaultCreativeBrief(),
   }
 }
 
@@ -761,6 +765,9 @@ function mapProjectRow(row: AnyRow): VideoProject {
     contentSpec: {
       ...createDefaultContentSpec(),
       ...contentRaw,
+      creativeBrief: contentRaw.creativeBrief
+        ? normalizeCreativeBrief(contentRaw.creativeBrief)
+        : undefined,
     },
     brandingSpec: {
       ...createDefaultBrandingSpec(),
@@ -1325,6 +1332,9 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         contentSpec: {
           ...createDefaultContentSpec(),
           ...initial?.contentSpec,
+          creativeBrief: normalizeCreativeBrief(
+            initial?.contentSpec?.creativeBrief
+          ),
         },
         brandingSpec: {
           ...createDefaultBrandingSpec(defaultBrandProfile),
@@ -1423,6 +1433,9 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         ? {
             ...existing.contentSpec,
             ...patch.contentSpec,
+            creativeBrief: patch.contentSpec.creativeBrief
+              ? normalizeCreativeBrief(patch.contentSpec.creativeBrief)
+              : existing.contentSpec.creativeBrief,
             extraRuntimeBlocks: computeExtraRuntimeBlocks(
               patch.contentSpec.durationSeconds ??
                 existing.contentSpec.durationSeconds

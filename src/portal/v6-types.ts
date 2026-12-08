@@ -201,6 +201,201 @@ export type ProjectRawMaterials = {
   appearancePreferences?: string
 }
 
+export type CreativeBriefWardrobe =
+  | "business_formal"
+  | "business_casual"
+  | "relaxed_approachable"
+
+export type CreativeBriefEnvironment =
+  | "executive_office"
+  | "modern_studio"
+  | "luxury_interior"
+  | "lifestyle_setting"
+  | "my_own_reference"
+
+export type CreativeBriefAppearance =
+  | "keep_me_as_i_am"
+  | "naturally_refined"
+  | "professionally_polished"
+
+export type CreativeBriefPerformance =
+  | "confident_professional"
+  | "warm_approachable"
+  | "calm_authoritative"
+  | "energetic_engaging"
+
+export type ProjectCreativeBrief = {
+  wardrobe: CreativeBriefWardrobe
+  environment: CreativeBriefEnvironment
+  environmentReferenceFiles: UploadedMediaRef[]
+  appearance: CreativeBriefAppearance
+  performance: CreativeBriefPerformance
+}
+
+export const CREATIVE_BRIEF_WARDROBE_OPTIONS: ReadonlyArray<{
+  value: CreativeBriefWardrobe
+  zh: string
+  en: string
+}> = [
+  { value: "business_formal", zh: "商务正装", en: "Business Formal" },
+  { value: "business_casual", zh: "商务休闲", en: "Business Casual" },
+  {
+    value: "relaxed_approachable",
+    zh: "轻松亲和",
+    en: "Relaxed & Approachable",
+  },
+]
+
+export const CREATIVE_BRIEF_ENVIRONMENT_OPTIONS: ReadonlyArray<{
+  value: CreativeBriefEnvironment
+  zh: string
+  en: string
+}> = [
+  { value: "executive_office", zh: "高管办公室", en: "Executive Office" },
+  { value: "modern_studio", zh: "现代演播室", en: "Modern Studio" },
+  { value: "luxury_interior", zh: "轻奢室内空间", en: "Luxury Interior" },
+  { value: "lifestyle_setting", zh: "生活化场景", en: "Lifestyle Setting" },
+  { value: "my_own_reference", zh: "自定义参考场景", en: "My Own Reference" },
+]
+
+export const CREATIVE_BRIEF_APPEARANCE_OPTIONS: ReadonlyArray<{
+  value: CreativeBriefAppearance
+  zh: string
+  en: string
+}> = [
+  { value: "keep_me_as_i_am", zh: "保持原貌", en: "Keep Me As I Am" },
+  { value: "naturally_refined", zh: "自然精致", en: "Naturally Refined" },
+  {
+    value: "professionally_polished",
+    zh: "专业精修",
+    en: "Professionally Polished",
+  },
+]
+
+export const CREATIVE_BRIEF_PERFORMANCE_OPTIONS: ReadonlyArray<{
+  value: CreativeBriefPerformance
+  zh: string
+  en: string
+}> = [
+  {
+    value: "confident_professional",
+    zh: "自信专业",
+    en: "Confident & Professional",
+  },
+  { value: "warm_approachable", zh: "温暖亲切", en: "Warm & Approachable" },
+  { value: "calm_authoritative", zh: "沉稳权威", en: "Calm & Authoritative" },
+  { value: "energetic_engaging", zh: "活力有感染力", en: "Energetic & Engaging" },
+]
+
+export function createDefaultCreativeBrief(): ProjectCreativeBrief {
+  return {
+    wardrobe: "business_formal",
+    environment: "executive_office",
+    environmentReferenceFiles: [],
+    appearance: "naturally_refined",
+    performance: "confident_professional",
+  }
+}
+
+function pickValidOption<T extends string>(
+  value: unknown,
+  options: ReadonlyArray<{ value: T }>,
+  fallback: T
+): T {
+  return typeof value === "string" &&
+    options.some((opt) => opt.value === value)
+    ? (value as T)
+    : fallback
+}
+
+export function normalizeCreativeBrief(
+  raw?: Partial<ProjectCreativeBrief> | null
+): ProjectCreativeBrief {
+  const defaults = createDefaultCreativeBrief()
+  return {
+    wardrobe: pickValidOption(
+      raw?.wardrobe,
+      CREATIVE_BRIEF_WARDROBE_OPTIONS,
+      defaults.wardrobe
+    ),
+    environment: pickValidOption(
+      raw?.environment,
+      CREATIVE_BRIEF_ENVIRONMENT_OPTIONS,
+      defaults.environment
+    ),
+    environmentReferenceFiles: Array.isArray(raw?.environmentReferenceFiles)
+      ? raw.environmentReferenceFiles
+      : [],
+    appearance: pickValidOption(
+      raw?.appearance,
+      CREATIVE_BRIEF_APPEARANCE_OPTIONS,
+      defaults.appearance
+    ),
+    performance: pickValidOption(
+      raw?.performance,
+      CREATIVE_BRIEF_PERFORMANCE_OPTIONS,
+      defaults.performance
+    ),
+  }
+}
+
+export function getCreativeBriefLabels(
+  brief: ProjectCreativeBrief,
+  zh: boolean
+): {
+  wardrobe: string
+  environment: string
+  appearance: string
+  performance: string
+} {
+  const normalized = normalizeCreativeBrief(brief)
+  const findLabel = <T extends string>(
+    val: T,
+    options: ReadonlyArray<{ value: T; zh: string; en: string }>
+  ) => {
+    const matched = options.find((opt) => opt.value === val) ?? options[0]
+    return zh ? matched.zh : matched.en
+  }
+  return {
+    wardrobe: findLabel(normalized.wardrobe, CREATIVE_BRIEF_WARDROBE_OPTIONS),
+    environment: findLabel(
+      normalized.environment,
+      CREATIVE_BRIEF_ENVIRONMENT_OPTIONS
+    ),
+    appearance: findLabel(
+      normalized.appearance,
+      CREATIVE_BRIEF_APPEARANCE_OPTIONS
+    ),
+    performance: findLabel(
+      normalized.performance,
+      CREATIVE_BRIEF_PERFORMANCE_OPTIONS
+    ),
+  }
+}
+
+export function formatSpokenLanguageLabel(
+  spokenLanguage: string,
+  spokenLanguageOther?: string,
+  zh?: boolean
+): string {
+  if (spokenLanguage === "other") {
+    return spokenLanguageOther?.trim() || (zh ? "其他语言" : "Other")
+  }
+  if (spokenLanguage === "zh-CN") {
+    return zh ? "中文（普通话）" : "ZH-CN"
+  }
+  if (spokenLanguage === "en") {
+    return zh ? "英语" : "EN"
+  }
+  if (spokenLanguage === "es") {
+    return zh ? "西班牙语" : "ES"
+  }
+  if (spokenLanguage === "fr") {
+    return zh ? "法语" : "FR"
+  }
+  return spokenLanguage.toUpperCase()
+}
+
 export type ProjectContentSpec = {
   entryMode: "own_script" | "help_write" | "find_topic"
   scriptOption: "supplied" | "professional" | "creative"
@@ -210,12 +405,14 @@ export type ProjectContentSpec = {
   topicId?: string
   topicTitle?: string
   spokenLanguage: string
+  spokenLanguageOther?: string
   durationSeconds: number
   extraRuntimeBlocks: number
   aspectRatio: "9:16" | "16:9" | "1:1"
   auxiliaryFiles: UploadedMediaRef[]
   targetPublishDate?: string
   additionalNotes: string
+  creativeBrief?: ProjectCreativeBrief
 }
 
 export type ProjectBrandingSpec = {

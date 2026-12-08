@@ -58,6 +58,7 @@ import {
   useV6Studio,
 } from "./v6-store"
 import {
+  createDefaultCreativeBrief,
   V6_SUBMITTED_FIRST_TIME_NOTICE,
   v6SpringTransition,
   v6StepSlideVariants,
@@ -179,6 +180,15 @@ function V6CreateWizardBody({
       }
 
       if (loaded) {
+        if (!loaded.contentSpec.creativeBrief) {
+          loaded = {
+            ...loaded,
+            contentSpec: {
+              ...loaded.contentSpec,
+              creativeBrief: createDefaultCreativeBrief(),
+            },
+          }
+        }
         const loadedAvail =
           entitlementSummary[loaded.entitlementType]?.available ?? 0
         if (loadedAvail <= 0) {
@@ -571,6 +581,14 @@ function V6CreateWizardBody({
         errs.content = t(
           "请填写主题与要点，或选择一条预设选题。",
           "Please share talking points or pick a preset topic."
+        )
+      } else if (
+        draft.contentSpec.spokenLanguage === "other" &&
+        !(draft.contentSpec.spokenLanguageOther || "").trim()
+      ) {
+        errs.content = t(
+          "请填写具体的口播语言。",
+          "Please specify the spoken language."
         )
       }
     }

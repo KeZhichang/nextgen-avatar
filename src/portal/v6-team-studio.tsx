@@ -128,6 +128,8 @@ import {
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
 import {
+  formatSpokenLanguageLabel,
+  getCreativeBriefLabels,
   LEDGER_EVENT_LABELS,
   v6SpringTransition,
   type AvatarCandidateImage,
@@ -1544,7 +1546,12 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
             <span>·</span>
             <span className="font-mono">
               {project.contentSpec.durationSeconds}s ·{" "}
-              {project.contentSpec.aspectRatio}
+              {project.contentSpec.aspectRatio} ·{" "}
+              {formatSpokenLanguageLabel(
+                project.contentSpec.spokenLanguage,
+                project.contentSpec.spokenLanguageOther,
+                zh
+              )}
             </span>
           </div>
         </div>
@@ -1866,6 +1873,119 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                         "—"}
                     </p>
                   </div>
+
+                  {project.contentSpec.creativeBrief && (() => {
+                    const brief = project.contentSpec.creativeBrief
+                    const labels = getCreativeBriefLabels(brief, zh)
+                    const refFiles =
+                      brief.environment === "my_own_reference"
+                        ? brief.environmentReferenceFiles
+                        : []
+                    return (
+                      <div className="flex flex-col gap-2.5 rounded-lg border bg-muted/20 p-3">
+                        <span className="font-medium text-foreground">
+                          {t("个人创作简报", "Personal Creative Brief")}
+                        </span>
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-muted-foreground">
+                              {t("服装", "Wardrobe")}
+                            </span>
+                            <span className="font-medium text-foreground">
+                              {labels.wardrobe}
+                            </span>
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-muted-foreground">
+                              {t("场景", "Environment")}
+                            </span>
+                            <span className="font-medium text-foreground">
+                              {labels.environment}
+                            </span>
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-muted-foreground">
+                              {t("形象风格", "Appearance")}
+                            </span>
+                            <span className="font-medium text-foreground">
+                              {labels.appearance}
+                            </span>
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-muted-foreground">
+                              {t("表演风格", "Performance")}
+                            </span>
+                            <span className="font-medium text-foreground">
+                              {labels.performance}
+                            </span>
+                          </div>
+                        </div>
+                        {refFiles.length > 0 && (
+                          <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
+                            <span className="text-muted-foreground">
+                              {t(
+                                "客户上传的场景参考图",
+                                "Client scene reference images"
+                              )}
+                            </span>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                              {refFiles.map((file, idx) => (
+                                <div
+                                  key={`${file.fileId}-${idx}`}
+                                  className="flex flex-col overflow-hidden rounded-lg border bg-card p-1.5"
+                                >
+                                  <div className="aspect-[4/3] w-full overflow-hidden rounded-md bg-muted/40">
+                                    <ResolvedThumb
+                                      fileId={file.fileId}
+                                      alt={file.name}
+                                      className="size-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="mt-1 flex items-center justify-between gap-1 px-0.5">
+                                    <span className="truncate text-[0.6875rem] text-muted-foreground">
+                                      {file.name}
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      aria-label={t(
+                                        "下载参考图",
+                                        "Download reference"
+                                      )}
+                                      onClick={() =>
+                                        void downloadOrderFile(
+                                          file.fileId,
+                                          "",
+                                          file.name
+                                        )
+                                      }
+                                    >
+                                      <Download
+                                        className="size-3"
+                                        aria-hidden="true"
+                                      />
+                                    </Button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
+
+                  {project.contentSpec.additionalNotes && (
+                    <div className="rounded-lg border bg-muted/20 p-3">
+                      <span className="font-medium text-foreground">
+                        {t("其他定制要求：", "Special requests: ")}
+                      </span>
+                      <span className="whitespace-pre-wrap text-muted-foreground">
+                        {project.contentSpec.additionalNotes}
+                      </span>
+                    </div>
+                  )}
 
                   {project.brandingSpec.teamNote && (
                     <div className="rounded-lg border bg-muted/20 p-3">
