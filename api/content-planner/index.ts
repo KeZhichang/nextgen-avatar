@@ -5,12 +5,15 @@ import { applyPublicCors } from "../_lib/cors.js"
 import { resolveRuntimeEnv } from "../_lib/env.js"
 import {
   DEFAULT_PLANNER_AI_CONFIG,
+  PLANNER_AI_PROVIDERS,
+  assertSafePublicUrl,
   extractJsonObject,
+  fetchOpenCodeCatalog,
   fetchPublicWebsiteText,
   getProviderKeyAvailability,
   resolveProviderApiKey,
-  runOpenAiCompatibleChat,
-  streamOpenAiCompatibleChat,
+  runPlannerChat,
+  streamPlannerChat,
   type PlannerAiConfig,
   type PlannerAiProviderId,
 } from "../_lib/planner-ai.js"
@@ -324,7 +327,7 @@ async function loadSettingsAndSkill(admin: SupabaseClient | null): Promise<{
 
   if (!settingsRes.error && settingsRes.data) {
     const row = settingsRes.data as Record<string, unknown>
-    const provider = (["zhixin", "gemini", "openai", "deepseek", "custom"].includes(
+    const provider = ((PLANNER_AI_PROVIDERS as readonly string[]).includes(
       String(row.provider)
     )
       ? String(row.provider)
@@ -502,7 +505,7 @@ export async function handleContentPlannerRequest(
       })
     }
     const provider = String(body.provider || "zhixin") as PlannerAiProviderId
-    if (!["zhixin", "gemini", "openai", "deepseek", "custom"].includes(provider)) {
+    if (!(PLANNER_AI_PROVIDERS as readonly string[]).includes(provider)) {
       return sendJson(res, 422, { code: "invalid_provider", message: "Invalid provider" })
     }
     const baseUrl = String(body.baseUrl || "").trim()
@@ -612,6 +615,55 @@ export async function handleContentPlannerRequest(
     })
   }
 
+  if (action === "list_models") {
+    if (admin && !user?.isAdmin) {
+      return sendJson(res, 403, {
+        code: "forbidden",
+        message: "Admin permission required.",
+      })
+    }
+    const stored = await loadAiConfig(admin)
+    const provider = (body.provider as PlannerAiProviderId) || stored.provider
+    const baseUrl = String(body.baseUrl || stored.baseUrl).trim()
+    if (!baseUrl.startsWith("https://")) {
+      return sendJson(res, 422, {
+        code: "invalid_url",
+        message: "HTTPS Base URL is required.",
+      })
+    }
+    try {
+      await assertSafePublicUrl(baseUrl)
+    } catch {
+      return sendJson(res, 422, {
+        code: "invalid_url",
+        message: "Base URL must point to a valid public HTTPS host.",
+      })
+    }
+    if (provider !== "opencode") {
+      return sendJson(res, 422, {
+        code: "unsupported_provider",
+        message: "Live model sync is currently supported for OpenCode.",
+      })
+    }
+    const { key } = resolveProviderApiKey(provider, env)
+    try {
+      const models = await fetchOpenCodeCatalog(baseUrl, key, {
+        forceRefresh: true,
+      })
+      return sendJson(res, 200, {
+        ok: true,
+        models,
+      })
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "list_models_failed"
+      return sendJson(res, 502, {
+        code: "list_models_failed",
+        message,
+      })
+    }
+  }
+
   if (action === "test_connection") {
     if (admin && !user?.isAdmin) {
       return sendJson(res, 403, {
@@ -631,7 +683,8 @@ export async function handleContentPlannerRequest(
       })
     }
     try {
-      const result = await runOpenAiCompatibleChat({
+      const result = await runPlannerChat({
+        provider,
         baseUrl,
         apiKey: key,
         model,
@@ -641,7 +694,7 @@ export async function handleContentPlannerRequest(
             content: 'Reply with JSON only: {"ok": true, "pong": "ready"}',
           },
         ],
-        maxTokens: 60,
+        maxTokens: 128,
         temperature: 0,
         timeoutMs: 15_000,
       })
@@ -720,7 +773,8 @@ export async function handleContentPlannerRequest(
     }
     try {
       const page = await fetchPublicWebsiteText(url)
-      const completion = await runOpenAiCompatibleChat({
+      const completion = await runPlannerChat({
+        provider: config.provider,
         baseUrl: config.baseUrl,
         apiKey: key,
         model: config.fastModel || config.defaultModel,
@@ -891,7 +945,8 @@ export async function handleContentPlannerRequest(
       }
 
       try {
-        const completion = await streamOpenAiCompatibleChat({
+        const completion = await streamPlannerChat({
+          provider: config.provider,
           baseUrl: config.baseUrl,
           apiKey: key,
           model: config.defaultModel,
@@ -948,7 +1003,8 @@ export async function handleContentPlannerRequest(
           lastPreviewAt = 0
           lastPreviewKey = ""
           try {
-            const topUpCompletion = await streamOpenAiCompatibleChat({
+            const topUpCompletion = await streamPlannerChat({
+              provider: config.provider,
               baseUrl: config.baseUrl,
               apiKey: key,
               model: config.defaultModel,
@@ -1033,7 +1089,8 @@ export async function handleContentPlannerRequest(
     }
 
     try {
-      const completion = await runOpenAiCompatibleChat({
+      const completion = await runPlannerChat({
+        provider: config.provider,
         baseUrl: config.baseUrl,
         apiKey: key,
         model: config.defaultModel,
@@ -1068,7 +1125,8 @@ export async function handleContentPlannerRequest(
       if (action === "generate_plan" && items.length > 0 && items.length < count) {
         const missingCount = count - items.length
         try {
-          const topUp = await runOpenAiCompatibleChat({
+          const topUp = await runPlannerChat({
+            provider: config.provider,
             baseUrl: config.baseUrl,
             apiKey: key,
             model: config.defaultModel,
@@ -1173,7 +1231,8 @@ export async function handleContentPlannerRequest(
     if (body.stream === true) {
       initSse(res)
       try {
-        const completion = await streamOpenAiCompatibleChat({
+        const completion = await streamPlannerChat({
+          provider: config.provider,
           baseUrl: config.baseUrl,
           apiKey: key,
           model: config.fastModel || config.defaultModel,
@@ -1234,7 +1293,8 @@ export async function handleContentPlannerRequest(
     }
 
     try {
-      const completion = await runOpenAiCompatibleChat({
+      const completion = await runPlannerChat({
+        provider: config.provider,
         baseUrl: config.baseUrl,
         apiKey: key,
         model: config.fastModel || config.defaultModel,

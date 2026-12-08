@@ -65,10 +65,27 @@ import {
 
 export type PlannerAiProviderId =
   | "zhixin"
+  | "opencode"
   | "gemini"
   | "openai"
   | "deepseek"
   | "custom"
+
+type OpenCodeProtocol =
+  | "chat-completions"
+  | "responses"
+  | "messages"
+  | "generate-content"
+
+type OpenCodeCatalogModel = {
+  id: string
+  name: string
+  protocol: OpenCodeProtocol
+  supportsTemperature: boolean
+  inputPrice?: number
+  outputPrice?: number
+  isFree: boolean
+}
 
 export type PlannerAiSettingsState = {
   provider: PlannerAiProviderId
@@ -106,6 +123,7 @@ const PROVIDER_PRESETS: Record<
     baseUrl: string
     envVar: string
     models: Array<{ id: string; noteZh: string; noteEn: string }>
+    fastModels?: string[]
   }
 > = {
   zhixin: {
@@ -118,6 +136,34 @@ const PROVIDER_PRESETS: Record<
       { id: "gm-3.8-flash", noteZh: "Flash 均衡口播", noteEn: "Balanced Flash scripts" },
       { id: "gpt-6.2-sol", noteZh: "英文口播自然", noteEn: "Natural English copy" },
       { id: "gemini-4-neon", noteZh: "强推理多语言", noteEn: "Stronger multilingual reasoning" },
+    ],
+  },
+  opencode: {
+    labelZh: "OpenCode Console / Zen（多模型统一网关）",
+    labelEn: "OpenCode Console / Zen (Unified model gateway)",
+    baseUrl: "https://opencode.ai/zen/v1",
+    envVar: "OPENCODE_API_KEY",
+    models: [
+      { id: "deepseek-v4.1-flash", noteZh: "60% off · 极速低价（推荐）", noteEn: "60% off · Fast & low cost (Recommended)" },
+      { id: "glm-5.3", noteZh: "60% off · 中文写作主力", noteEn: "60% off · Strong Chinese copy" },
+      { id: "glm-5.3-flash", noteZh: "轻量高速 · 改稿提取", noteEn: "Fast & light · Edits & extraction" },
+      { id: "claude-sonnet-5-5", noteZh: "Anthropic 均衡主力", noteEn: "Anthropic balanced flagship" },
+      { id: "claude-haiku-5-5", noteZh: "Anthropic 轻量极速", noteEn: "Anthropic fast & light" },
+      { id: "gpt-5.4-mini", noteZh: "OpenAI 轻量英文口播", noteEn: "OpenAI light English copy" },
+      { id: "gpt-6.1-sol", noteZh: "OpenAI 主力全能", noteEn: "OpenAI flagship" },
+      { id: "gemini-3.8-flash", noteZh: "Google 多语言主力", noteEn: "Google multilingual Flash" },
+      { id: "gemini-3.5-flash-lite", noteZh: "Google 超低成本", noteEn: "Google ultra low cost" },
+      { id: "qwen3.8-flash", noteZh: "通义轻量极速", noteEn: "Qwen fast & light" },
+      { id: "kimi-k3", noteZh: "Moonshot 长文表达", noteEn: "Moonshot long-context" },
+      { id: "minimax-m3", noteZh: "MiniMax 高性价比", noteEn: "MiniMax cost-efficient" },
+    ],
+    fastModels: [
+      "deepseek-v4.1-flash",
+      "glm-5.3-flash",
+      "claude-haiku-5-5",
+      "gpt-5.4-nano",
+      "gemini-3.5-flash-lite",
+      "qwen3.8-flash",
     ],
   },
   gemini: {
@@ -217,6 +263,30 @@ async function getAccessToken(): Promise<string | null> {
   return data.session?.access_token ?? null
 }
 
+function formatProtocolLabel(protocol: OpenCodeProtocol): string {
+  switch (protocol) {
+    case "chat-completions":
+      return "chat"
+    case "responses":
+      return "responses"
+    case "messages":
+      return "anthropic"
+    case "generate-content":
+      return "gemini"
+  }
+}
+
+function formatModelPrice(model: OpenCodeCatalogModel): string {
+  if (model.isFree) return "Free"
+  if (
+    typeof model.inputPrice === "number" &&
+    typeof model.outputPrice === "number"
+  ) {
+    return `$${model.inputPrice} / $${model.outputPrice}`
+  }
+  return ""
+}
+
 export function AdminAiSettingsView() {
   const { t, zh } = usePortal()
   const { isLiveSupabase } = useDemo()
@@ -229,6 +299,7 @@ export function AdminAiSettingsView() {
     Record<PlannerAiProviderId, boolean>
   >({
     zhixin: false,
+    opencode: false,
     gemini: false,
     openai: false,
     deepseek: false,
@@ -242,6 +313,10 @@ export function AdminAiSettingsView() {
     ok: boolean
     message: string
   } | null>(null)
+  const [liveModels, setLiveModels] = useState<OpenCodeCatalogModel[]>([])
+  const [loadingModels, setLoadingModels] = useState(false)
+  const [modelQuery, setModelQuery] = useState("")
+  const [modelsError, setModelsError] = useState<string | null>(null)
 
   async function fetchConfig() {
     setLoading(true)
@@ -342,6 +417,9 @@ export function AdminAiSettingsView() {
   function handleProviderChange(nextProvider: PlannerAiProviderId) {
     const preset = PROVIDER_PRESETS[nextProvider]
     setTestResult(null)
+    setLiveModels([])
+    setModelQuery("")
+    setModelsError(null)
     setConfig((prev) => ({
       ...prev,
       provider: nextProvider,
@@ -349,6 +427,58 @@ export function AdminAiSettingsView() {
       defaultModel: preset.models[0]?.id ?? prev.defaultModel,
       fastModel: preset.models[0]?.id ?? prev.fastModel,
     }))
+  }
+
+  async function handleSyncOpenCodeModels() {
+    if (!config.baseUrl.trim().startsWith("https://")) {
+      toast.error(
+        t("Base URL 必须以 https:// 开头", "Base URL must start with https://")
+      )
+      return
+    }
+    setLoadingModels(true)
+    setModelsError(null)
+    try {
+      const token = isLiveSupabase ? await getAccessToken() : null
+      const res = await fetch("/api/content-planner", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          action: "list_models",
+          provider: config.provider,
+          baseUrl: config.baseUrl,
+        }),
+      })
+      const data = (await res.json()) as {
+        ok?: boolean
+        models?: OpenCodeCatalogModel[]
+        message?: string
+      }
+      if (!res.ok || !data.ok) {
+        const msg =
+          data.message || t("拉取 OpenCode 模型列表失败", "Failed to load models")
+        setModelsError(msg)
+        toast.error(msg)
+        return
+      }
+      const models = Array.isArray(data.models) ? data.models : []
+      setLiveModels(models)
+      toast.success(
+        t(
+          `已同步 ${models.length} 个 OpenCode 可用模型`,
+          `Synced ${models.length} OpenCode models`
+        )
+      )
+    } catch {
+      const msg = t("请求异常，无法拉取模型目录", "Network error syncing models")
+      setModelsError(msg)
+      toast.error(msg)
+    } finally {
+      setLoadingModels(false)
+    }
   }
 
   async function handleSave(e: FormEvent) {
@@ -556,6 +686,14 @@ export function AdminAiSettingsView() {
 
   const preset = PROVIDER_PRESETS[config.provider]
   const currentKeyReady = keyAvailability[config.provider]
+  const normalizedModelQuery = modelQuery.trim().toLowerCase()
+  const filteredLiveModels = normalizedModelQuery
+    ? liveModels.filter(
+        (m) =>
+          m.id.toLowerCase().includes(normalizedModelQuery) ||
+          m.name.toLowerCase().includes(normalizedModelQuery)
+      )
+    : liveModels
 
   return (
     <div className="flex flex-col gap-6">
@@ -619,7 +757,9 @@ export function AdminAiSettingsView() {
 
               <Field>
                 <FieldLabel htmlFor="ai-base-url">
-                  {t("OpenAI 兼容 Base URL", "OpenAI-compatible Base URL")}
+                  {config.provider === "opencode"
+                    ? t("OpenCode 网关 Base URL", "OpenCode Gateway Base URL")
+                    : t("OpenAI 兼容 Base URL", "OpenAI-compatible Base URL")}
                 </FieldLabel>
                 <Input
                   id="ai-base-url"
@@ -627,14 +767,65 @@ export function AdminAiSettingsView() {
                   onChange={(e) =>
                     setConfig((prev) => ({ ...prev, baseUrl: e.target.value }))
                   }
-                  placeholder="https://zx.token6688.com/v1"
+                  placeholder={preset.baseUrl}
                   className="font-mono text-sm"
                 />
+                {config.provider === "opencode" && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={
+                        config.baseUrl.replace(/\/+$/, "") ===
+                        "https://opencode.ai/zen/v1"
+                          ? "default"
+                          : "outline"
+                      }
+                      onClick={() => {
+                        setLiveModels([])
+                        setModelQuery("")
+                        setModelsError(null)
+                        setConfig((prev) => ({
+                          ...prev,
+                          baseUrl: "https://opencode.ai/zen/v1",
+                        }))
+                      }}
+                    >
+                      {t("OpenCode Zen (按量)", "OpenCode Zen (Pay-as-you-go)")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={
+                        config.baseUrl.replace(/\/+$/, "") ===
+                        "https://opencode.ai/zen/go/v1"
+                          ? "default"
+                          : "outline"
+                      }
+                      onClick={() => {
+                        setLiveModels([])
+                        setModelQuery("")
+                        setModelsError(null)
+                        setConfig((prev) => ({
+                          ...prev,
+                          baseUrl: "https://opencode.ai/zen/go/v1",
+                        }))
+                      }}
+                    >
+                      {t("OpenCode Go (月付订阅)", "OpenCode Go (Monthly)")}
+                    </Button>
+                  </div>
+                )}
                 <FieldDescription>
-                  {t(
-                    "后端将请求 {Base URL}/chat/completions。",
-                    "Server posts to {Base URL}/chat/completions."
-                  )}
+                  {config.provider === "opencode"
+                    ? t(
+                        "后端按模型自动路由 OpenCode 协议（Chat Completions / Responses / Anthropic Messages / Gemini），兼容填写模型 ID 或 opencode/<id>。",
+                        "Server auto-routes OpenCode protocols (Chat Completions / Responses / Anthropic Messages / Gemini); both <id> and opencode/<id> work."
+                      )
+                    : t(
+                        "后端将请求 {Base URL}/chat/completions。",
+                        "Server posts to {Base URL}/chat/completions."
+                      )}
                 </FieldDescription>
               </Field>
 
@@ -695,6 +886,29 @@ export function AdminAiSettingsView() {
                   placeholder="deepseek-v4.1-flash"
                   className="font-mono text-sm"
                 />
+                {preset.fastModels && preset.fastModels.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {preset.fastModels.map((modelId) => (
+                      <Button
+                        key={modelId}
+                        type="button"
+                        size="xs"
+                        variant={
+                          config.fastModel === modelId ? "default" : "outline"
+                        }
+                        onClick={() =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            fastModel: modelId,
+                          }))
+                        }
+                        className="font-mono"
+                      >
+                        {modelId}
+                      </Button>
+                    ))}
+                  </div>
+                )}
                 <FieldDescription>
                   {t(
                     "建议使用 Flash / Mini 级小模型以降低延迟与单次费用。",
@@ -703,6 +917,140 @@ export function AdminAiSettingsView() {
                 </FieldDescription>
               </Field>
             </FieldGroup>
+
+            {config.provider === "opencode" && (
+              <div className="flex flex-col gap-3 rounded-xl border bg-muted/20 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-sm font-medium text-foreground">
+                      {t("OpenCode 实时模型目录", "OpenCode live model catalog")}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {t(
+                        "从当前网关拉取全量可用模型、协议类型与官方参考单价（每百万 Token）。",
+                        "Fetch live chat models, routed protocols, and reference prices per 1M tokens."
+                      )}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={loadingModels}
+                    onClick={() => void handleSyncOpenCodeModels()}
+                  >
+                    {loadingModels ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                    )}
+                    {t("拉取 OpenCode 实时模型", "Sync live models")}
+                  </Button>
+                </div>
+
+                {modelsError && (
+                  <Alert variant="destructive">
+                    <Globe aria-hidden="true" />
+                    <AlertTitle>
+                      {t("模型列表同步失败", "Failed to sync models")}
+                    </AlertTitle>
+                    <AlertDescription>{modelsError}</AlertDescription>
+                  </Alert>
+                )}
+
+                {liveModels.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Input
+                        value={modelQuery}
+                        onChange={(e) => setModelQuery(e.target.value)}
+                        placeholder={t(
+                          "按模型 ID 或名称搜索...",
+                          "Filter by model ID or name..."
+                        )}
+                        className="h-8 max-w-xs font-mono text-xs"
+                      />
+                      <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                        {filteredLiveModels.length} / {liveModels.length}
+                      </span>
+                    </div>
+
+                    <div className="flex max-h-60 flex-col divide-y overflow-y-auto rounded-lg border bg-background">
+                      {filteredLiveModels.map((m) => {
+                        const priceText = formatModelPrice(m)
+                        return (
+                          <div
+                            key={m.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                          >
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-medium text-foreground">
+                                {m.id}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {m.name}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className="font-mono text-[11px]"
+                              >
+                                {formatProtocolLabel(m.protocol)}
+                              </Badge>
+                              {priceText && (
+                                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                                  {priceText}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={
+                                  config.defaultModel === m.id
+                                    ? "default"
+                                    : "outline"
+                                }
+                                onClick={() =>
+                                  setConfig((prev) => ({
+                                    ...prev,
+                                    defaultModel: m.id,
+                                  }))
+                                }
+                              >
+                                {t("设为主力", "Set primary")}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant={
+                                  config.fastModel === m.id
+                                    ? "default"
+                                    : "outline"
+                                }
+                                onClick={() =>
+                                  setConfig((prev) => ({
+                                    ...prev,
+                                    fastModel: m.id,
+                                  }))
+                                }
+                              >
+                                {t("设为轻量", "Set fast")}
+                              </Button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                      {filteredLiveModels.length === 0 && (
+                        <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                          {t("没有匹配的模型", "No matching models")}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <Separator />
 
