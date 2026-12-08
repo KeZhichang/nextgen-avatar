@@ -21,6 +21,7 @@ import {
   Mic,
   Phone,
   RefreshCw,
+  RotateCcw,
   ScanFace,
   ShieldCheck,
   Sun,
@@ -28,6 +29,7 @@ import {
   Trash2,
   Upload,
   User,
+  UserCheck,
   X,
 } from "lucide-react"
 import { cn } from "cn"
@@ -150,6 +152,7 @@ import {
   V6_PHOTO_QUALITY_REMINDER,
   V6_VOICE_READING_SCRIPTS,
   v6SpringTransition,
+  type AvatarProfile,
   type CandidateCategory,
   type EntitlementSummaryMap,
   type ProjectAboutSnapshot,
@@ -209,30 +212,266 @@ export function probeAudioDuration(file: Blob): Promise<number | null> {
 // ============================================================================
 // Step 1 — About You
 // ============================================================================
+function ResolvedAvatarMiniThumb({
+  fileId,
+  alt,
+}: {
+  fileId?: string | null
+  alt: string
+}) {
+  const [resolved, setResolved] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+
+  useEffect(() => {
+    if (!fileId || isDirectMediaUrl(fileId)) return
+    let active = true
+    let revoke: (() => void) | undefined
+    void resolveFileSource(fileId).then((res) => {
+      if (!active) {
+        res?.revoke?.()
+        return
+      }
+      if (res?.url) {
+        revoke = res.revoke
+        setResolved({ fileId, url: res.url })
+      }
+    })
+    return () => {
+      active = false
+      revoke?.()
+    }
+  }, [fileId])
+
+  const src = !fileId
+    ? null
+    : isDirectMediaUrl(fileId)
+      ? fileId
+      : resolved?.fileId === fileId
+        ? resolved.url
+        : null
+
+  return (
+    <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted/40 text-muted-foreground">
+      {src ? (
+        <img src={src} alt={alt} className="size-full object-cover object-top" />
+      ) : (
+        <UserCheck className="size-4" aria-hidden="true" />
+      )}
+    </div>
+  )
+}
+
+function ResolvedCompactVoiceBar({ voice }: { voice: UploadedMediaRef }) {
+  const { t } = usePortal()
+  const [resolved, setResolved] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+
+  useEffect(() => {
+    if (!voice.fileId || isDirectMediaUrl(voice.fileId)) return
+    let active = true
+    let revoke: (() => void) | undefined
+    void resolveFileSource(voice.fileId).then((res) => {
+      if (!active) {
+        res?.revoke?.()
+        return
+      }
+      if (res?.url) {
+        revoke = res.revoke
+        setResolved({ fileId: voice.fileId, url: res.url })
+      }
+    })
+    return () => {
+      active = false
+      revoke?.()
+    }
+  }, [voice.fileId])
+
+  const src = isDirectMediaUrl(voice.fileId)
+    ? voice.fileId
+    : resolved?.fileId === voice.fileId
+      ? resolved.url
+      : null
+
+  return (
+    <div className="flex min-w-0 flex-1 items-center">
+      {src ? (
+        <MediaPlayer
+          key={src}
+          label={voice.name}
+          fallbackDuration={voice.durationSec}
+          autoHide={false}
+          className="w-full min-w-0 overflow-hidden rounded-lg bg-brand-navy px-3 py-1.5 text-white"
+        >
+          <MediaPlayerAudio
+            className="sr-only"
+            src={src}
+            preload="auto"
+            playsInline
+            onLoadedMetadata={(e) => {
+              e.currentTarget.muted = false
+              e.currentTarget.volume = 1
+            }}
+          />
+          <MediaPlayerControls className="static relative inset-auto flex w-full items-center gap-2 p-0">
+            <MediaPlayerPlay aria-label={t("播放或暂停", "Play or pause")} />
+            <MediaPlayerSeek />
+            <MediaPlayerTime
+              variant="progress"
+              className="shrink-0 font-mono text-xs tabular-nums"
+            />
+          </MediaPlayerControls>
+        </MediaPlayer>
+      ) : (
+        <div className="flex w-full min-w-0 items-center gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+          <FileAudio className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{voice.name}</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function StepAboutYou({
   about,
   onChange,
   errors,
+  activeAvatar,
+  activeAvatarVoice,
+  usesExistingAvatar,
+  onToggleReuseAvatar,
 }: {
   about: ProjectAboutSnapshot
   onChange: (next: ProjectAboutSnapshot) => void
   errors: Record<string, string>
+  activeAvatar?: AvatarProfile | null
+  activeAvatarVoice?: UploadedMediaRef | null
+  usesExistingAvatar?: boolean
+  onToggleReuseAvatar?: (reuse: boolean) => void
 }) {
   const { t, zh } = usePortal()
+  const hasAboutContent = Boolean(
+    about.fullName.trim() ||
+      about.industry ||
+      (about.industryOther || "").trim() ||
+      about.company.trim() ||
+      about.businessSummary.trim()
+  )
+
+  const avatarThumbs = useMemo(() => {
+    if (!activeAvatar) return []
+    const confirmedList = (["front", "side", "half"] as const)
+      .map((cat) => {
+        const img = activeAvatar.confirmedImages[cat]
+        return img ? { fileId: img.fileId, alt: img.fileName || cat } : null
+      })
+      .filter((item): item is { fileId: string; alt: string } => Boolean(item))
+    if (confirmedList.length > 0) return confirmedList
+    return activeAvatar.sourcePhotos.slice(0, 3).map((p, idx) => ({
+      fileId: p.fileId,
+      alt: p.name || `photo-${idx + 1}`,
+    }))
+  }, [activeAvatar])
+
+  const voicePreview = activeAvatarVoice ?? activeAvatar?.voiceSample ?? null
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("先认识一下您和您的业务。", "Let's get to know you.")}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {t(
-            "这些信息将帮助制作团队呈现更贴合您身份的专业形象，不影响历史已提交项目。",
-            "Help us create a video that represents you and your business."
-          )}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+            {t("先认识一下您和您的业务。", "Let's get to know you.")}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {t(
+              "这些信息将帮助制作团队呈现更贴合您身份的专业形象，不影响历史已提交项目。",
+              "Help us create a video that represents you and your business."
+            )}
+          </p>
+        </div>
+        {hasAboutContent && (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() =>
+              onChange({
+                fullName: "",
+                industry: "",
+                industryOther: "",
+                company: "",
+                businessSummary: "",
+              })
+            }
+          >
+            <RotateCcw data-icon="inline-start" aria-hidden="true" />
+            {t("清空重填", "Clear all")}
+          </Button>
+        )}
       </div>
+
+      {activeAvatar && onToggleReuseAvatar && (
+        <Card size="sm">
+          <CardContent className="flex flex-col gap-3">
+            <Field
+              orientation="horizontal"
+              className="items-center justify-between gap-3"
+            >
+              <FieldContent className="gap-0.5">
+                <FieldLabel htmlFor="v6-reuse-avatar-switch">
+                  {t(
+                    "复用当前数字人形象与声音",
+                    "Reuse current digital avatar & voice"
+                  )}
+                </FieldLabel>
+                <FieldDescription className="text-xs">
+                  {usesExistingAvatar
+                    ? t(
+                        "关闭后可重新上传照片与声音。",
+                        "Turn off to upload new photos and voice."
+                      )
+                    : t(
+                        "已关闭，将在后续步骤重新上传照片与声音。",
+                        "Off: you will upload new photos and voice next."
+                      )}
+                </FieldDescription>
+              </FieldContent>
+              <Switch
+                id="v6-reuse-avatar-switch"
+                checked={Boolean(usesExistingAvatar)}
+                onCheckedChange={onToggleReuseAvatar}
+              />
+            </Field>
+
+            {(avatarThumbs.length > 0 || voicePreview) && (
+              <div
+                className={cn(
+                  "flex flex-col gap-2.5 transition-opacity duration-200 sm:flex-row sm:items-center",
+                  !usesExistingAvatar && "opacity-45"
+                )}
+              >
+                {avatarThumbs.length > 0 && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {avatarThumbs.map((item, idx) => (
+                      <ResolvedAvatarMiniThumb
+                        key={`${item.fileId}-${idx}`}
+                        fileId={item.fileId}
+                        alt={item.alt}
+                      />
+                    ))}
+                  </div>
+                )}
+                {voicePreview && (
+                  <ResolvedCompactVoiceBar voice={voicePreview} />
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent>
@@ -1506,10 +1745,12 @@ export function StepVoice({
   projectId,
   materials,
   onChange,
+  hasExistingActiveAvatar = false,
 }: {
   projectId: string
   materials: ProjectRawMaterials
   onChange: (next: ProjectRawMaterials) => void
+  hasExistingActiveAvatar?: boolean
   error?: string
 }) {
   const { t, zh } = usePortal()
@@ -2284,6 +2525,7 @@ export function StepVoice({
                     <MediaPlayer
                       key={playableSrc}
                       label={materials.voice.name}
+                      fallbackDuration={materials.voice.durationSec}
                       autoHide={false}
                       className="overflow-hidden rounded-lg bg-brand-navy px-3 py-2 text-white"
                     >
@@ -2316,6 +2558,40 @@ export function StepVoice({
           </AnimatePresence>
         </CardContent>
       </Card>
+
+      {hasExistingActiveAvatar && (
+        <Card size="sm">
+          <CardContent>
+            <Field orientation="horizontal" className="items-start gap-2.5">
+              <Checkbox
+                id="v6-save-default-avatar"
+                checked={materials.saveAsDefaultAvatar !== false}
+                onCheckedChange={(v) =>
+                  onChange({ ...materials, saveAsDefaultAvatar: Boolean(v) })
+                }
+                className="mt-0.5"
+              />
+              <FieldContent className="gap-0.5">
+                <FieldLabel
+                  htmlFor="v6-save-default-avatar"
+                  className="text-xs font-medium"
+                >
+                  {t(
+                    "将本次新形象与声音设为默认供后续复用（18 选 3 确认后替换原数字人）",
+                    "Save as my default avatar for future videos (replaces current after confirmation)"
+                  )}
+                </FieldLabel>
+                <FieldDescription className="text-xs">
+                  {t(
+                    "若仅本次视频临时更换造型或出镜人，取消勾选即可保留原有默认数字人。",
+                    "Uncheck if this is a one-off look and you want to keep your existing default avatar."
+                  )}
+                </FieldDescription>
+              </FieldContent>
+            </Field>
+          </CardContent>
+        </Card>
+      )}
     </div>
   )
 }
@@ -3743,8 +4019,52 @@ export function StepVideoContent({
               </Field>
             </div>
 
-            {/* Full-width conditional reference image uploader */}
+            {/* Full-width conditional reference image uploaders */}
             <AnimatePresence initial={false}>
+              {brief.wardrobe === "my_own_reference" && (
+                <motion.div
+                  key="my-own-wardrobe-reference-uploader"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={v6SpringTransition}
+                  className="overflow-hidden"
+                >
+                  <div className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/20 p-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-xs font-medium text-foreground">
+                        {t(
+                          "上传服装参考图（选填）",
+                          "Upload wardrobe reference images (Optional)"
+                        )}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {t(
+                          "支持上传 1–4 张期望的穿搭/服装参考图，也可在下方补充说明。",
+                          "Upload 1–4 reference images of your preferred outfit, or describe it in Special requests below."
+                        )}
+                      </span>
+                    </div>
+                    <V6AuxiliaryFilesField
+                      projectId={projectId}
+                      files={brief.wardrobeReferenceFiles ?? []}
+                      accept="image/*"
+                      maxFiles={4}
+                      dropzoneLabel={t(
+                        "拖入或选择服装参考图（JPG / PNG / WebP）",
+                        "Drop or browse wardrobe reference images"
+                      )}
+                      successMessage={t(
+                        "服装参考图已添加",
+                        "Wardrobe reference image added"
+                      )}
+                      onChange={(nextFiles) =>
+                        updateBrief({ wardrobeReferenceFiles: nextFiles })
+                      }
+                    />
+                  </div>
+                </motion.div>
+              )}
               {brief.environment === "my_own_reference" && (
                 <motion.div
                   key="my-own-reference-uploader"
@@ -3971,26 +4291,62 @@ export function StepBranding({
       <Card>
         <CardContent>
           <FieldGroup>
-            <Field orientation="horizontal">
-              <Switch
-                id="v6-ending-switch"
-                checked={branding.includeEndingCard}
-                onCheckedChange={(v) =>
-                  onChange({ ...branding, includeEndingCard: v })
-                }
-              />
-              <FieldContent>
-                <FieldLabel htmlFor="v6-ending-switch">
-                  {t("添加片尾名片（Ending Card）", "Add an ending card")}
-                </FieldLabel>
-                <FieldDescription className="text-xs">
-                  {t(
-                    "在视频结尾展示您的姓名、公司与公开联系方式。",
-                    "Show your name, role, and public contact details at the end."
-                  )}
-                </FieldDescription>
-              </FieldContent>
-            </Field>
+            <div className="flex items-start justify-between gap-3">
+              <Field orientation="horizontal">
+                <Switch
+                  id="v6-ending-switch"
+                  checked={branding.includeEndingCard}
+                  onCheckedChange={(v) =>
+                    onChange({ ...branding, includeEndingCard: v })
+                  }
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="v6-ending-switch">
+                    {t("添加片尾名片（Ending Card）", "Add an ending card")}
+                  </FieldLabel>
+                  <FieldDescription className="text-xs">
+                    {t(
+                      "在视频结尾展示您的姓名、公司与公开联系方式。",
+                      "Show your name, role, and public contact details at the end."
+                    )}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+              {branding.includeEndingCard &&
+                Boolean(
+                  branding.displayName.trim() ||
+                    branding.titleOrRole.trim() ||
+                    branding.company.trim() ||
+                    branding.phone.trim() ||
+                    branding.publicEmail.trim() ||
+                    branding.website.trim() ||
+                    branding.logoFileId
+                ) && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="shrink-0"
+                    onClick={() =>
+                      onChange({
+                        ...branding,
+                        displayName: "",
+                        titleOrRole: "",
+                        company: "",
+                        phone: "",
+                        publicEmail: "",
+                        website: "",
+                        includeLogo: false,
+                        logoFileId: null,
+                        logoFileName: null,
+                      })
+                    }
+                  >
+                    <RotateCcw data-icon="inline-start" aria-hidden="true" />
+                    {t("清空名片", "Clear card")}
+                  </Button>
+                )}
+            </div>
 
             <Collapsible open={branding.includeEndingCard}>
               <CollapsibleContent className="-mx-1">
@@ -4290,6 +4646,7 @@ export function StepBranding({
 export function StepFinalReview({
   project,
   usesExistingAvatar,
+  hasExistingActiveAvatar = false,
   entitlementSummary,
   consents,
   onConsentsChange,
@@ -4298,6 +4655,7 @@ export function StepFinalReview({
 }: {
   project: VideoProject
   usesExistingAvatar: boolean
+  hasExistingActiveAvatar?: boolean
   entitlementSummary: EntitlementSummaryMap
   consents: WizardConsentState
   onConsentsChange: (next: WizardConsentState) => void
@@ -4405,6 +4763,19 @@ export function StepFinalReview({
                     `Front (${photoCounts.front}) · Side (${photoCounts.side}) · Half-body (${photoCounts.half}) · Voice: ${project.rawMaterials.voice?.name || "—"}`
                   )}
             </ItemDescription>
+            {!usesExistingAvatar && hasExistingActiveAvatar && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {project.rawMaterials.saveAsDefaultAvatar !== false
+                  ? t(
+                      "确认后将设为新的默认数字人（替换原有数字人）",
+                      "Will replace your current default avatar after confirmation"
+                    )
+                  : t(
+                      "仅本次视频使用，保留原有默认数字人",
+                      "One-off avatar for this video · keeps current default avatar"
+                    )}
+              </p>
+            )}
           </ItemContent>
           {!usesExistingAvatar && (
             <ItemActions>
@@ -4435,15 +4806,23 @@ export function StepFinalReview({
             {project.contentSpec.creativeBrief && (() => {
               const brief = project.contentSpec.creativeBrief
               const labels = getCreativeBriefLabels(brief, zh)
-              const refCount =
+              const wardrobeRefCount =
+                brief.wardrobe === "my_own_reference"
+                  ? (brief.wardrobeReferenceFiles?.length ?? 0)
+                  : 0
+              const envRefCount =
                 brief.environment === "my_own_reference"
                   ? brief.environmentReferenceFiles.length
                   : 0
               return (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {labels.wardrobe} · {labels.environment}
-                  {refCount > 0
-                    ? ` (${t(`${refCount} 张参考图`, `${refCount} ref`)})`
+                  {labels.wardrobe}
+                  {wardrobeRefCount > 0
+                    ? ` (${t(`${wardrobeRefCount} 张参考图`, `${wardrobeRefCount} ref`)})`
+                    : ""}{" "}
+                  · {labels.environment}
+                  {envRefCount > 0
+                    ? ` (${t(`${envRefCount} 张参考图`, `${envRefCount} ref`)})`
                     : ""}{" "}
                   · {labels.appearance} · {labels.performance}
                 </p>

@@ -761,6 +761,10 @@ function mapProjectRow(row: AnyRow): VideoProject {
       photos: Array.isArray(materialsRaw.photos) ? materialsRaw.photos : [],
       voice: materialsRaw.voice ?? null,
       appearancePreferences: materialsRaw.appearancePreferences ?? "",
+      saveAsDefaultAvatar:
+        typeof materialsRaw.saveAsDefaultAvatar === "boolean"
+          ? materialsRaw.saveAsDefaultAvatar
+          : undefined,
     },
     contentSpec: {
       ...createDefaultContentSpec(),
@@ -1987,6 +1991,8 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       }
 
       const ts = nowIso()
+      const shouldActivateNewAvatar =
+        project.rawMaterials.saveAsDefaultAvatar !== false
       const needsScriptApproval =
         !project.scriptApprovedAt &&
         !params.approveScriptToo &&
@@ -2006,18 +2012,20 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           )
         )
         if (project.avatarProfileId) {
-          await sb
-            .from("avatar_profiles")
-            .update({ is_active: false })
-            .eq("user_id", project.clientId)
-            .neq("id", project.avatarProfileId)
+          if (shouldActivateNewAvatar) {
+            await sb
+              .from("avatar_profiles")
+              .update({ is_active: false })
+              .eq("user_id", project.clientId)
+              .neq("id", project.avatarProfileId)
+          }
           await sb
             .from("avatar_profiles")
             .update({
               status: "ready",
               confirmed_images: confirmedImages,
               confirmed_at: ts,
-              is_active: true,
+              is_active: shouldActivateNewAvatar,
             })
             .eq("id", project.avatarProfileId)
         }
@@ -2058,11 +2066,11 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
               status: "ready",
               confirmedImages,
               confirmedAt: ts,
-              isActive: true,
+              isActive: shouldActivateNewAvatar,
               updatedAt: ts,
             }
           }
-          if (a.userId === project.clientId) {
+          if (shouldActivateNewAvatar && a.userId === project.clientId) {
             return { ...a, isActive: false }
           }
           return a

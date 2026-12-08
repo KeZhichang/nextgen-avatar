@@ -11,6 +11,7 @@ import {
   UserCheck,
   X,
 } from "lucide-react"
+import { cn } from "cn"
 import { toast } from "sonner"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -160,7 +161,19 @@ function V6CreateWizardBody({
   })
 
   const initOnceRef = useRef(false)
-  const usesExistingAvatar = Boolean(activeAvatar) && !forceNewAvatar
+  const usesExistingAvatar = draft
+    ? draft.usesExistingAvatar
+    : Boolean(activeAvatar) && !forceNewAvatar
+  const activeAvatarVoice = useMemo(
+    () =>
+      activeAvatar?.voiceSample ??
+      projects.find(
+        (p) => p.avatarProfileId === activeAvatar?.id && p.rawMaterials.voice
+      )?.rawMaterials.voice ??
+      projects.find((p) => p.rawMaterials.voice)?.rawMaterials.voice ??
+      null,
+    [activeAvatar, projects]
+  )
 
   const visibleSteps = useMemo(
     () =>
@@ -237,6 +250,8 @@ function V6CreateWizardBody({
         const defaultStyle: "presenter" | "cinematic" =
           defaultEntitlement === "cinematic" ? "cinematic" : "presenter"
 
+        const initialReuseDefault = Boolean(activeAvatar) && !forceNewAvatar
+
         const priorProjects = [...projects]
           .filter((p) => p.status !== "draft")
           .sort(
@@ -257,7 +272,7 @@ function V6CreateWizardBody({
             )
           : undefined
 
-        const avatarDraft = !usesExistingAvatar
+        const avatarDraft = !initialReuseDefault
           ? avatars.find(
               (avatar) =>
                 avatar.status === "draft" &&
@@ -269,8 +284,8 @@ function V6CreateWizardBody({
         loaded = await createProjectDraft({
           entitlementType: defaultEntitlement,
           videoStyle: defaultStyle,
-          usesExistingAvatar,
-          avatarProfileId: usesExistingAvatar ? (activeAvatar?.id ?? null) : null,
+          usesExistingAvatar: initialReuseDefault,
+          avatarProfileId: initialReuseDefault ? (activeAvatar?.id ?? null) : null,
           title: handoff?.title
             ? handoff.title
             : matchedTopic
@@ -303,7 +318,7 @@ function V6CreateWizardBody({
                 voice: avatarDraft.voiceSample ?? null,
                 appearancePreferences: avatarDraft.appearancePreferences,
               }
-            : !usesExistingAvatar && latestMediaSource
+            : !initialReuseDefault && latestMediaSource
               ? {
                   photos: [...latestMediaSource.rawMaterials.photos],
                   voice: latestMediaSource.rawMaterials.voice
@@ -346,14 +361,17 @@ function V6CreateWizardBody({
       }
 
       setDraft(loaded)
+      const loadedSteps = ALL_STEP_DEFS.filter(
+        (s) => !(loaded.usesExistingAvatar && s.firstTimeOnly)
+      )
       let startIdx = 0
       if (initialStep && Number.isFinite(initialStep)) {
         startIdx = Math.max(
           0,
-          Math.min(visibleSteps.length - 1, initialStep - 1)
+          Math.min(loadedSteps.length - 1, initialStep - 1)
         )
       } else if (loaded.currentStep > 1) {
-        startIdx = Math.min(visibleSteps.length - 1, loaded.currentStep - 1)
+        startIdx = Math.min(loadedSteps.length - 1, loaded.currentStep - 1)
       }
       setStepIndex(startIdx)
       setMaxReachedStepIndex(startIdx)
@@ -371,7 +389,6 @@ function V6CreateWizardBody({
     initialStep,
     projects,
     entitlementSummary,
-    usesExistingAvatar,
     forceNewAvatar,
     activeAvatar,
     avatars,
@@ -384,7 +401,6 @@ function V6CreateWizardBody({
     initializationFailed,
     loadProjectDraft,
     onDraftCreated,
-    visibleSteps.length,
   ])
 
   const currentStep = visibleSteps[stepIndex] ?? visibleSteps[0]
@@ -495,6 +511,40 @@ function V6CreateWizardBody({
 
   function showDraftSaveError() {
     toast.error(t("草稿未保存，请重试。", "Your draft couldn't be saved. Please try again."))
+  }
+
+  function handleToggleReuseAvatar(reuse: boolean) {
+    if (!draft || pendingPhotoUploads || saving || submitting) return
+    if (reuse && !activeAvatar) return
+
+    const nextDraft: VideoProject = reuse
+      ? {
+          ...draft,
+          usesExistingAvatar: true,
+          avatarProfileId: activeAvatar!.id,
+        }
+      : {
+          ...draft,
+          usesExistingAvatar: false,
+          avatarProfileId: null,
+          rawMaterials: {
+            photos: [],
+            voice: null,
+            appearancePreferences: "",
+            saveAsDefaultAvatar: true,
+          },
+        }
+
+    setDraft(nextDraft)
+    setFieldErrors({})
+    if (!reuse) {
+      setMaxReachedStepIndex(stepIndex)
+      setReturnToReview(false)
+    }
+    void saveProjectDraft(nextDraft.id, {
+      ...nextDraft,
+      currentStep: stepIndex + 1,
+    }).catch(showDraftSaveError)
   }
 
   async function persistCurrent(targetStepNum?: number) {
@@ -888,10 +938,31 @@ function V6CreateWizardBody({
       <div
         className={
           variant === "dialog"
-            ? "flex min-h-[380px] items-center justify-center bg-background"
+            ? "relative flex min-h-[380px] items-center justify-center bg-background"
             : "flex min-h-dvh items-center justify-center bg-background"
         }
       >
+        {variant === "dialog" && (
+          <>
+            <DialogHeader className="sr-only">
+              <DialogTitle>{t("正在加载视频向导", "Loading video wizard")}</DialogTitle>
+              <DialogDescription>
+                {t("正在初始化您的视频草稿。", "Initializing your video draft.")}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogClose asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="absolute top-3 right-3 z-10"
+                aria-label={t("关闭弹窗", "Close dialog")}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </Button>
+            </DialogClose>
+          </>
+        )}
         <Spinner className="size-6 text-primary" />
       </div>
     )
@@ -1036,6 +1107,10 @@ function V6CreateWizardBody({
             about={draft.aboutSnapshot}
             onChange={(aboutSnapshot) => patchDraft({ aboutSnapshot })}
             errors={fieldErrors}
+            activeAvatar={activeAvatar}
+            activeAvatarVoice={activeAvatarVoice}
+            usesExistingAvatar={usesExistingAvatar}
+            onToggleReuseAvatar={handleToggleReuseAvatar}
           />
         )}
 
@@ -1078,6 +1153,7 @@ function V6CreateWizardBody({
             projectId={draft.id}
             materials={draft.rawMaterials}
             onChange={(rawMaterials) => patchDraft({ rawMaterials })}
+            hasExistingActiveAvatar={Boolean(activeAvatar)}
             error={fieldErrors.voice}
           />
         )}
@@ -1110,6 +1186,7 @@ function V6CreateWizardBody({
           <StepFinalReview
             project={draft}
             usesExistingAvatar={usesExistingAvatar}
+            hasExistingActiveAvatar={Boolean(activeAvatar)}
             entitlementSummary={entitlementSummary}
             consents={consents}
             onConsentsChange={setConsents}
@@ -1137,35 +1214,78 @@ function V6CreateWizardBody({
       }
       className="gap-0"
     >
-      <StepperList className="w-full gap-1 sm:gap-1.5">
-        {visibleSteps.map((step, idx) => {
-          const isCompleted = idx < maxReachedStepIndex && idx !== stepIndex
+      <StepperList className="w-full gap-0">
+        {ALL_STEP_DEFS.map((step, idx) => {
+          const isHidden = Boolean(step.firstTimeOnly && usesExistingAvatar)
+          const isLast = idx === ALL_STEP_DEFS.length - 1
+          const visibleIdx = visibleSteps.findIndex((s) => s.id === step.id)
+          const displayNumber = visibleIdx >= 0 ? visibleIdx + 1 : idx + 1
+          const isCompleted =
+            !isHidden &&
+            visibleIdx >= 0 &&
+            visibleIdx < maxReachedStepIndex &&
+            visibleIdx !== stepIndex
           const isBlockedByBalance =
             styleStepIndex >= 0 &&
-            idx > styleStepIndex &&
+            visibleIdx > styleStepIndex &&
             !hasSelectedStyleBalance
           const isReachable =
+            !isHidden &&
             !isBlockedByBalance &&
-            (idx <= maxReachedStepIndex || idx === stepIndex + 1)
+            visibleIdx >= 0 &&
+            (visibleIdx <= maxReachedStepIndex || visibleIdx === stepIndex + 1)
+
           return (
             <StepperItem
               key={step.id}
               value={step.id}
               completed={isCompleted}
-              disabled={!isReachable}
-              className="not-last:flex-1"
+              disabled={isHidden || !isReachable}
+              asChild
             >
-              <StepperTrigger className="gap-1.5 px-1 py-0.5">
-                <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
-                  {idx + 1}
-                </StepperIndicator>
-                <StepperTitle className="hidden text-[0.6875rem] font-medium whitespace-nowrap md:inline">
-                  {zh ? step.shortZh : step.shortEn}
-                </StepperTitle>
-              </StepperTrigger>
-              {idx < visibleSteps.length - 1 && (
-                <StepperSeparator className="mx-0.5 sm:mx-1" />
-              )}
+              <motion.div
+                initial={false}
+                animate={{
+                  flexGrow: isHidden || isLast ? 0 : 1,
+                  width: isHidden ? 0 : "auto",
+                  opacity: isHidden ? 0 : 1,
+                  marginRight: isHidden || isLast ? 0 : 6,
+                }}
+                transition={
+                  prefersReducedMotion ? { duration: 0.01 } : v6SpringTransition
+                }
+                aria-hidden={isHidden || undefined}
+                className={cn(
+                  "min-w-0 overflow-hidden",
+                  isHidden && "pointer-events-none"
+                )}
+              >
+                <StepperTrigger
+                  tabIndex={isHidden ? -1 : undefined}
+                  className="gap-1.5 px-1 py-0.5 whitespace-nowrap"
+                >
+                  <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
+                    {isCompleted ? undefined : (
+                      <motion.span
+                        key={displayNumber}
+                        initial={
+                          prefersReducedMotion
+                            ? false
+                            : { opacity: 0, scale: 0.8 }
+                        }
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={{ duration: 0.18 }}
+                      >
+                        {displayNumber}
+                      </motion.span>
+                    )}
+                  </StepperIndicator>
+                  <StepperTitle className="hidden text-[0.6875rem] font-medium whitespace-nowrap md:inline">
+                    {zh ? step.shortZh : step.shortEn}
+                  </StepperTitle>
+                </StepperTrigger>
+                {!isLast && <StepperSeparator className="mx-0.5 sm:mx-1" />}
+              </motion.div>
             </StepperItem>
           )
         })}
@@ -1287,6 +1407,11 @@ function V6CreateWizardBody({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  onClick={() => {
+                    if (!pendingPhotoUploads && !submitting && !saving) {
+                      void persistCurrent(stepIndex + 1).catch(() => {})
+                    }
+                  }}
                   aria-label={t("关闭弹窗", "Close dialog")}
                 >
                   <X className="size-4" aria-hidden="true" />
@@ -1411,6 +1536,9 @@ export function V6CreateWizardDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => event.preventDefault()}
         className="flex max-h-[90dvh] w-full flex-col gap-0 overflow-hidden rounded-2xl border border-border/80 bg-card p-0 shadow-2xl ring-0 sm:max-w-3xl"
       >
         <V6CreateWizardBody

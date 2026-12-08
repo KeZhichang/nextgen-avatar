@@ -1776,6 +1776,10 @@ function V6BriefSummaryCard({ project }: { project: VideoProject }) {
             {project.contentSpec.creativeBrief && (() => {
               const brief = project.contentSpec.creativeBrief
               const labels = getCreativeBriefLabels(brief, zh)
+              const wardrobeRefFiles =
+                brief.wardrobe === "my_own_reference"
+                  ? (brief.wardrobeReferenceFiles ?? [])
+                  : []
               const refFiles =
                 brief.environment === "my_own_reference"
                   ? brief.environmentReferenceFiles
@@ -1819,6 +1823,27 @@ function V6BriefSummaryCard({ project }: { project: VideoProject }) {
                       </span>
                     </div>
                   </div>
+                  {wardrobeRefFiles.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+                      <span className="text-muted-foreground">
+                        {t("服装参考图：", "Wardrobe references:")}
+                      </span>
+                      {wardrobeRefFiles.map((file, idx) => (
+                        <Button
+                          key={`${file.fileId}-${idx}`}
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            void downloadOrderFile(file.fileId, "", file.name)
+                          }
+                        >
+                          <Download data-icon="inline-start" aria-hidden="true" />
+                          <span className="max-w-36 truncate">{file.name}</span>
+                        </Button>
+                      ))}
+                    </div>
+                  )}
                   {refFiles.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
                       <span className="text-muted-foreground">

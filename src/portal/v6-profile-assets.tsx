@@ -243,13 +243,23 @@ function SavedVoicePreview({ voice }: { voice: UploadedMediaRef }) {
         <MediaPlayer
           key={src}
           label={voice.name}
-          className="w-full rounded-lg border bg-card px-2 py-1.5"
+          fallbackDuration={voice.durationSec}
+          autoHide={false}
+          className="w-full overflow-hidden rounded-lg bg-brand-navy px-3 py-1.5 text-white"
         >
-          <MediaPlayerAudio src={src} preload="metadata" />
-          <MediaPlayerControls className="static flex items-center gap-1.5 bg-transparent p-0 text-foreground">
+          <MediaPlayerAudio
+            className="sr-only"
+            src={src}
+            preload="auto"
+            playsInline
+          />
+          <MediaPlayerControls className="static relative inset-auto flex w-full items-center gap-2 p-0">
             <MediaPlayerPlay aria-label={t("播放或暂停", "Play or pause")} />
-            <MediaPlayerSeek className="flex-1" />
-            <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
+            <MediaPlayerSeek />
+            <MediaPlayerTime
+              variant="progress"
+              className="shrink-0 font-mono text-xs tabular-nums"
+            />
           </MediaPlayerControls>
         </MediaPlayer>
       )}

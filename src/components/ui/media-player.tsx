@@ -124,6 +124,18 @@ function useStore<T>(selector: (state: StoreState) => T): T {
   return React.useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot)
 }
 
+function useStableRefCallback<T>(
+  callback: (node: T | null) => void
+): React.RefCallback<T | null> {
+  const latestRef = React.useRef(callback)
+  React.useLayoutEffect(() => {
+    latestRef.current = callback
+  })
+  return React.useCallback((node: T | null) => {
+    latestRef.current(node)
+  }, [])
+}
+
 interface MediaPlayerContextValue {
   mediaId: string
   labelId: string
@@ -131,6 +143,7 @@ interface MediaPlayerContextValue {
   dir: Direction
   rootRef: React.RefObject<RootElement | null>
   mediaRef: React.RefObject<HTMLVideoElement | HTMLAudioElement | null>
+  mediaElement: HTMLVideoElement | HTMLAudioElement | null
   onMediaElementChange: (
     element: HTMLVideoElement | HTMLAudioElement | null
   ) => void
@@ -140,6 +153,7 @@ interface MediaPlayerContextValue {
   disabled: boolean
   isVideo: boolean
   withoutTooltip: boolean
+  fallbackDuration?: number
 }
 
 const MediaPlayerContext = React.createContext<MediaPlayerContextValue | null>(
@@ -174,6 +188,7 @@ interface MediaPlayerProps extends Omit<
   autoHide?: boolean
   disabled?: boolean
   withoutTooltip?: boolean
+  fallbackDuration?: number
 }
 
 function MediaPlayer(props: MediaPlayerProps) {
@@ -235,6 +250,7 @@ function MediaPlayerImpl(props: MediaPlayerProps) {
     autoHide = false,
     disabled = false,
     withoutTooltip = false,
+    fallbackDuration,
     children,
     className,
     ref,
@@ -251,7 +267,7 @@ function MediaPlayerImpl(props: MediaPlayerProps) {
 
   const rootRef = React.useRef<RootElement | null>(null)
   const [rootElement, setRootElement] = React.useState<RootElement | null>(null)
-  const fullscreenRef = useMediaFullscreenRef()
+  const fullscreenRef = useStableRefCallback(useMediaFullscreenRef())
   const composedRef = useComposedRefs<RootElement>(
     ref,
     rootRef,
@@ -713,6 +729,7 @@ function MediaPlayerImpl(props: MediaPlayerProps) {
       dir,
       rootRef,
       mediaRef,
+      mediaElement,
       onMediaElementChange: setMediaElement,
       portalContainer,
       tooltipDelayDuration,
@@ -720,18 +737,21 @@ function MediaPlayerImpl(props: MediaPlayerProps) {
       disabled,
       isVideo,
       withoutTooltip,
+      fallbackDuration,
     }),
     [
       mediaId,
       labelId,
       descriptionId,
       dir,
+      mediaElement,
       portalContainer,
       tooltipDelayDuration,
       tooltipSideOffset,
       disabled,
       isVideo,
       withoutTooltip,
+      fallbackDuration,
     ]
   )
 
@@ -784,8 +804,9 @@ function MediaPlayerVideo(props: MediaPlayerVideoProps) {
 
   const context = useMediaPlayerContext("MediaPlayerVideo")
   const dispatch = useMediaDispatch()
-  const mediaRefCallback =
+  const mediaRefCallback = useStableRefCallback(
     useMediaRef() as React.RefCallback<HTMLVideoElement | null>
+  )
   const composedRef = useComposedRefs(
     ref,
     context.mediaRef,
@@ -834,8 +855,9 @@ function MediaPlayerAudio(props: MediaPlayerAudioProps) {
   const { asChild, ref, ...audioProps } = props
 
   const context = useMediaPlayerContext("MediaPlayerAudio")
-  const mediaRefCallback =
+  const mediaRefCallback = useStableRefCallback(
     useMediaRef() as React.RefCallback<HTMLAudioElement | null>
+  )
   const composedRef = useComposedRefs(
     ref,
     context.mediaRef,
@@ -1453,15 +1475,59 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
     (state) => state.mediaSeekable ?? [0, 0]
   )
   const mediaDuration = useMediaSelector((state) => state.mediaDuration ?? 0)
+  const mediaBuffered = useMediaSelector((state) => state.mediaBuffered ?? [])
+  const mediaPaused = useMediaSelector((state) => state.mediaPaused ?? true)
+  const mediaEnded = useMediaSelector((state) => state.mediaEnded ?? false)
+
+  const [elTiming, setElTiming] = React.useState<{
+    time: number
+    duration: number
+    playing: boolean
+  }>({ time: 0, duration: 0, playing: false })
+
+  React.useEffect(() => {
+    const el = context.mediaElement
+    if (!el) return
+    const sync = () => {
+      const dur =
+        Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0
+      setElTiming({
+        time: el.currentTime || 0,
+        duration: dur,
+        playing: !el.paused && !el.ended,
+      })
+    }
+    sync()
+    el.addEventListener("loadedmetadata", sync)
+    el.addEventListener("durationchange", sync)
+    el.addEventListener("timeupdate", sync)
+    el.addEventListener("play", sync)
+    el.addEventListener("playing", sync)
+    el.addEventListener("pause", sync)
+    el.addEventListener("seeked", sync)
+    el.addEventListener("ended", sync)
+    return () => {
+      el.removeEventListener("loadedmetadata", sync)
+      el.removeEventListener("durationchange", sync)
+      el.removeEventListener("timeupdate", sync)
+      el.removeEventListener("play", sync)
+      el.removeEventListener("playing", sync)
+      el.removeEventListener("pause", sync)
+      el.removeEventListener("seeked", sync)
+      el.removeEventListener("ended", sync)
+    }
+  }, [context.mediaElement])
+
   const seekableEnd =
     rawSeekableEnd > 0
       ? rawSeekableEnd
       : Number.isFinite(mediaDuration) && mediaDuration > 0
         ? mediaDuration
-        : 0
-  const mediaBuffered = useMediaSelector((state) => state.mediaBuffered ?? [])
-  const mediaPaused = useMediaSelector((state) => state.mediaPaused ?? true)
-  const mediaEnded = useMediaSelector((state) => state.mediaEnded ?? false)
+        : elTiming.duration > 0
+          ? elTiming.duration
+          : context.fallbackDuration && context.fallbackDuration > 0
+            ? context.fallbackDuration
+            : 0
 
   const chapterCues = useMediaSelector((state) => state.mediaChaptersCues ?? [])
   const mediaPreviewTime = useMediaSelector((state) => state.mediaPreviewTime)
@@ -1502,13 +1568,14 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
   const lastSeekCommitTimeRef = React.useRef<number>(0)
 
   const [smoothTime, setSmoothTime] = React.useState<number | null>(null)
+  const isPlaying = (!mediaPaused && !mediaEnded) || elTiming.playing
 
   React.useEffect(() => {
-    if (mediaPaused || mediaEnded) return
+    if (!isPlaying) return
     let frameId = 0
     const tick = () => {
       const el = context.mediaRef.current
-      if (el && !el.paused && !el.ended) {
+      if (el && !el.ended) {
         setSmoothTime(el.currentTime)
         frameId = requestAnimationFrame(tick)
       }
@@ -1517,7 +1584,7 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
     return () => {
       cancelAnimationFrame(frameId)
     }
-  }, [mediaPaused, mediaEnded, context.mediaRef])
+  }, [isPlaying, context.mediaRef])
 
   if (
     seekState.pendingSeekTime !== null &&
@@ -1526,10 +1593,10 @@ function MediaPlayerSeek(props: MediaPlayerSeekProps) {
     setSeekState((prev) => ({ ...prev, pendingSeekTime: null }))
   }
 
+  const baseCurrentTime =
+    mediaCurrentTime > 0 ? mediaCurrentTime : elTiming.time
   const liveCurrentTime =
-    !mediaPaused && !mediaEnded && smoothTime !== null
-      ? smoothTime
-      : mediaCurrentTime
+    isPlaying && smoothTime !== null ? smoothTime : baseCurrentTime
   const displayValue = seekState.pendingSeekTime ?? liveCurrentTime
 
   const isDisabled = disabled || context.disabled
@@ -2330,15 +2397,57 @@ function MediaPlayerTime(props: MediaPlayerTimeProps) {
   const mediaCurrentTime = useMediaSelector(
     (state) => state.mediaCurrentTime ?? 0
   )
-  const [, seekableEnd = 0] = useMediaSelector(
+  const [, rawSeekableEnd = 0] = useMediaSelector(
     (state) => state.mediaSeekable ?? [0, 0]
   )
+  const mediaDuration = useMediaSelector((state) => state.mediaDuration ?? 0)
+  const [elTiming, setElTiming] = React.useState<{
+    time: number
+    duration: number
+  }>({ time: 0, duration: 0 })
+
+  React.useEffect(() => {
+    const el = context.mediaElement
+    if (!el) return
+    const sync = () => {
+      setElTiming({
+        time: el.currentTime || 0,
+        duration:
+          Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0,
+      })
+    }
+    sync()
+    el.addEventListener("loadedmetadata", sync)
+    el.addEventListener("durationchange", sync)
+    el.addEventListener("timeupdate", sync)
+    el.addEventListener("seeked", sync)
+    el.addEventListener("ended", sync)
+    return () => {
+      el.removeEventListener("loadedmetadata", sync)
+      el.removeEventListener("durationchange", sync)
+      el.removeEventListener("timeupdate", sync)
+      el.removeEventListener("seeked", sync)
+      el.removeEventListener("ended", sync)
+    }
+  }, [context.mediaElement])
+
+  const effectiveTime = mediaCurrentTime > 0 ? mediaCurrentTime : elTiming.time
+  const seekableEnd =
+    rawSeekableEnd > 0
+      ? rawSeekableEnd
+      : Number.isFinite(mediaDuration) && mediaDuration > 0
+        ? mediaDuration
+        : elTiming.duration > 0
+          ? elTiming.duration
+          : context.fallbackDuration && context.fallbackDuration > 0
+            ? context.fallbackDuration
+            : 0
 
   const times = React.useMemo(() => {
     if (variant === "remaining") {
       return {
         remaining: timeUtils.formatTime(
-          seekableEnd - mediaCurrentTime,
+          Math.max(0, seekableEnd - effectiveTime),
           seekableEnd
         ),
       }
@@ -2351,10 +2460,10 @@ function MediaPlayerTime(props: MediaPlayerTimeProps) {
     }
 
     return {
-      current: timeUtils.formatTime(mediaCurrentTime, seekableEnd),
+      current: timeUtils.formatTime(effectiveTime, seekableEnd),
       duration: timeUtils.formatTime(seekableEnd, seekableEnd),
     }
-  }, [variant, mediaCurrentTime, seekableEnd])
+  }, [variant, effectiveTime, seekableEnd])
 
   const TimePrimitive = asChild ? SlotPrimitive.Slot : "div"
 

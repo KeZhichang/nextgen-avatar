@@ -199,12 +199,14 @@ export type ProjectRawMaterials = {
   photos: UploadedMediaRef[]
   voice?: UploadedMediaRef | null
   appearancePreferences?: string
+  saveAsDefaultAvatar?: boolean
 }
 
 export type CreativeBriefWardrobe =
   | "business_formal"
   | "business_casual"
   | "relaxed_approachable"
+  | "my_own_reference"
 
 export type CreativeBriefEnvironment =
   | "executive_office"
@@ -226,6 +228,7 @@ export type CreativeBriefPerformance =
 
 export type ProjectCreativeBrief = {
   wardrobe: CreativeBriefWardrobe
+  wardrobeReferenceFiles?: UploadedMediaRef[]
   environment: CreativeBriefEnvironment
   environmentReferenceFiles: UploadedMediaRef[]
   appearance: CreativeBriefAppearance
@@ -244,6 +247,7 @@ export const CREATIVE_BRIEF_WARDROBE_OPTIONS: ReadonlyArray<{
     zh: "轻松亲和",
     en: "Relaxed & Approachable",
   },
+  { value: "my_own_reference", zh: "自定义参考服装", en: "My Own Reference" },
 ]
 
 export const CREATIVE_BRIEF_ENVIRONMENT_OPTIONS: ReadonlyArray<{
@@ -290,6 +294,7 @@ export const CREATIVE_BRIEF_PERFORMANCE_OPTIONS: ReadonlyArray<{
 export function createDefaultCreativeBrief(): ProjectCreativeBrief {
   return {
     wardrobe: "business_formal",
+    wardrobeReferenceFiles: [],
     environment: "executive_office",
     environmentReferenceFiles: [],
     appearance: "naturally_refined",
@@ -318,6 +323,9 @@ export function normalizeCreativeBrief(
       CREATIVE_BRIEF_WARDROBE_OPTIONS,
       defaults.wardrobe
     ),
+    wardrobeReferenceFiles: Array.isArray(raw?.wardrobeReferenceFiles)
+      ? raw.wardrobeReferenceFiles
+      : [],
     environment: pickValidOption(
       raw?.environment,
       CREATIVE_BRIEF_ENVIRONMENT_OPTIONS,

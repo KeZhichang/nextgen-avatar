@@ -271,13 +271,23 @@ function ResolvedVoicePlayer({ voice }: { voice: UploadedMediaRef }) {
         <MediaPlayer
           key={src}
           label={voice.name}
-          className="w-full rounded-lg border bg-card px-2 py-1.5"
+          fallbackDuration={voice.durationSec}
+          autoHide={false}
+          className="w-full overflow-hidden rounded-lg bg-brand-navy px-3 py-1.5 text-white"
         >
-          <MediaPlayerAudio src={src} preload="metadata" />
-          <MediaPlayerControls className="static flex items-center gap-1.5 bg-transparent p-0 text-foreground">
+          <MediaPlayerAudio
+            className="sr-only"
+            src={src}
+            preload="auto"
+            playsInline
+          />
+          <MediaPlayerControls className="static relative inset-auto flex w-full items-center gap-2 p-0">
             <MediaPlayerPlay aria-label={t("播放或暂停", "Play or pause")} />
-            <MediaPlayerSeek className="flex-1" />
-            <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
+            <MediaPlayerSeek />
+            <MediaPlayerTime
+              variant="progress"
+              className="shrink-0 font-mono text-xs tabular-nums"
+            />
           </MediaPlayerControls>
         </MediaPlayer>
       )}
@@ -1877,6 +1887,10 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                   {project.contentSpec.creativeBrief && (() => {
                     const brief = project.contentSpec.creativeBrief
                     const labels = getCreativeBriefLabels(brief, zh)
+                    const wardrobeRefFiles =
+                      brief.wardrobe === "my_own_reference"
+                        ? (brief.wardrobeReferenceFiles ?? [])
+                        : []
                     const refFiles =
                       brief.environment === "my_own_reference"
                         ? brief.environmentReferenceFiles
@@ -1920,6 +1934,58 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                             </span>
                           </div>
                         </div>
+                        {wardrobeRefFiles.length > 0 && (
+                          <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
+                            <span className="text-muted-foreground">
+                              {t(
+                                "客户上传的服装参考图",
+                                "Client wardrobe reference images"
+                              )}
+                            </span>
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                              {wardrobeRefFiles.map((file, idx) => (
+                                <div
+                                  key={`${file.fileId}-${idx}`}
+                                  className="flex flex-col overflow-hidden rounded-lg border bg-card p-1.5"
+                                >
+                                  <div className="aspect-[4/3] w-full overflow-hidden rounded-md bg-muted/40">
+                                    <ResolvedThumb
+                                      fileId={file.fileId}
+                                      alt={file.name}
+                                      className="size-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="mt-1 flex items-center justify-between gap-1 px-0.5">
+                                    <span className="truncate text-[0.6875rem] text-muted-foreground">
+                                      {file.name}
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      size="icon-xs"
+                                      variant="ghost"
+                                      aria-label={t(
+                                        "下载参考图",
+                                        "Download reference"
+                                      )}
+                                      onClick={() =>
+                                        void downloadOrderFile(
+                                          file.fileId,
+                                          "",
+                                          file.name
+                                        )
+                                      }
+                                    >
+                                      <Download
+                                        className="size-3"
+                                        aria-hidden="true"
+                                      />
+                                    </Button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {refFiles.length > 0 && (
                           <div className="flex flex-col gap-2 border-t border-border/60 pt-2">
                             <span className="text-muted-foreground">
