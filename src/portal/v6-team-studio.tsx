@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react"
 import {
@@ -2978,8 +2978,9 @@ export function V6StudioWorkbench() {
     "all"
   )
   const [search, setSearch] = useState("")
-  const [queuePage, setQueuePage] = useState(1)
-  const queuePageSize = 8
+  const queueBatchSize = 20
+  const [visibleCount, setVisibleCount] = useState(queueBatchSize)
+  const loadMoreRef = useRef<HTMLDivElement | null>(null)
 
   const canViewAll = can("orders:view_all")
   const canDeliverFinal = can("production:deliver_final")
@@ -3036,12 +3037,31 @@ export function V6StudioWorkbench() {
       (proj.clientName || "").toLowerCase().includes(kw)
     )
   })
-  const queueTotalPages = Math.max(1, Math.ceil(filteredProjects.length / queuePageSize))
-  const safeQueuePage = Math.min(Math.max(1, queuePage), queueTotalPages)
-  const pagedQueueProjects = filteredProjects.slice(
-    (safeQueuePage - 1) * queuePageSize,
-    safeQueuePage * queuePageSize
-  )
+  const visibleQueueProjects = filteredProjects.slice(0, visibleCount)
+  const hasMoreQueueProjects = visibleQueueProjects.length < filteredProjects.length
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current
+    if (
+      !sentinel ||
+      !hasMoreQueueProjects ||
+      typeof IntersectionObserver === "undefined"
+    ) {
+      return
+    }
+    const root =
+      sentinel.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => prev + queueBatchSize)
+        }
+      },
+      { root, rootMargin: "120px" }
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMoreQueueProjects, visibleCount])
 
   if (!selectedProject) {
     return (
@@ -3083,20 +3103,20 @@ export function V6StudioWorkbench() {
             value={queueFilter}
             onValueChange={(v) => {
               setQueueFilter(v as "all" | "team" | "approval")
-              setQueuePage(1)
+              setVisibleCount(queueBatchSize)
             }}
             className="w-full"
           >
-            <TabsList className="h-8 w-full p-0.5">
+            <TabsList className="h-8 min-h-0 w-full p-0.5">
               <TabsTrigger
                 value="all"
-                className="h-7 flex-1 px-1.5 text-xs whitespace-nowrap"
+                className="flex-1 px-1.5 py-0 text-xs whitespace-nowrap"
               >
                 {t("全部", "All")} ({visibleProjects.length})
               </TabsTrigger>
               <TabsTrigger
                 value="team"
-                className="h-7 flex-1 px-1.5 text-xs whitespace-nowrap"
+                className="flex-1 px-1.5 py-0 text-xs whitespace-nowrap"
               >
                 {t("待处理", "Team")}
                 {teamPendingCount > 0 ? ` (${teamPendingCount})` : ""}
@@ -3104,7 +3124,7 @@ export function V6StudioWorkbench() {
               {(canDeliverFinal || approvalPendingCount > 0) && (
                 <TabsTrigger
                   value="approval"
-                  className="h-7 flex-1 px-1.5 text-xs whitespace-nowrap"
+                  className="flex-1 px-1.5 py-0 text-xs whitespace-nowrap"
                 >
                   {t("待审批", "Approval")}
                   {approvalPendingCount > 0
@@ -3122,7 +3142,7 @@ export function V6StudioWorkbench() {
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value)
-                setQueuePage(1)
+                setVisibleCount(queueBatchSize)
               }}
               placeholder={t("搜索项目或客户…", "Filter projects…")}
               className="text-xs"
@@ -3133,7 +3153,7 @@ export function V6StudioWorkbench() {
         <ScrollArea className="min-h-0 flex-1">
           <LayoutGroup id="studio-v6-queue">
             <div className="flex flex-col divide-y">
-              {pagedQueueProjects.map((proj) => {
+              {visibleQueueProjects.map((proj) => {
                 const isSelected = proj.id === selectedProject.id
                 return (
                   <button
@@ -3179,6 +3199,22 @@ export function V6StudioWorkbench() {
                   </button>
                 )
               })}
+              {hasMoreQueueProjects && (
+                <div ref={loadMoreRef} className="flex justify-center p-2.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="text-xs text-muted-foreground"
+                    onClick={() => setVisibleCount((prev) => prev + queueBatchSize)}
+                  >
+                    {t(
+                      `继续加载（剩余 ${filteredProjects.length - visibleQueueProjects.length} 条）`,
+                      `Load more (${filteredProjects.length - visibleQueueProjects.length} left)`
+                    )}
+                  </Button>
+                </div>
+              )}
               {filteredProjects.length === 0 && (
                 <p className="p-6 text-center text-xs text-muted-foreground">
                   {t("暂无匹配项目", "No matching projects")}
@@ -3187,16 +3223,6 @@ export function V6StudioWorkbench() {
             </div>
           </LayoutGroup>
         </ScrollArea>
-        {filteredProjects.length > 0 && (
-          <DataPagination
-            compact
-            page={safeQueuePage}
-            pageSize={queuePageSize}
-            total={filteredProjects.length}
-            onPageChange={setQueuePage}
-            className="shrink-0"
-          />
-        )}
       </aside>
 
       {/* Right: V6 Studio Detail Workbench */}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { useNavigate, useSearchParams } from "react-router"
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react"
 import {
@@ -131,7 +131,6 @@ import {
 } from "./files"
 import {
   ActionLink,
-  DataPagination,
   FadeTransition,
   OrderIdLabel,
   PageWidth,
@@ -871,8 +870,9 @@ function ClientOrderHubPage() {
   const prefersReducedMotion = useReducedMotion()
   const [listFilter, setListFilter] = useState<"all" | "action">("all")
   const [search, setSearch] = useState("")
-  const [queuePage, setQueuePage] = useState(1)
-  const queuePageSize = 8
+  const queueBatchSize = 20
+  const [visibleCount, setVisibleCount] = useState(queueBatchSize)
+  const loadMoreRef = useRef<HTMLDivElement | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const springTransition = prefersReducedMotion
     ? { duration: 0 }
@@ -891,6 +891,37 @@ function ClientOrderHubPage() {
     project.status === "awaiting_script" ||
     project.status === "action_required_info" ||
     project.status === "payment_required"
+
+  const pendingActionCount = v6Projects.filter(needsClientAction).length
+  const keyword = search.trim().toLowerCase()
+  const filteredProjects = v6Projects.filter((proj) => {
+    if (listFilter === "action" && !needsClientAction(proj)) return false
+    if (!keyword) return true
+    return (
+      proj.title.toLowerCase().includes(keyword) ||
+      proj.id.toLowerCase().includes(keyword)
+    )
+  })
+  const visibleProjects = filteredProjects.slice(0, visibleCount)
+  const hasMoreProjects = visibleProjects.length < filteredProjects.length
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current
+    if (!sentinel || !hasMoreProjects || typeof IntersectionObserver === "undefined") {
+      return
+    }
+    const root = sentinel.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => prev + queueBatchSize)
+        }
+      },
+      { root, rootMargin: "120px" }
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMoreProjects, visibleCount])
 
   if (v6Projects.length === 0) {
     return (
@@ -930,23 +961,6 @@ function ClientOrderHubPage() {
     v6Projects.find(needsClientAction) ??
     v6Projects[0]
 
-  const pendingActionCount = v6Projects.filter(needsClientAction).length
-  const keyword = search.trim().toLowerCase()
-  const filteredProjects = v6Projects.filter((proj) => {
-    if (listFilter === "action" && !needsClientAction(proj)) return false
-    if (!keyword) return true
-    return (
-      proj.title.toLowerCase().includes(keyword) ||
-      proj.id.toLowerCase().includes(keyword)
-    )
-  })
-  const queueTotalPages = Math.max(1, Math.ceil(filteredProjects.length / queuePageSize))
-  const safeQueuePage = Math.min(Math.max(1, queuePage), queueTotalPages)
-  const pagedProjects = filteredProjects.slice(
-    (safeQueuePage - 1) * queuePageSize,
-    safeQueuePage * queuePageSize
-  )
-
   function selectProject(proj: VideoProject) {
     void navigate(href("video-review", { project: proj.id }), {
       replace: true,
@@ -966,14 +980,14 @@ function ClientOrderHubPage() {
               value={listFilter}
               onValueChange={(v) => {
                 setListFilter(v as "all" | "action")
-                setQueuePage(1)
+                setVisibleCount(queueBatchSize)
               }}
             >
-              <TabsList className="h-7 p-0.5">
-                <TabsTrigger value="all" className="h-6 px-2 text-[0.6875rem]">
+              <TabsList className="h-7 min-h-0 p-0.5">
+                <TabsTrigger value="all" className="px-2 py-0 text-[0.6875rem]">
                   {t("全部", "All")} ({v6Projects.length})
                 </TabsTrigger>
-                <TabsTrigger value="action" className="h-6 px-2 text-[0.6875rem]">
+                <TabsTrigger value="action" className="px-2 py-0 text-[0.6875rem]">
                   {t("待处理", "Action")}
                   {pendingActionCount > 0 ? ` (${pendingActionCount})` : ""}
                 </TabsTrigger>
@@ -988,7 +1002,7 @@ function ClientOrderHubPage() {
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value)
-                setQueuePage(1)
+                setVisibleCount(queueBatchSize)
               }}
               placeholder={t("筛选视频项目名称…", "Filter videos…")}
               aria-label={t("筛选我的视频项目", "Filter my videos")}
@@ -1000,7 +1014,7 @@ function ClientOrderHubPage() {
         <ScrollArea className="min-h-0 flex-1">
           <LayoutGroup id="client-order-threads-group">
             <div className="flex flex-col divide-y">
-              {pagedProjects.map((proj) => {
+              {visibleProjects.map((proj) => {
                 const isSelected = proj.id === selectedProject.id
                 const styleText = proj.isTrial
                   ? t("尝鲜体验", "Trial")
@@ -1052,6 +1066,22 @@ function ClientOrderHubPage() {
                   </button>
                 )
               })}
+              {hasMoreProjects && (
+                <div ref={loadMoreRef} className="flex justify-center p-2.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="text-xs text-muted-foreground"
+                    onClick={() => setVisibleCount((prev) => prev + queueBatchSize)}
+                  >
+                    {t(
+                      `继续加载（剩余 ${filteredProjects.length - visibleProjects.length} 条）`,
+                      `Load more (${filteredProjects.length - visibleProjects.length} left)`
+                    )}
+                  </Button>
+                </div>
+              )}
               {filteredProjects.length === 0 && (
                 <p className="p-6 text-center text-xs text-muted-foreground">
                   {listFilter === "action"
@@ -1062,16 +1092,6 @@ function ClientOrderHubPage() {
             </div>
           </LayoutGroup>
         </ScrollArea>
-        {filteredProjects.length > 0 && (
-          <DataPagination
-            compact
-            page={safeQueuePage}
-            pageSize={queuePageSize}
-            total={filteredProjects.length}
-            onPageChange={setQueuePage}
-            className="shrink-0"
-          />
-        )}
       </aside>
 
       {/* Right: Structured V6 Project Detail */}
