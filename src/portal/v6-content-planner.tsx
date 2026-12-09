@@ -92,6 +92,8 @@ import {
   StreamingScriptViewport,
 } from "./planner-stream-primitives"
 import { saveScriptHandoff, clearScriptHandoff } from "./script-handoff"
+import { LegalDocLink } from "./legal/legal-components"
+import { SCRIPT_APPROVAL_REMINDER } from "./legal/legal-registry"
 import {
   DEFAULT_PLANNER_PACING,
   type PlannerPacingConfig,
@@ -1645,6 +1647,19 @@ export function V6ContentPlannerPage() {
                         )}
                       />
                     </Field>
+                    <p className="text-xs text-muted-foreground">
+                      {zh ? (
+                        <>
+                          勿输入保密信息，详见{" "}
+                          <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink>。
+                        </>
+                      ) : (
+                        <>
+                          Avoid confidential data (
+                          <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>).
+                        </>
+                      )}
+                    </p>
                   </FieldGroup>
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2462,38 +2477,46 @@ export function V6ContentPlannerPage() {
                 </div>
               </ScrollArea>
 
-              <SheetFooter className="border-t pt-4 sm:flex-row sm:justify-between">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void handleCopy(reviewItem)}
-                >
-                  <AppMorphIcon
-                    icon={
-                      copiedId === reviewItem.id
-                        ? v6CopyMorphIcons.active
-                        : v6CopyMorphIcons.idle
-                    }
-                    spring={statusMorphSpring}
-                    size={14}
-                    data-icon="inline-start"
-                  />
-                  {t("复制", "Copy")}
-                </Button>
+              <SheetFooter className="flex-col gap-3 border-t pt-4">
+                <p className="w-full text-xs leading-relaxed text-muted-foreground">
+                  {zh ? SCRIPT_APPROVAL_REMINDER.zh : SCRIPT_APPROVAL_REMINDER.en}{" "}
+                  <LegalDocLink to="/terms">
+                    {t("客户协议第 11 条", "Customer Agreement §11")}
+                  </LegalDocLink>
+                </p>
+                <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleCopy(reviewItem)}
+                  >
+                    <AppMorphIcon
+                      icon={
+                        copiedId === reviewItem.id
+                          ? v6CopyMorphIcons.active
+                          : v6CopyMorphIcons.idle
+                      }
+                      spring={statusMorphSpring}
+                      size={14}
+                      data-icon="inline-start"
+                    />
+                    {t("复制", "Copy")}
+                  </Button>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => {
-                    const target = reviewItem
-                    setReviewItemId(null)
-                    handleHandoffToProduction(target)
-                  }}
-                >
-                  {t("用此脚本制作", "Use for video")}
-                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      const target = reviewItem
+                      setReviewItemId(null)
+                      handleHandoffToProduction(target)
+                    }}
+                  >
+                    {t("用此脚本制作", "Use for video")}
+                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                  </Button>
+                </div>
               </SheetFooter>
             </>
           )}

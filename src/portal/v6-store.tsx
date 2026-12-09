@@ -340,23 +340,23 @@ function createInitialMockState(userId: string, clientName: string): LocalV6Stat
     },
   ]
 
-  const candidateSets: AvatarCandidateSet[] = (
-    ["front", "side", "half"] as CandidateCategory[]
-  ).map((category) => ({
-    id: `cset-demo-${category}`,
-    projectId: project1Id,
-    avatarProfileId: avatarDraftId,
-    clientId: userId,
-    roundNumber: 1,
-    category,
-    images: buildDemoCandidateImages(category, 1),
-    selectedImageId: null,
-    replacementRequested: false,
-    replacementNote: "",
-    isPublished: true,
-    publishedAt: ts,
-    confirmedAt: null,
-  }))
+  const candidateSets: AvatarCandidateSet[] = [
+    {
+      id: "cset-demo-front",
+      projectId: project1Id,
+      avatarProfileId: avatarDraftId,
+      clientId: userId,
+      roundNumber: 1,
+      category: "front",
+      images: buildDemoCandidateImages("front", 1),
+      selectedImageId: null,
+      replacementRequested: false,
+      replacementNote: "",
+      isPublished: true,
+      publishedAt: ts,
+      confirmedAt: null,
+    },
+  ]
 
   const projects: VideoProject[] = [
     {
@@ -483,12 +483,12 @@ function createInitialMockState(userId: string, clientName: string): LocalV6Stat
       clientId: userId,
       actionType: "identity_selection",
       status: "open",
-      titleZh: "挑选并确认三类数字人形象（18 选 3）",
-      titleEn: "Choose your digital identity (3 views)",
+      titleZh: "挑选并确认定妆照（6 选 1）",
+      titleEn: "Choose your look photo (1 of 6)",
       instructionsZh:
-        "我们的团队已为您准备好正脸特写、侧脸与半身三类各 6 张候选图，请在每一类中选出 1 张最满意的形象并确认。",
+        "我们的团队已为您准备好 6 张完整定妆照候选图，视频将完全基于您选择的这张照片生成。",
       instructionsEn:
-        "Our team has prepared 6 options for each of three views: front-facing close-up, side profile, and half-body. Pick one from each view to start production.",
+        "Our team has prepared 6 look photo options. Select 1 photo — your video will be generated from this photo.",
       payload: { roundNumber: 1 },
       response: {},
       createdAt: ts,
@@ -505,7 +505,7 @@ function createInitialMockState(userId: string, clientName: string): LocalV6Stat
       authorName: "Producer Lin",
       stage: "identity",
       timecode: null,
-      body: "All 18 digital identity options are ready across Front Close-Up, Side Profile, and Half-Body.",
+      body: "All 6 look photo options are ready for your 1-of-6 selection.",
       attachments: [],
       createdAt: ts,
     },
@@ -1993,31 +1993,36 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       )
       if (!project) return { ok: false, error: "project_not_found" }
 
-      const categories: CandidateCategory[] = ["front", "side", "half"]
-      const confirmedImages: AvatarProfile["confirmedImages"] = {}
-      const latestSets: AvatarCandidateSet[] = []
-
-      for (const cat of categories) {
-        const latest = stateRef.current.candidateSets
-          .filter((s) => s.projectId === params.projectId && s.category === cat)
-          .sort((a, b) => b.roundNumber - a.roundNumber)[0]
-        if (!latest || !latest.selectedImageId) {
-          return { ok: false, error: `missing_selection_${cat}` }
-        }
-        const img = latest.images.find((i) => i.id === latest.selectedImageId)
-        if (!img) {
-          return { ok: false, error: `invalid_selection_${cat}` }
-        }
-        latestSets.push(latest)
-        confirmedImages[cat] = {
-          candidateId: img.id,
-          fileId: img.fileId,
-          fileName: img.fileName,
-          confirmedAt: nowIso(),
-        }
+      const projectSets = stateRef.current.candidateSets
+        .filter((s) => s.projectId === params.projectId && s.images.length > 0)
+        .sort((a, b) => {
+          if (a.category === "front" && b.category !== "front") return -1
+          if (b.category === "front" && a.category !== "front") return 1
+          return b.roundNumber - a.roundNumber
+        })
+      const targetSet =
+        projectSets.find((s) => s.selectedImageId && s.isPublished) ??
+        projectSets.find((s) => s.selectedImageId) ??
+        projectSets[0]
+      if (!targetSet || !targetSet.selectedImageId) {
+        return { ok: false, error: "missing_selection_look" }
       }
-
+      const chosenImg = targetSet.images.find(
+        (i) => i.id === targetSet.selectedImageId
+      )
+      if (!chosenImg) {
+        return { ok: false, error: "invalid_selection_look" }
+      }
       const ts = nowIso()
+      const confirmedImages: AvatarProfile["confirmedImages"] = {
+        front: {
+          candidateId: chosenImg.id,
+          fileId: chosenImg.fileId,
+          fileName: chosenImg.fileName,
+          confirmedAt: ts,
+        },
+      }
+      const latestSets: AvatarCandidateSet[] = [targetSet]
       const shouldActivateNewAvatar =
         project.rawMaterials.saveAsDefaultAvatar !== false
       const hasClientScript =
@@ -2586,18 +2591,18 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       const project = stateRef.current.projects.find((p) => p.id === projectId)
       if (!project) return { ok: false, error: "project_not_found" }
 
-      // Enforce V6 gate: 3 categories x 6 images = 18 images
-      const categories: CandidateCategory[] = ["front", "side", "half"]
-      const toPublish: AvatarCandidateSet[] = []
-      for (const cat of categories) {
-        const latest = stateRef.current.candidateSets
-          .filter((s) => s.projectId === projectId && s.category === cat)
-          .sort((a, b) => b.roundNumber - a.roundNumber)[0]
-        if (!latest || latest.images.length < 6) {
-          return { ok: false, error: `incomplete_candidates_${cat}` }
-        }
-        toPublish.push(latest)
+      // Unified 6-pick-1 look photo gate (stored under primary "front" set or active 6-photo set)
+      const latestFront = stateRef.current.candidateSets
+        .filter((s) => s.projectId === projectId && s.category === "front")
+        .sort((a, b) => b.roundNumber - a.roundNumber)[0]
+      const fallbackSet = stateRef.current.candidateSets
+        .filter((s) => s.projectId === projectId && s.images.length >= 6)
+        .sort((a, b) => b.roundNumber - a.roundNumber)[0]
+      const primarySet = latestFront && latestFront.images.length >= 6 ? latestFront : fallbackSet
+      if (!primarySet || primarySet.images.length < 6) {
+        return { ok: false, error: "incomplete_candidates_front" }
       }
+      const toPublish: AvatarCandidateSet[] = [primarySet]
 
       const ts = nowIso()
       const sb = getLiveClient()
@@ -2619,22 +2624,22 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           client_id: project.clientId,
           action_type: "identity_selection",
           status: "open",
-          title_zh: "挑选并确认三类数字人形象（18 选 3）",
-          title_en: "Choose your digital identity (3 views)",
+          title_zh: "挑选并确认定妆照（6 选 1）",
+          title_en: "Choose your look photo (1 of 6)",
           instructions_zh:
-            "请分别在正脸特写、侧脸与半身三类各 6 张候选图中各选出 1 张确认。",
+            "团队已准备好 6 张定妆照候选图，视频将完全基于您选择的这张照片生成。",
           instructions_en:
-            "Select 1 image from each of the 3 views (6 options each) to confirm your digital identity.",
+            "Select 1 of the 6 look photos to confirm and start video production.",
         })
         await refresh()
         notifyV6Event({
           kind: "candidates_published",
           projectId: project.id,
           projectTitle: project.title || project.id,
-          titleZh: "数字人候选图已就绪（18 选 3）",
-          titleEn: "Digital identity options ready",
-          bodyZh: `请前往「${project.title || project.id}」分别挑选正脸、侧脸与半身各 1 张确认形象。`,
-          bodyEn: `Choose 1 favorite from Front, Side, and Half-body options for "${project.title || project.id}".`,
+          titleZh: "数字人定妆照已就绪（6 选 1）",
+          titleEn: "Look photos ready (1 of 6)",
+          bodyZh: `请前往「${project.title || project.id}」从 6 张定妆照中选择 1 张确认。`,
+          bodyEn: `Pick 1 of 6 look photos for "${project.title || project.id}".`,
           dedupeKey: `candidates_published:${project.id}:${ts}`,
         })
         return { ok: true }
@@ -2646,12 +2651,12 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         clientId: project.clientId,
         actionType: "identity_selection",
         status: "open",
-        titleZh: "挑选并确认三类数字人形象（18 选 3）",
-        titleEn: "Choose your digital identity (3 views)",
+        titleZh: "挑选并确认定妆照（6 选 1）",
+        titleEn: "Choose your look photo (1 of 6)",
         instructionsZh:
-          "请分别在正脸特写、侧脸与半身三类各 6 张候选图中各选出 1 张确认。",
+          "团队已准备好 6 张定妆照候选图，视频将完全基于您选择的这张照片生成。",
         instructionsEn:
-          "Select 1 image from each of the 3 views (6 options each) to confirm your digital identity.",
+          "Select 1 of the 6 look photos to confirm and start video production.",
         payload: {},
         response: {},
         createdAt: ts,
@@ -2676,10 +2681,10 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         kind: "candidates_published",
         projectId: project.id,
         projectTitle: project.title || project.id,
-        titleZh: "数字人候选图已就绪（18 选 3）",
-        titleEn: "Digital identity options ready",
-        bodyZh: `请前往「${project.title || project.id}」分别挑选正脸、侧脸与半身各 1 张确认形象。`,
-        bodyEn: `Choose 1 favorite from Front, Side, and Half-body options for "${project.title || project.id}".`,
+        titleZh: "数字人定妆照已就绪（6 选 1）",
+        titleEn: "Look photos ready (1 of 6)",
+        bodyZh: `请前往「${project.title || project.id}」从 6 张定妆照中选择 1 张确认。`,
+        bodyEn: `Pick 1 of 6 look photos for "${project.title || project.id}".`,
         dedupeKey: `candidates_published:${project.id}:${ts}`,
       })
       return { ok: true }

@@ -27,6 +27,17 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -81,6 +92,12 @@ import {
   OrderIdLabel,
 } from "./layout"
 import {
+  getCancelledSubscription,
+  recordSubscriptionCancellation,
+  type SubscriptionCancellationRecord,
+} from "./legal/legal-acceptance-store"
+import { LegalFooter } from "./legal/legal-components"
+import {
   AppMorphIcon,
   clientNavMorphIcons,
   notificationBellMorphIcons,
@@ -91,7 +108,6 @@ import {
 } from "./v6-balance-bar"
 import {
   V6AvatarPreview,
-  V6AvatarVersionHistory,
   V6BrandProfileSection,
 } from "./v6-profile-assets"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
@@ -557,6 +573,7 @@ export function ClientConsoleShell() {
           <Outlet />
         </Suspense>
       </motion.div>
+      <LegalFooter className="mt-auto" />
     </WorkbenchLayout>
   )
 }
@@ -719,11 +736,15 @@ function AccountSettingsSection({
 }
 
 export function WorkspacePage() {
-  const { t, href, zh } = usePortal()
+  const { t, href, zh, locale } = usePortal()
   const { data, authUser, isLiveSupabase, saveAccountProfile } = useDemo()
   const [query] = useSearchParams()
   const [billingPage, setBillingPage] = useState(1)
   const [billingPageSize, setBillingPageSize] = useState(10)
+  const accountKey = data.account.email || authUser?.id || "demo-client"
+  const [cancelledSub, setCancelledSub] = useState<
+    SubscriptionCancellationRecord | undefined
+  >(() => getCancelledSubscription(accountKey))
   const tab: "overview" | "billing" | "profile" =
     query.get("tab") === "billing"
       ? "billing"
@@ -750,6 +771,7 @@ export function WorkspacePage() {
         {tab === "billing" && (
           <div className="flex flex-col gap-4">
             <V6BillingBalanceSummary />
+
             <Card className="gap-0 overflow-hidden py-0 shadow-xs">
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6 sm:py-4">
                 <CardTitle className="text-base font-semibold">
@@ -952,6 +974,95 @@ export function WorkspacePage() {
                 </p>
               </CardFooter>
             </Card>
+
+            {/* Minimal Subscription Cancellation Entry at Bottom */}
+            <Card size="sm" className="shadow-xs">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+                {cancelledSub ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <CheckCircle2
+                      className="size-4 shrink-0 text-emerald-600"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {t(
+                        "已取消订阅，当前周期内仍可正常使用。",
+                        "Subscription cancelled. Active through the end of your paid term."
+                      )}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-sm font-medium text-foreground">
+                        {orders[0]
+                          ? zh
+                            ? orders[0].zh
+                            : orders[0].en
+                          : t("订阅管理", "Subscription")}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {t(
+                          "取消后不再自动续订，当前周期内仍可使用。",
+                          "Stops future renewals; stays active through your paid term."
+                        )}
+                      </span>
+                    </div>
+
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button type="button" size="sm" variant="outline">
+                          {t("取消订阅", "Cancel subscription")}
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>
+                            {t("确认取消订阅？", "Cancel subscription?")}
+                          </AlertDialogTitle>
+                          <AlertDialogDescription className="text-xs leading-relaxed">
+                            {t(
+                              "取消后下个周期不再自动扣款，当前已付费周期结束前仍可使用；到期后未使用额度作废不退。",
+                              "Stops future renewals. Remains active until your paid term ends; unused credits then forfeit without refund."
+                            )}
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>
+                            {t("保留", "Keep")}
+                          </AlertDialogCancel>
+                          <AlertDialogAction
+                            onClick={() => {
+                              const latestOrder = orders[0]
+                              const rec = recordSubscriptionCancellation({
+                                accountKey,
+                                accountId: authUser?.id || "demo-client",
+                                accountEmail:
+                                  data.account.email || authUser?.email || "",
+                                planId: latestOrder?.plan || "active-plan",
+                                planName: latestOrder
+                                  ? latestOrder.en
+                                  : "Active Plan",
+                                locale,
+                              })
+                              setCancelledSub(rec)
+                              toast.success(
+                                t(
+                                  "已取消订阅，当前周期内仍可正常使用。",
+                                  "Subscription cancelled."
+                                )
+                              )
+                            }}
+                          >
+                            {t("确认取消", "Confirm")}
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  </>
+                )}
+              </CardContent>
+            </Card>
           </div>
         )}
 
@@ -967,7 +1078,6 @@ export function WorkspacePage() {
             />
             <V6AvatarPreview />
             <V6BrandProfileSection />
-            <V6AvatarVersionHistory />
             <p className="text-xs text-muted-foreground">
               <a href={`mailto:${appRuntimeEnv.supportEmail}`} className="underline underline-offset-4">
                 {t("联系支持", "Contact support")}

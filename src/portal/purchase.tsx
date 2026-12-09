@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import {
   InputGroup,
   InputGroupAddon,
@@ -67,7 +68,6 @@ import {
   demoExperienceEnabled,
   formatDollars,
   isTestEnvironment,
-  marketingSiteUrl,
   testEnvAccounts,
   useDemo,
   usePortal,
@@ -82,6 +82,17 @@ import {
 } from "./stripe-preview-payment"
 import { EmailActionPage } from "./email-action-page"
 import { BackLink, MarketingHomeLink, PageWidth, TopBar } from "./layout"
+import {
+  createAuthorizationLink,
+  getAuthorizationLinkByToken,
+  recordLegalAcceptance,
+  type DepictedAuthorizationLink,
+} from "./legal/legal-acceptance-store"
+import {
+  LegalCheckboxRow,
+  LegalDocLink,
+  LegalFooter,
+} from "./legal/legal-components"
 import { useV6Studio } from "./v6-store"
 import {
   AppMorphIcon,
@@ -135,7 +146,7 @@ export function AuthPage() {
 }
 
 function AuthForm({ destination }: { destination: string }) {
-  const { href, t, locale } = usePortal()
+  const { href, t, locale, zh } = usePortal()
   const [query] = useSearchParams()
   const navigate = useNavigate()
   const {
@@ -170,6 +181,7 @@ function AuthForm({ destination }: { destination: string }) {
   const [name, setName] = useState("")
   const [resetSent, setResetSent] = useState(false)
   const [registrationSent, setRegistrationSent] = useState(false)
+  const [signupAccepted, setSignupAccepted] = useState(false)
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
 
@@ -203,6 +215,35 @@ function AuthForm({ destination }: { destination: string }) {
 
   async function handleGoogle() {
     setError("")
+    if (mode === "register" && !signupAccepted) {
+      setError(
+        t(
+          "请先勾选确认年满 18 岁并同意《客户协议》与《隐私政策》。",
+          "Please confirm you are 18+ and agree to the Customer Agreement and Privacy Policy."
+        )
+      )
+      return
+    }
+    if (mode === "register") {
+      recordLegalAcceptance({
+        flow: "signup",
+        accountId: "google-signup",
+        accountEmail: email.trim(),
+        documentNames: [
+          "NextGenAvatar Customer Agreement",
+          "NextGenAvatar Privacy Policy",
+          "Notice at Collection",
+        ],
+        checkboxesChecked: [
+          {
+            id: "signup_age_business_agreement",
+            text: "I am 18 or older and am using NextGenAvatar for my business or profession. I agree to the Customer Agreement and acknowledge the Privacy Policy.",
+            checked: true,
+          },
+        ],
+        locale,
+      })
+    }
     const target = new URL(destination, window.location.origin).href
     const res = await signInWithGoogle(target)
     if (!res.ok) {
@@ -301,6 +342,16 @@ function AuthForm({ destination }: { destination: string }) {
       return
     }
 
+    if (mode === "register" && !signupAccepted) {
+      setError(
+        t(
+          "请先勾选确认年满 18 岁并同意《客户协议》与《隐私政策》。",
+          "Please confirm you are 18+ and agree to the Customer Agreement and Privacy Policy."
+        )
+      )
+      return
+    }
+
     setSubmitting(true)
     try {
       const res =
@@ -338,6 +389,24 @@ function AuthForm({ destination }: { destination: string }) {
         return
       }
       if (mode === "register") {
+        recordLegalAcceptance({
+          flow: "signup",
+          accountId: "email-signup",
+          accountEmail: email.trim(),
+          documentNames: [
+            "NextGenAvatar Customer Agreement",
+            "NextGenAvatar Privacy Policy",
+            "Notice at Collection",
+          ],
+          checkboxesChecked: [
+            {
+              id: "signup_age_business_agreement",
+              text: "I am 18 or older and am using NextGenAvatar for my business or profession. I agree to the Customer Agreement and acknowledge the Privacy Policy.",
+              checked: true,
+            },
+          ],
+          locale,
+        })
         setRegistrationSent(true)
         setPassword("")
         return
@@ -406,6 +475,7 @@ function AuthForm({ destination }: { destination: string }) {
                 setShowPassword(false)
                 setResetSent(false)
                 setRegistrationSent(false)
+                setSignupAccepted(false)
                 setError("")
                 if (
                   nextMode !== "login" &&
@@ -558,10 +628,60 @@ function AuthForm({ destination }: { destination: string }) {
                           </InputGroup>
                         </Field>
                       )}
+                      {panel === "register" && (
+                        <LegalCheckboxRow
+                          id="auth-signup-consent"
+                          checked={signupAccepted}
+                          invalid={Boolean(error && !signupAccepted)}
+                          onCheckedChange={(checked) => {
+                            setSignupAccepted(checked)
+                            if (checked) setError("")
+                          }}
+                          className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2"
+                        >
+                          {zh ? (
+                            <>
+                              我已年满 18 岁并用于商业/职业用途，同意{" "}
+                              <LegalDocLink to="/terms">《客户协议》</LegalDocLink>
+                              与{" "}
+                              <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink>
+                              。
+                            </>
+                          ) : (
+                            <>
+                              I am 18+, using this for business, and agree to the{" "}
+                              <LegalDocLink to="/terms">
+                                Customer Agreement
+                              </LegalDocLink>{" "}
+                              and{" "}
+                              <LegalDocLink to="/privacy">
+                                Privacy Policy
+                              </LegalDocLink>
+                              .
+                            </>
+                          )}
+                        </LegalCheckboxRow>
+                      )}
                       {error && (
                         <Alert variant="destructive">
                           <AlertDescription>{error}</AlertDescription>
                         </Alert>
+                      )}
+                      {panel === "login" && (
+                        <p className="text-center text-xs leading-relaxed text-muted-foreground">
+                          {t(
+                            "登录即表示您适用最新的",
+                            "By signing in you remain subject to the"
+                          )}{" "}
+                          <LegalDocLink to="/terms">
+                            {t("客户协议", "Customer Agreement")}
+                          </LegalDocLink>{" "}
+                          {t("与", "and")}{" "}
+                          <LegalDocLink to="/privacy">
+                            {t("隐私政策", "Privacy Policy")}
+                          </LegalDocLink>
+                          .
+                        </p>
                       )}
                       <Button
                         type="submit"
@@ -662,11 +782,8 @@ function AuthForm({ destination }: { destination: string }) {
             </CardFooter>
           )}
         </Card>
-
-        <p className="text-center text-xs text-muted-foreground/80">
-          © 2301 Pictures · nextgenavatar.com
-        </p>
       </main>
+      <LegalFooter />
     </div>
   )
 }
@@ -697,9 +814,14 @@ function CheckoutForm() {
   const quote = query.get("quote")?.trim() || ""
   const draftId = query.get("draft")?.trim() || ""
   const queryProject = query.get("project")?.trim().slice(0, 80) ?? ""
-  const [termsAccepted, setTermsAccepted] = useState(
-    () => query.get("terms") === "1" || Boolean(query.get("stripe_session"))
-  )
+  const hasStripeReturn = Boolean(query.get("stripe_session"))
+  const [acceptCheckoutTerms, setAcceptCheckoutTerms] =
+    useState(hasStripeReturn)
+  const [whoAppears, setWhoAppears] = useState<"me" | "other" | null>(null)
+  const [otherPersonName, setOtherPersonName] = useState("")
+  const [otherPersonEmail, setOtherPersonEmail] = useState("")
+  const [issuedAuthLink, setIssuedAuthLink] =
+    useState<DepictedAuthorizationLink | null>(null)
   const [dbQuote, setDbQuote] = useState<CustomQuoteRecord | null>(null)
   const [draftPayload, setDraftPayload] = useState<OrderDraftPayload | null>(
     null
@@ -902,23 +1024,23 @@ function CheckoutForm() {
 
   useEffect(() => {
     if (!created) return
+    if (!draftReturnTo) {
+      clearPortalTransition()
+      return
+    }
     if (redirectedOrderRef.current === created) return
     redirectedOrderRef.current = created
     setPortalTransition({
       portal: "client",
       step: 1,
-      captionZh: draftReturnTo
-        ? "付款成功，正在返回视频创建步骤…"
-        : "付款成功，正在返回工作台…",
-      captionEn: draftReturnTo
-        ? "Payment confirmed · Returning to your video draft…"
-        : "Payment confirmed · Opening your workspace…",
+      captionZh: "付款成功，正在返回视频创建步骤…",
+      captionEn: "Payment confirmed · Returning to your video draft…",
     })
     window.setTimeout(() => {
       void navigate(paymentSuccessPath, { replace: true })
       finishPortalTransition("client", {
-        zh: draftReturnTo ? "权益已入账" : "工作台已就绪",
-        en: draftReturnTo ? "Credits added" : "Workspace ready",
+        zh: "权益已入账",
+        en: "Credits added",
       })
     }, 600)
   }, [
@@ -928,6 +1050,7 @@ function CheckoutForm() {
     navigate,
     setPortalTransition,
     finishPortalTransition,
+    clearPortalTransition,
   ])
   const locked = Boolean(created || stripeSession) || busy
   const selected =
@@ -1015,11 +1138,46 @@ function CheckoutForm() {
   ]
   const useStripe = stripePreviewConfigured && !isDemoCheckout && total > 0
 
+  const isTrialPlan = plan.id === "trial"
+  const allCheckoutConsentsAccepted = acceptCheckoutTerms
+
+  function selectPlanChoice(nextPlanId: string) {
+    setChoice(nextPlanId)
+    if (!stripeSession) {
+      setAcceptCheckoutTerms(false)
+    }
+  }
+
   function completeCheckout(orderId: string) {
     const storedReturnTo = stripeSessionId
       ? window.sessionStorage.getItem("nextgen_checkout_return_to")
       : null
     window.sessionStorage.removeItem("nextgen_checkout_return_to")
+    recordLegalAcceptance({
+      flow: "checkout",
+      accountId: authUser?.id || "demo-client",
+      accountEmail: data.account.email || authUser?.email || "",
+      orderOrProjectRef: orderId,
+      documentNames: [
+        "NextGenAvatar Customer Agreement",
+        "NextGenAvatar Privacy Policy",
+        "Billing, Automatic Renewal, Cancellation and Refund Policy",
+        "Notice at Collection",
+      ],
+      checkboxesChecked: [
+        {
+          id: "checkout_unified_agreement",
+          text: "Customer Agreement (incl. arbitration & class-action waiver), Privacy Policy, Billing & Refunds, auto-renewal (if applicable), personal authorization, and script responsibility",
+          checked: acceptCheckoutTerms,
+        },
+      ],
+      metadata: {
+        planId: plan.id,
+        totalUsd: total,
+        isTrial: isTrialPlan,
+      },
+      locale,
+    })
     setCompletedPayment({
       orderId,
       draftReturnTo:
@@ -1169,7 +1327,7 @@ function CheckoutForm() {
         ) ??
         target.items.find((item) => !item.id.endsWith("-single")) ??
         target.items[0]
-      setChoice(preferredTier.id)
+      selectPlanChoice(preferredTier.id)
     }
   }
 
@@ -1186,7 +1344,7 @@ function CheckoutForm() {
           ? getYearlyCounterpartId(plan.id)
           : getMonthlyCounterpartId(plan.id)
       if (nextId && plans.some((item) => item.id === nextId)) {
-        setChoice(nextId)
+        selectPlanChoice(nextId)
       }
     }
   }
@@ -1573,7 +1731,7 @@ function CheckoutForm() {
                     variant="link"
                     size="xs"
                     className="h-auto px-0"
-                    onClick={() => setChoice(families[0].items[0].id)}
+                    onClick={() => selectPlanChoice(families[0].items[0].id)}
                   >
                     {t("改选标准套餐", "Switch to standard plans")}
                   </Button>
@@ -1615,7 +1773,7 @@ function CheckoutForm() {
                           variant="link"
                           size="xs"
                           className="h-auto px-0"
-                          onClick={() => setChoice("quote")}
+                          onClick={() => selectPlanChoice("quote")}
                         >
                           {t(`返回定制报价 #${quote}`, `Back to quote #${quote}`)}
                         </Button>
@@ -1875,7 +2033,7 @@ function CheckoutForm() {
                                     key={item.id}
                                     type="button"
                                     disabled={locked}
-                                    onClick={() => setChoice(item.id)}
+                                    onClick={() => selectPlanChoice(item.id)}
                                     className={cn(
                                       "relative flex min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border p-4 text-left transition-colors duration-200",
                                       isSelected
@@ -1961,7 +2119,7 @@ function CheckoutForm() {
                               key={singleItem.id}
                               type="button"
                               disabled={locked}
-                              onClick={() => setChoice(singleItem.id)}
+                              onClick={() => selectPlanChoice(singleItem.id)}
                               className={cn(
                                 "relative flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-200",
                                 isSelected
@@ -2006,7 +2164,7 @@ function CheckoutForm() {
                             <button
                               type="button"
                               disabled={locked}
-                              onClick={() => setChoice(trialPlan.id)}
+                              onClick={() => selectPlanChoice(trialPlan.id)}
                               className={cn(
                                 "relative flex cursor-pointer flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-200",
                                 isSelected
@@ -2288,37 +2446,28 @@ function CheckoutForm() {
             </div>
 
             {!created && !stripeSession && (
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/80 bg-muted/25 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-                <Checkbox
-                  checked={termsAccepted}
-                  disabled={locked}
-                  onCheckedChange={(checked) =>
-                    setTermsAccepted(checked === true)
-                  }
-                  className="mt-0.5"
-                />
-                <span>
-                  {t("我已确认订单明细并同意 ", "I have reviewed this order and agree to the ")}
-                  <a
-                    href={`${marketingSiteUrl || "https://nextgenavatar.com"}/forms/nextgenavatar-standard-service-terms-2026-11-24-review.txt`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-medium text-foreground underline decoration-border underline-offset-2 hover:text-primary"
-                  >
-                    {t("标准制作服务条款", "Standard Production Terms")}
-                  </a>
-                  {t(" 及 ", " and ")}
-                  <a
-                    href={`${marketingSiteUrl || "https://nextgenavatar.com"}/refund-policy`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-medium text-foreground underline decoration-border underline-offset-2 hover:text-primary"
-                  >
-                    {t("账单与退款说明", "Billing & refunds")}
-                  </a>
-                  {t("。", ".")}
-                </span>
-              </label>
+              <LegalCheckboxRow
+                id="checkout-unified-consent"
+                checked={acceptCheckoutTerms}
+                disabled={locked}
+                onCheckedChange={setAcceptCheckoutTerms}
+                className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2"
+              >
+                {zh ? (
+                  <>
+                    我同意 <LegalDocLink to="/terms">《客户协议》</LegalDocLink>、
+                    <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink> 与{" "}
+                    <LegalDocLink to="/refund-policy">《账单与退款政策》</LegalDocLink>
+                  </>
+                ) : (
+                  <>
+                    I agree to the{" "}
+                    <LegalDocLink to="/terms">Customer Agreement</LegalDocLink>,{" "}
+                    <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>, and{" "}
+                    <LegalDocLink to="/refund-policy">Billing &amp; Refunds</LegalDocLink>
+                  </>
+                )}
+              </LegalCheckboxRow>
             )}
 
             {created ? (
@@ -2358,18 +2507,172 @@ function CheckoutForm() {
                     </div>
                   </div>
                 </div>
-                <p className="text-xs text-emerald-800/90">
-                  {draftReturnTo
-                    ? t("正在返回视频创建步骤…", "Returning to your video draft…")
-                    : t("正在返回工作台…", "Opening your workspace…")}
-                </p>
-                <Button asChild size="lg" className="w-full">
-                  <Link to={paymentSuccessPath} replace>
-                    {draftReturnTo
-                      ? t("继续创建视频", "Continue creating your video")
-                      : t("返回工作台查看额度", "View credits in workspace")}
-                  </Link>
-                </Button>
+
+                {draftReturnTo ? (
+                  <>
+                    <p className="text-xs text-emerald-800/90">
+                      {t("正在返回视频创建步骤…", "Returning to your video draft…")}
+                    </p>
+                    <Button asChild size="lg" className="w-full">
+                      <Link to={paymentSuccessPath} replace>
+                        {t("继续创建视频", "Continue creating your video")}
+                      </Link>
+                    </Button>
+                  </>
+                ) : (
+                  <div className="flex flex-col gap-3 rounded-lg border border-emerald-200/90 bg-card p-3 text-foreground">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-xs font-semibold">
+                        {t("谁将出现在您的视频中？", "Who will appear in your videos?")}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {t(
+                          "出镜人本人必须签署授权并录制授权视频，之后才能上传照片和声音。",
+                          "The depicted person must personally sign Schedule 1 and record a consent video before photo/voice uploads unlock."
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={whoAppears === "me" ? "default" : "outline"}
+                        onClick={() => {
+                          setWhoAppears("me")
+                          void navigate(href("create"), { replace: true })
+                        }}
+                      >
+                        {t("我本人出镜", "Me")}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={whoAppears === "other" ? "default" : "outline"}
+                        onClick={() => setWhoAppears("other")}
+                      >
+                        {t("其他人员出镜", "Someone else")}
+                      </Button>
+                    </div>
+
+                    {whoAppears === "other" && (
+                      <div className="flex flex-col gap-2.5 border-t border-border pt-2.5">
+                        <Field>
+                          <FieldLabel htmlFor="checkout-other-name" className="text-xs">
+                            {t("出镜人法定姓名", "Depicted Person's Full Name")}
+                          </FieldLabel>
+                          <Input
+                            id="checkout-other-name"
+                            value={otherPersonName}
+                            onChange={(e) => setOtherPersonName(e.target.value)}
+                            placeholder="e.g. Jordan Lee"
+                          />
+                        </Field>
+                        <Field>
+                          <FieldLabel htmlFor="checkout-other-email" className="text-xs">
+                            {t("出镜人邮箱", "Depicted Person's Email")}
+                          </FieldLabel>
+                          <Input
+                            id="checkout-other-email"
+                            type="email"
+                            value={otherPersonEmail}
+                            onChange={(e) => setOtherPersonEmail(e.target.value)}
+                            placeholder="jordan@company.com"
+                          />
+                        </Field>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            if (!otherPersonName.trim() || !otherPersonEmail.trim()) {
+                              toast.error(
+                                t(
+                                  "请填写出镜人姓名和邮箱。",
+                                  "Enter the depicted person's name and email."
+                                )
+                              )
+                              return
+                            }
+                            const link = createAuthorizationLink({
+                              orderOrProjectRef: created,
+                              clientName: data.account.name || data.account.email,
+                              clientEmail: data.account.email,
+                              depictedName: otherPersonName,
+                              depictedEmail: otherPersonEmail,
+                            })
+                            setIssuedAuthLink(link)
+                            toast.success(
+                              t(
+                                "已生成并记录专属授权链接（仅限出镜人本人开启）。",
+                                "Individual Authorization Link issued."
+                              )
+                            )
+                          }}
+                        >
+                          {t("生成并发送授权链接", "Send Authorization Link")}
+                        </Button>
+
+                        {issuedAuthLink && (() => {
+                          const latest =
+                            getAuthorizationLinkByToken(issuedAuthLink.token) ??
+                            issuedAuthLink
+                          const fullUrl = `${window.location.origin}/${locale}/authorize/${latest.token}`
+                          return (
+                            <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-2.5 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium">
+                                  {latest.depictedName} ({latest.depictedEmail})
+                                </span>
+                                <Badge variant="secondary" className="font-mono text-[0.6875rem]">
+                                  {latest.status === "sent"
+                                    ? t("已发送", "Sent")
+                                    : latest.status === "signed"
+                                      ? t("已签署", "Signed")
+                                      : latest.status === "video_recorded"
+                                        ? t("已录视频", "Video recorded")
+                                        : latest.status === "under_review"
+                                          ? t("审核中", "Under review")
+                                          : t("已激活", "Active")}
+                                </Badge>
+                              </div>
+                              <p className="truncate font-mono text-[0.6875rem] text-muted-foreground">
+                                {fullUrl}
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="outline"
+                                  onClick={() => {
+                                    void navigator.clipboard.writeText(fullUrl)
+                                    toast.success(t("已复制授权链接", "Link copied"))
+                                  }}
+                                >
+                                  {t("复制链接", "Copy link")}
+                                </Button>
+                                <Button asChild size="xs" variant="outline">
+                                  <Link
+                                    to={`/${locale}/authorize/${latest.token}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  >
+                                    {t("预览出镜人页面", "Open link")}
+                                  </Link>
+                                </Button>
+                              </div>
+                            </div>
+                          )
+                        })()}
+                      </div>
+                    )}
+
+                    <Button asChild size="sm" variant="outline" className="w-full">
+                      <Link to={paymentSuccessPath} replace>
+                        {t("前往工作台查看额度", "View credits in workspace")}
+                      </Link>
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : stripeSession && isDemoCheckout ? (
               <Alert>
@@ -2408,7 +2711,7 @@ function CheckoutForm() {
                     ? resolvedQuoteName
                     : queryProject || activeDraftPayload?.topicTitle || undefined
                 }
-                canSubmit={termsAccepted}
+                canSubmit={allCheckoutConsentsAccepted}
                 total={total}
                 setBusy={setBusy}
               />
@@ -2424,11 +2727,11 @@ function CheckoutForm() {
                   total={total}
                   email={data.account.email}
                   onPay={(method) => {
-                    if (!termsAccepted) {
+                    if (!allCheckoutConsentsAccepted) {
                       toast.warning(
                         t(
-                          "请先勾选同意服务条款后再完成支付。",
-                          "Please accept the Standard Production Terms before paying."
+                          "请先逐项勾选上方全部必选法律确认后再完成支付。",
+                          "Please check all required legal consent boxes before paying."
                         )
                       )
                       return
@@ -2461,6 +2764,7 @@ function CheckoutForm() {
           </CardFooter>
         </Card>
       </PageWidth>
+      <LegalFooter />
     </>
   )
 }

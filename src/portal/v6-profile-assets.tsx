@@ -92,6 +92,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { useDemo, usePortal } from "./demo"
 import { SmoothHeight } from "./layout"
+import { getLegalAcceptances } from "./legal/legal-acceptance-store"
+import { LegalDocLink } from "./legal/legal-components"
 import { resolveFileSource, uploadAvatarMaterial, uploadProjectFiles } from "./files"
 import { V6CreateWizardDialog } from "./v6-create"
 import {
@@ -277,7 +279,7 @@ const AVATAR_STATUS_META: Record<
     tone: "border-emerald-200 bg-emerald-50 text-emerald-700",
   },
   awaiting_selection: {
-    zh: "待三类人物确认",
+    zh: "待定妆照确认",
     en: "Awaiting selection",
     tone: "border-amber-300 bg-amber-50 text-amber-900",
   },
@@ -313,29 +315,34 @@ const CONSENT_TYPE_LABELS: Record<
   { zh: string; en: string }
 > = {
   likeness_voice_processing: {
-    zh: "素材所有权与制作处理授权",
-    en: "Likeness & voice processing authorization",
+    zh: "肖像、声音与生物识别处理授权（Schedule 1）",
+    en: "Likeness, voice & biometric processing (Schedule 1)",
   },
   digital_avatar_creation: {
-    zh: "专属数字肖像与声音模型创建授权",
-    en: "Private digital avatar & voice creation",
+    zh: "第三方 AI 模型处理与数字人创建授权",
+    en: "Third-party AI processing & avatar creation",
   },
   service_terms: {
-    zh: "服务条款与隐私说明",
-    en: "Service Terms & Privacy Policy",
+    zh: "NextGenAvatar 客户协议、隐私政策与受监管行业告知",
+    en: "Customer Agreement, Privacy Policy & Disclosures",
   },
   future_reuse: {
     zh: "账户内数字人与声音复用授权（可选）",
     en: "Reuse confirmed avatar & voice (Optional)",
   },
   public_showcase: {
-    zh: "脱敏成片官网案例展示授权（可选）",
-    en: "Public portfolio showcase (Optional)",
+    zh: "官网案例展示授权（Part E 可选）",
+    en: "Showcase / portfolio opt-in (Part E Optional)",
   },
 }
 
 function AvatarConsentDetails({ records }: { records: ConsentRecord[] }) {
   const { t, zh } = usePortal()
+  const localAcceptances = getLegalAcceptances().filter(
+    (item) =>
+      item.flow === "depicted_authorization" ||
+      item.flow === "project_submission"
+  )
 
   return (
     <Dialog>
@@ -349,7 +356,17 @@ function AvatarConsentDetails({ records }: { records: ConsentRecord[] }) {
         <DialogHeader>
           <DialogTitle>{t("当前形象的授权", "Consent for this avatar")}</DialogTitle>
           <DialogDescription>
-            {t("查看此形象对应的签署记录。", "View the signed records for this avatar.")}
+            {t(
+              "查看此形象对应的签署记录与最新法律文件。",
+              "View the signed records and governing legal documents for this avatar."
+            )}{" "}
+            <LegalDocLink to="/terms#schedule-1" className="text-xs">
+              Schedule 1
+            </LegalDocLink>{" "}
+            ·{" "}
+            <LegalDocLink to="/biometric-privacy" className="text-xs">
+              Biometric Notice
+            </LegalDocLink>
           </DialogDescription>
         </DialogHeader>
         <ItemGroup className="gap-2">
@@ -375,6 +392,23 @@ function AvatarConsentDetails({ records }: { records: ConsentRecord[] }) {
               </Item>
             )
           })}
+          {localAcceptances.slice(0, 4).map((entry) => (
+            <Item key={entry.id} variant="muted" size="sm">
+              <ItemContent>
+                <ItemTitle className="flex-wrap text-xs">
+                  {entry.documentNames.join(" · ")}
+                  <Badge variant="outline" className="font-mono text-[0.6875rem]">
+                    v{entry.documentVersion}
+                  </Badge>
+                </ItemTitle>
+                <ItemDescription className="line-clamp-none wrap-anywhere text-xs">
+                  {entry.typedSignature ? `${entry.typedSignature} · ` : ""}
+                  {formatDateTime(entry.timestamp, zh)} ·{" "}
+                  {entry.checkboxesChecked.filter((c) => c.checked).length} boxes
+                </ItemDescription>
+              </ItemContent>
+            </Item>
+          ))}
         </ItemGroup>
       </DialogContent>
     </Dialog>
@@ -538,8 +572,8 @@ export function V6AvatarPreview() {
   const confirmedEntries = AVATAR_VIEWS.map((view) => ({
     ...view,
     image: featuredAvatar?.confirmedImages[view.id],
-  }))
-  const hasConfirmedImages = confirmedEntries.some((item) => Boolean(item.image))
+  })).filter((entry) => Boolean(entry.image))
+  const hasConfirmedImages = confirmedEntries.length > 0
   const avatarConsents = featuredAvatar
     ? consents.filter(
         (record) =>
@@ -581,9 +615,21 @@ export function V6AvatarPreview() {
         (voice || featuredAvatar?.appearancePreferences) && "md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
       )}>
         {hasConfirmedImages ? (
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <div
+            className={cn(
+              "grid gap-2 sm:gap-3",
+              confirmedEntries.length === 1
+                ? "max-w-[200px] grid-cols-1"
+                : "grid-cols-3"
+            )}
+          >
             {confirmedEntries.map(({ id, image, zh: titleZh, en: titleEn }) => {
-              const title = zh ? titleZh : titleEn
+              const title =
+                confirmedEntries.length === 1
+                  ? t("已确认定妆照", "Confirmed Look")
+                  : zh
+                    ? titleZh
+                    : titleEn
               return (
                 <figure key={id} className="min-w-0">
                   <div className="relative aspect-[4/5] overflow-hidden rounded-lg bg-muted">
@@ -591,7 +637,7 @@ export function V6AvatarPreview() {
                       <Button
                         type="button"
                         variant="ghost"
-                        aria-label={t(`放大查看${titleZh}`, `Inspect ${titleEn}`)}
+                        aria-label={t(`放大查看${title}`, `Inspect ${title}`)}
                         className="size-full rounded-none p-0 focus-visible:ring-inset"
                         onClick={() => setLightbox({ title, fileId: image.fileId })}
                       >

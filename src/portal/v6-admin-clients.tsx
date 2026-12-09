@@ -1054,40 +1054,47 @@ export function V6AdminClientsDirectory() {
                                 )}
                               </div>
 
-                              <div className="grid grid-cols-3 gap-3">
-                                {views.map((view) => (
-                                  <button
-                                    key={view.key}
-                                    type="button"
-                                    disabled={!view.img?.fileId}
-                                    onClick={() => {
-                                      if (view.img?.fileId) {
-                                        setLightbox({
-                                          fileId: view.img.fileId,
-                                          label: `${avatar.displayName || activeClient.name} · ${view.label}`,
-                                        })
-                                      }
-                                    }}
-                                    className="group flex flex-col gap-1.5 text-left disabled:cursor-default"
-                                  >
-                                    <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg border bg-muted">
-                                      {view.img?.fileId ? (
-                                        <ResolvedPortrait
-                                          fileId={view.img.fileId}
-                                          alt={view.label}
-                                          className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                                        />
-                                      ) : (
-                                        <div className="flex size-full items-center justify-center text-xs text-muted-foreground">
-                                          {t("待定稿", "Pending")}
-                                        </div>
-                                      )}
-                                    </div>
-                                    <span className="text-xs font-medium text-muted-foreground">
-                                      {view.label}
-                                    </span>
-                                  </button>
-                                ))}
+                              <div
+                                className={cn(
+                                  "grid gap-3",
+                                  views.filter((v) => v.img?.fileId).length <= 1
+                                    ? "max-w-[160px] grid-cols-1"
+                                    : "grid-cols-3"
+                                )}
+                              >
+                                {views
+                                  .filter((v) => v.img?.fileId)
+                                  .map((view) => (
+                                    <button
+                                      key={view.key}
+                                      type="button"
+                                      disabled={!view.img?.fileId}
+                                      onClick={() => {
+                                        if (view.img?.fileId) {
+                                          setLightbox({
+                                            fileId: view.img.fileId,
+                                            label: `${avatar.displayName || activeClient.name} · ${view.label}`,
+                                          })
+                                        }
+                                      }}
+                                      className="group flex flex-col gap-1.5 text-left disabled:cursor-default"
+                                    >
+                                      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg border bg-muted">
+                                        {view.img?.fileId ? (
+                                          <ResolvedPortrait
+                                            fileId={view.img.fileId}
+                                            alt={view.label}
+                                            className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                          />
+                                        ) : null}
+                                      </div>
+                                      <span className="text-xs font-medium text-muted-foreground">
+                                        {views.filter((v) => v.img?.fileId).length <= 1
+                                          ? t("已选定妆照", "Look Photo")
+                                          : view.label}
+                                      </span>
+                                    </button>
+                                  ))}
                               </div>
 
                               <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
@@ -1122,8 +1129,8 @@ export function V6AdminClientsDirectory() {
                           </EmptyTitle>
                           <EmptyDescription>
                             {t(
-                              "客户完成首次三类候选图确认后，定稿数字人将自动沉淀在此。",
-                              "Once the client confirms their 3-view candidates, their reusable avatar appears here."
+                              "客户完成首次 6 选 1 定妆照确认后，定稿数字人将自动沉淀在此。",
+                              "Once the client confirms their look photo, their reusable avatar appears here."
                             )}
                           </EmptyDescription>
                         </EmptyHeader>

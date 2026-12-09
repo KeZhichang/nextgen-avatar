@@ -92,6 +92,32 @@ const AdminSettingsPage = lazy(() =>
     default: AdminSettingsPage,
   }))
 )
+const LegalDocumentPage = lazy(() =>
+  import("./legal/legal-components").then(({ LegalDocumentPage }) => ({
+    default: LegalDocumentPage,
+  }))
+)
+const DepictedAuthorizationPage = lazy(() =>
+  import("./legal/depicted-authorization-page").then(
+    ({ DepictedAuthorizationPage }) => ({
+      default: DepictedAuthorizationPage,
+    })
+  )
+)
+
+const PUBLIC_LEGAL_SLUGS = [
+  "terms",
+  "privacy",
+  "biometric-privacy",
+  "refund-policy",
+  "consent",
+  "regulated-professions",
+  "acceptable-use",
+  "copyright",
+  "cookies",
+  "website-terms",
+  "accessibility",
+] as const
 
 function resolveIncomingLocale(search: string) {
   const params = new URLSearchParams(search)
@@ -182,7 +208,10 @@ function LocaleLayout() {
   }, [locale])
 
   useEffect(() => {
-    window.scrollTo(0, 0)
+    const isLegalSlug = (PUBLIC_LEGAL_SLUGS as readonly string[]).includes(route)
+    if (!isLegalSlug) {
+      window.scrollTo(0, 0)
+    }
   }, [route])
 
   if (!isLocale(locale)) return <RootRedirect />
@@ -194,6 +223,7 @@ function LocaleLayout() {
     route === "academy" ||
     route === "order-chat" ||
     route === "video-review"
+  const isLegalRoute = (PUBLIC_LEGAL_SLUGS as readonly string[]).includes(route)
 
   return (
     <div className="product-surface min-h-dvh bg-background text-foreground">
@@ -210,7 +240,7 @@ function LocaleLayout() {
           </main>
         }
       >
-        {isTeamConsoleRoute || isClientConsoleRoute ? (
+        {isTeamConsoleRoute || isClientConsoleRoute || isLegalRoute ? (
           <Outlet />
         ) : (
           <div key={route} className="animate-in fade-in duration-150">
@@ -387,6 +417,16 @@ export function PortalApp() {
           <PortalErrorBoundary>
             <Routes>
               <Route index element={<RootRedirect />} />
+              {/* Public English legal document pages (Checklist §1 & §14) */}
+              <Route element={<LegalDocumentPage />}>
+                {PUBLIC_LEGAL_SLUGS.map((slug) => (
+                  <Route key={slug} path={slug} element={null} />
+                ))}
+              </Route>
+              <Route
+                path="authorize/:token"
+                element={<DepictedAuthorizationPage />}
+              />
               {/* Compatibility entry routes for external marketing site links */}
               <Route path="checkout" element={<ExternalCheckoutRedirect />} />
               <Route path="checkout/:plan" element={<ExternalCheckoutRedirect />} />
@@ -399,6 +439,15 @@ export function PortalApp() {
               <Route path="admin/*" element={<ExternalPathRedirect target="admin-orders" />} />
               <Route path=":locale" element={<LocaleLayout />}>
                 <Route index element={<LocaleIndexEntry />} />
+                <Route element={<LegalDocumentPage />}>
+                  {PUBLIC_LEGAL_SLUGS.map((slug) => (
+                    <Route key={`locale-${slug}`} path={slug} element={null} />
+                  ))}
+                </Route>
+                <Route
+                  path="authorize/:token"
+                  element={<DepictedAuthorizationPage />}
+                />
                 <Route path="auth" element={<AuthPage />} />
                 <Route element={<RequireClientAuth />}>
                   <Route path="checkout" element={<CheckoutPage />} />

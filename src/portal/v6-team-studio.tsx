@@ -122,11 +122,6 @@ import {
   uploadProjectFiles,
 } from "./files"
 import { ActionLink, DataPagination, SmoothHeight } from "./layout"
-import {
-  AppMorphIcon,
-  statusMorphSpring,
-  v6PhotoSlotMorphIcons,
-} from "./morph-icons"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
 import {
@@ -140,7 +135,6 @@ import {
   v6SpringTransition,
   type AvatarCandidateImage,
   type AvatarCandidateSet,
-  type CandidateCategory,
   type EntitlementType,
   type ProjectNote,
   type UploadedMediaRef,
@@ -370,16 +364,6 @@ function ResolvedDeliveryPlayer({
     </div>
   )
 }
-
-const TEAM_CATEGORIES: ReadonlyArray<{
-  id: CandidateCategory
-  zh: string
-  en: string
-}> = [
-  { id: "front", zh: "正脸特写", en: "Front Close-Up" },
-  { id: "side", zh: "侧脸视角", en: "Side Profile" },
-  { id: "half", zh: "半身视角", en: "Half-Body" },
-]
 
 const TEAM_QUEUE_STATUSES: Record<
   "team" | "client" | "production" | "approval" | "revision" | "delivered",
@@ -1040,37 +1024,27 @@ function StudioCandidateManager({
   project: VideoProject
   candidateSets: AvatarCandidateSet[]
 }) {
-  const { t, zh } = usePortal()
+  const { t } = usePortal()
   const { studioUpsertCandidateSet, studioPublishCandidates } = useV6Studio()
-  const [activeCat, setActiveCat] = useState<CandidateCategory>("front")
   const [uploading, setUploading] = useState(false)
   const [publishing, setPublishing] = useState(false)
 
-  const latestByCat = useMemo(() => {
-    const map: Partial<Record<CandidateCategory, AvatarCandidateSet>> = {}
-    for (const cat of TEAM_CATEGORIES) {
-      const latest = candidateSets
-        .filter((s) => s.projectId === project.id && s.category === cat.id)
-        .sort((a, b) => b.roundNumber - a.roundNumber)[0]
-      if (latest) map[cat.id] = latest
-    }
-    return map
+  const lookSet = useMemo(() => {
+    const sets = candidateSets
+      .filter((s) => s.projectId === project.id && s.category === "front")
+      .sort((a, b) => b.roundNumber - a.roundNumber)
+    return sets[0]
   }, [candidateSets, project.id])
 
-  const totalUploaded = TEAM_CATEGORIES.reduce(
-    (sum, c) => sum + (latestByCat[c.id]?.images.length ?? 0),
-    0
-  )
-  const allReady18 = TEAM_CATEGORIES.every(
-    (c) => (latestByCat[c.id]?.images.length ?? 0) >= 6
-  )
+  const imgs = lookSet?.images ?? []
+  const totalUploaded = imgs.length
+  const allReady6 = totalUploaded >= 6
 
-  async function handleUploadFiles(cat: CandidateCategory, files: File[]) {
+  async function handleUploadFiles(files: File[]) {
     if (files.length === 0) return
     setUploading(true)
     try {
-      const existing = latestByCat[cat]
-      const currentImages = existing?.images ?? []
+      const currentImages = lookSet?.images ?? []
       const remaining = Math.max(0, 6 - currentImages.length)
       const batch = files.slice(0, remaining || 6)
       const uploaded: AvatarCandidateImage[] = []
@@ -1085,7 +1059,7 @@ function StudioCandidateManager({
         remote.forEach((r, idx) => {
           const slot = currentImages.length + idx + 1
           uploaded.push({
-            id: `cand-${cat}-${Date.now()}-${slot}`,
+            id: `cand-front-${Date.now()}-${slot}`,
             slotIndex: slot,
             fileId: r.fileId,
             fileName: r.name,
@@ -1098,7 +1072,7 @@ function StudioCandidateManager({
           const url = await readFileAsDataUrl(f)
           const slot = currentImages.length + idx + 1
           uploaded.push({
-            id: `cand-${cat}-${Date.now()}-${slot}`,
+            id: `cand-front-${Date.now()}-${slot}`,
             slotIndex: slot,
             fileId: url,
             fileName: f.name,
@@ -1111,14 +1085,14 @@ function StudioCandidateManager({
         remaining > 0 ? [...currentImages, ...uploaded].slice(0, 6) : uploaded.slice(0, 6)
       await studioUpsertCandidateSet({
         projectId: project.id,
-        category: cat,
+        category: "front",
         images: nextImages.map((img, i) => ({ ...img, slotIndex: i + 1 })),
-        roundNumber: existing?.roundNumber ?? 1,
+        roundNumber: lookSet?.roundNumber ?? 1,
       })
       toast.success(
         t(
-          `已保存 ${nextImages.length}/6 张候选图`,
-          `Saved ${nextImages.length}/6 options`
+          `已保存 ${nextImages.length}/6 张定妆照候选图`,
+          `Saved ${nextImages.length}/6 look photos`
         )
       )
     } finally {
@@ -1126,48 +1100,40 @@ function StudioCandidateManager({
     }
   }
 
-  async function handleFillDemoSet(cat: CandidateCategory) {
+  async function handleFillDemoSet() {
     const ts = new Date().toISOString()
-    const existing = latestByCat[cat]
-    const round = existing?.roundNumber ?? 1
+    const round = lookSet?.roundNumber ?? 1
     const demoImages: AvatarCandidateImage[] = Array.from(
       { length: 6 },
       (_, idx) => ({
-        id: `cand-${cat}-r${round}-${idx + 1}`,
+        id: `cand-front-r${round}-${idx + 1}`,
         slotIndex: idx + 1,
-        fileId: `/portal-media/demo-candidates/${cat}-${idx + 1}.jpg`,
-        fileName: `${cat}-option-${idx + 1}.jpg`,
+        fileId: `/portal-media/demo-candidates/front-${idx + 1}.jpg`,
+        fileName: `look-option-${idx + 1}.jpg`,
         uploadedAt: ts,
       })
     )
     await studioUpsertCandidateSet({
       projectId: project.id,
-      category: cat,
+      category: "front",
       images: demoImages,
       roundNumber: round,
     })
     toast.success(
-      t("已载入本组 6 张影棚演示候选图", "Loaded 6 studio preview options")
+      t("已载入 6 张定妆照演示候选图", "Loaded 6 demo look photos")
     )
   }
 
-  async function handleFillAll18Demo() {
-    for (const cat of TEAM_CATEGORIES) {
-      await handleFillDemoSet(cat.id)
-    }
-  }
-
-  async function handleRemoveImage(cat: CandidateCategory, imageId: string) {
-    const existing = latestByCat[cat]
-    if (!existing) return
-    const next = existing.images
+  async function handleRemoveImage(imageId: string) {
+    if (!lookSet) return
+    const next = lookSet.images
       .filter((i) => i.id !== imageId)
       .map((img, i) => ({ ...img, slotIndex: i + 1 }))
     await studioUpsertCandidateSet({
       projectId: project.id,
-      category: cat,
+      category: "front",
       images: next,
-      roundNumber: existing.roundNumber,
+      roundNumber: lookSet.roundNumber,
     })
   }
 
@@ -1178,15 +1144,15 @@ function StudioCandidateManager({
       if (res.ok) {
         toast.success(
           t(
-            "18 张候选图已统一发布给客户，项目状态已推进至「待三类人物确认」。",
-            "All 18 candidates published to client for 3-view selection."
+            "6 张定妆照已发布给客户，项目状态已推进至「确认定妆照（6 选 1）」。",
+            "All 6 look photos published to client for 1-of-6 selection."
           )
         )
       } else {
         toast.error(
           t(
-            "请确保正脸特写、侧脸、半身每组均满 6 张后再发布。",
-            "Upload 6 images in all 3 categories (18 total) before publishing."
+            "请先上传满 6 张定妆照候选图后再发布。",
+            "Upload all 6 look photos before publishing."
           )
         )
       }
@@ -1205,8 +1171,8 @@ function StudioCandidateManager({
           </AlertTitle>
           <AlertDescription className="text-xs">
             {t(
-              "本项目直接复用客户已确认的数字人形象，无需重新上传 18 张候选图。",
-              "This project reuses the client's confirmed avatar. Candidate selection is skipped."
+              "本项目直接复用客户已确认的定妆照形象，无需重新上传 6 张候选图。",
+              "This project reuses the client's confirmed look photo. Candidate selection is skipped."
             )}
           </AlertDescription>
         </Alert>
@@ -1217,31 +1183,31 @@ function StudioCandidateManager({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-0.5">
               <CardTitle className="text-sm">
-                {t("候选图管理 (18 张)", "Candidate Manager (18)")}
+                {t("定妆照候选管理 (6 张)", "Look Photo Candidates (6)")}
               </CardTitle>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge
-                variant={allReady18 ? "default" : "secondary"}
+                variant={allReady6 ? "default" : "secondary"}
                 className="font-mono text-xs tabular-nums"
               >
-                {totalUploaded} / 18
+                {totalUploaded} / 6
               </Badge>
-              {demoExperienceEnabled && !allReady18 && (
+              {demoExperienceEnabled && !allReady6 && (
                 <Button
                   type="button"
                   size="xs"
                   variant="outline"
-                  onClick={() => void handleFillAll18Demo()}
+                  onClick={() => void handleFillDemoSet()}
                 >
                   <ImagePlus data-icon="inline-start" aria-hidden="true" />
-                  {t("一键填充 18 张演示图", "Fill 18 Demo Portraits")}
+                  {t("一键填充 6 张演示图", "Fill 6 Demo Looks")}
                 </Button>
               )}
               <Button
                 type="button"
                 size="sm"
-                disabled={!allReady18 || publishing}
+                disabled={!allReady6 || publishing}
                 onClick={() => void handlePublishAll()}
               >
                 {publishing ? (
@@ -1249,171 +1215,105 @@ function StudioCandidateManager({
                 ) : (
                   <Send data-icon="inline-start" aria-hidden="true" />
                 )}
-                {t("发布 18 张给客户确认", "Publish 18 to Client")}
+                {t("发布 6 张给客户确认", "Publish 6 to Client")}
               </Button>
             </div>
           </div>
         </CardHeader>
 
         <CardContent className="flex flex-col gap-4 pt-4">
-          <Tabs
-            value={activeCat}
-            onValueChange={(v) => setActiveCat(v as CandidateCategory)}
+          {lookSet?.replacementRequested && (
+            <Alert className="border-amber-300 bg-amber-50/70">
+              <RefreshCw aria-hidden="true" />
+              <AlertTitle>
+                {t("客户申请重新提供定妆照", "Client requested new look photos")}
+              </AlertTitle>
+              <AlertDescription className="text-xs">
+                {lookSet.replacementNote ||
+                  t("请替换候选图后重新发布。", "Replace the set and republish.")}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          <FileUpload
+            multiple
+            accept="image/jpeg,image/png,image/webp"
+            disabled={uploading}
+            onAccept={(files) => void handleUploadFiles(files)}
           >
-            <TabsList className="w-full">
-              {TEAM_CATEGORIES.map((cat) => {
-                const set = latestByCat[cat.id]
-                const count = set?.images.length ?? 0
-                const done = count >= 6
+            <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2">
+              <span className="text-xs text-muted-foreground">
+                {uploading
+                  ? t("正在上传候选图…", "Uploading candidates…")
+                  : t(
+                      `拖入或批量选择定妆照候选图（还缺 ${Math.max(0, 6 - imgs.length)} 张）`,
+                      `Drop or browse look photos (${Math.max(0, 6 - imgs.length)} needed)`
+                    )}
+              </span>
+              <FileUploadTrigger asChild>
+                <Button type="button" size="xs" variant="outline">
+                  <Upload data-icon="inline-start" aria-hidden="true" />
+                  {t("上传图片", "Upload")}
+                </Button>
+              </FileUploadTrigger>
+            </FileUploadDropzone>
+          </FileUpload>
+
+          {imgs.length > 0 ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {imgs.map((img, idx) => {
+                const clientPicked = lookSet?.selectedImageId === img.id
                 return (
-                  <TabsTrigger
-                    key={cat.id}
-                    value={cat.id}
-                    className="flex-1 gap-1.5 text-xs"
+                  <div
+                    key={img.id}
+                    className={cn(
+                      "relative flex flex-col overflow-hidden rounded-xl border bg-card p-1.5",
+                      clientPicked
+                        ? "border-emerald-500 ring-1 ring-emerald-500/30"
+                        : "border-border"
+                    )}
                   >
-                    <AppMorphIcon
-                      icon={
-                        done
-                          ? v6PhotoSlotMorphIcons.active
-                          : v6PhotoSlotMorphIcons.idle
-                      }
-                      spring={statusMorphSpring}
-                      size={13}
-                      className={cn(
-                        "size-3.5",
-                        done ? "text-emerald-600" : "text-muted-foreground"
+                    <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg bg-muted/40">
+                      <ResolvedThumb
+                        fileId={img.fileId}
+                        alt={img.fileName}
+                        className="size-full object-cover object-top"
+                      />
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="secondary"
+                        aria-label={t("移除候选图", "Remove image")}
+                        className="absolute top-1.5 right-1.5 bg-card/90 shadow-xs"
+                        onClick={() => void handleRemoveImage(img.id)}
+                      >
+                        <Trash2 aria-hidden="true" />
+                      </Button>
+                      {clientPicked && (
+                        <Badge className="absolute bottom-1.5 left-1.5 gap-1 bg-emerald-600 text-white">
+                          <Check className="size-3" aria-hidden="true" />
+                          {lookSet?.confirmedAt
+                            ? t("客户已锁定", "Confirmed")
+                            : t("客户已选", "Selected")}
+                        </Badge>
                       )}
-                    />
-                    <span>{zh ? cat.zh : cat.en}</span>
-                    <span className="font-mono text-[0.6875rem] text-muted-foreground">
-                      {count}/6
-                    </span>
-                  </TabsTrigger>
+                    </div>
+                    <div className="flex items-center justify-between px-1 pt-1.5 text-[0.6875rem] text-muted-foreground">
+                      <span className="font-mono">#{idx + 1}</span>
+                      <span className="truncate">{img.fileName}</span>
+                    </div>
+                  </div>
                 )
               })}
-            </TabsList>
-
-            {TEAM_CATEGORIES.map((cat) => {
-              const set = latestByCat[cat.id]
-              const imgs = set?.images ?? []
-              return (
-                <TabsContent key={cat.id} value={cat.id} className="mt-4 flex flex-col gap-4">
-                  {set?.replacementRequested && (
-                    <Alert className="border-amber-300 bg-amber-50/70">
-                      <RefreshCw aria-hidden="true" />
-                      <AlertTitle>
-                        {t("客户申请重新提供本组候选图", "Client requested new options")}
-                      </AlertTitle>
-                      <AlertDescription className="text-xs">
-                        {set.replacementNote ||
-                          t("请替换本组候选图后重新发布。", "Replace this set and republish.")}
-                      </AlertDescription>
-                    </Alert>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <FileUpload
-                      multiple
-                      accept="image/jpeg,image/png,image/webp"
-                      disabled={uploading}
-                      onAccept={(files) => void handleUploadFiles(cat.id, files)}
-                      className="flex-1"
-                    >
-                      <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2">
-                        <span className="text-xs text-muted-foreground">
-                          {uploading
-                            ? t("正在上传候选图…", "Uploading candidates…")
-                            : t(
-                                `拖入或批量选择「${cat.zh}」候选图（还缺 ${Math.max(0, 6 - imgs.length)} 张）`,
-                                `Drop or browse ${cat.en} images (${Math.max(0, 6 - imgs.length)} needed)`
-                              )}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          {demoExperienceEnabled && imgs.length < 6 && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                void handleFillDemoSet(cat.id)
-                              }}
-                            >
-                              {t("填满 6 张演示图", "Fill 6 demo")}
-                            </Button>
-                          )}
-                          <FileUploadTrigger asChild>
-                            <Button type="button" size="xs" variant="outline">
-                              <Upload data-icon="inline-start" aria-hidden="true" />
-                              {t("上传图片", "Upload")}
-                            </Button>
-                          </FileUploadTrigger>
-                        </div>
-                      </FileUploadDropzone>
-                    </FileUpload>
-                  </div>
-
-                  {imgs.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                      {imgs.map((img, idx) => {
-                        const clientPicked = set?.selectedImageId === img.id
-                        return (
-                          <div
-                            key={img.id}
-                            className={cn(
-                              "relative flex flex-col overflow-hidden rounded-xl border bg-card p-1.5",
-                              clientPicked
-                                ? "border-emerald-500 ring-1 ring-emerald-500/30"
-                                : "border-border"
-                            )}
-                          >
-                            <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg bg-muted/40">
-                              <ResolvedThumb
-                                fileId={img.fileId}
-                                alt={img.fileName}
-                                className="size-full object-cover object-top"
-                              />
-                              <Button
-                                type="button"
-                                size="icon-xs"
-                                variant="secondary"
-                                aria-label={t("移除候选图", "Remove image")}
-                                className="absolute top-1.5 right-1.5 bg-card/90 shadow-xs"
-                                onClick={() =>
-                                  void handleRemoveImage(cat.id, img.id)
-                                }
-                              >
-                                <Trash2 aria-hidden="true" />
-                              </Button>
-                              {clientPicked && (
-                                <Badge className="absolute bottom-1.5 left-1.5 gap-1 bg-emerald-600 text-white">
-                                  <Check className="size-3" aria-hidden="true" />
-                                  {set?.confirmedAt
-                                    ? t("客户已锁定", "Confirmed")
-                                    : t("客户已选", "Selected")}
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="flex items-center justify-between px-1 pt-1.5 text-[0.6875rem] text-muted-foreground">
-                              <span className="font-mono">#{idx + 1}</span>
-                              <span className="truncate">{img.fileName}</span>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-dashed bg-muted/15 py-8 text-center text-xs text-muted-foreground">
-                      {t(
-                        "本组尚未上传候选图，请拖拽上传 6 张同人物一致的人像。",
-                        "No options uploaded yet. Upload 6 cohesive images."
-                      )}
-                    </div>
-                  )}
-                </TabsContent>
-              )
-            })}
-          </Tabs>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed bg-muted/15 py-8 text-center text-xs text-muted-foreground">
+              {t(
+                "尚未上传定妆照候选图，请上传 6 张完整定妆照供客户 6 选 1。",
+                "No look photos uploaded yet. Upload 6 photos for client selection."
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
@@ -1526,15 +1426,14 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
     return latest?.approvalStatus === "rejected" ? latest : undefined
   }, [pendingDelivery, project.deliveries])
 
-  // Production gate checks (V6 Section 6 & 10)
+  // Production gate checks (6-pick-1 look photo confirmation)
   const identityConfirmed = useMemo(() => {
     if (project.usesExistingAvatar) return true
-    return TEAM_CATEGORIES.every((cat) => {
-      const latest = candidateSets
-        .filter((s) => s.projectId === project.id && s.category === cat.id)
-        .sort((a, b) => b.roundNumber - a.roundNumber)[0]
-      return Boolean(latest?.confirmedAt && latest?.selectedImageId)
-    })
+    return candidateSets.some(
+      (s) =>
+        s.projectId === project.id &&
+        Boolean(s.confirmedAt && s.selectedImageId)
+    )
   }, [candidateSets, project.id, project.usesExistingAvatar])
 
   const hasOpenMissingInfo = projectActions.some(
@@ -2434,8 +2333,8 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                     />
                     <span>
                       {identityConfirmed
-                        ? t("数字人 3 视角已确认", "3-view avatar confirmed")
-                        : t("等待客户确认 3 视角", "Awaiting 3-view identity")}
+                        ? t("定妆照已确认", "Look photo confirmed")
+                        : t("等待客户确认定妆照", "Awaiting look photo")}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">

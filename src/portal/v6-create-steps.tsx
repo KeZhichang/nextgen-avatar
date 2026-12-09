@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router"
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react"
 import { startOfToday } from "date-fns"
@@ -9,7 +9,6 @@ import {
   Calendar as CalendarIcon,
   Camera,
   CheckCircle2,
-  ChevronDown,
   Compass,
   Copy,
   Download,
@@ -60,8 +59,15 @@ import { Checkbox } from "@/components/ui/checkbox"
 import {
   Collapsible,
   CollapsibleContent,
-  CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   Field,
   FieldContent,
@@ -69,8 +75,6 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSet,
 } from "@/components/ui/field"
 import {
   FileUpload,
@@ -83,6 +87,7 @@ import {
   FileUploadList,
   FileUploadTrigger,
 } from "@/components/ui/file-upload"
+import { Input } from "@/components/ui/input"
 import {
   InputGroup,
   InputGroupAddon,
@@ -136,6 +141,19 @@ import { getSupabaseClient } from "@/lib/supabase"
 import { useDemo, usePortal } from "./demo"
 import { downloadFile, resolveFileSource, uploadProjectFiles, type UploadedFileRecord } from "./files"
 import { SmoothHeight } from "./layout"
+import {
+  createAuthorizationLink,
+  getAuthorizationLinkByToken,
+  type DepictedAuthorizationLink,
+} from "./legal/legal-acceptance-store"
+import {
+  LegalCheckboxRow,
+  LegalDocLink,
+} from "./legal/legal-components"
+import {
+  REGULATED_PROFESSIONS_ACK_TEXT,
+  SCHEDULE_1_PART_E_SHOWCASE_TEXT,
+} from "./legal/legal-registry"
 import {
   AppMorphIcon,
   checkoutPlanMorphIcons,
@@ -192,11 +210,31 @@ const AUTH_VIDEO_MAX_BYTES = 100 * 1024 * 1024
 const AUTH_VIDEO_MAX_SECONDS = 45
 
 export type WizardConsentState = {
-  likenessVoice: boolean
-  digitalAvatar: boolean
-  serviceTerms: boolean
+  depictedMode: "self" | "someone_else"
+  otherPersonName: string
+  otherPersonEmail: string
+  authLinkToken?: string
+  acceptSchedule1: boolean
+  typedSignature: string
+  confirmSubmission: boolean
   futureReuse: boolean
   publicShowcase: boolean
+}
+
+export function createDefaultWizardConsentState(
+  defaultName = ""
+): WizardConsentState {
+  return {
+    depictedMode: "self",
+    otherPersonName: "",
+    otherPersonEmail: "",
+    authLinkToken: undefined,
+    acceptSchedule1: false,
+    typedSignature: defaultName,
+    confirmSubmission: false,
+    futureReuse: false,
+    publicShowcase: false,
+  }
 }
 
 function readAsDataUrl(file: File): Promise<string> {
@@ -370,9 +408,10 @@ function ResolvedCompactVoiceBar({ voice }: { voice: UploadedMediaRef }) {
   )
 }
 
-function AuthorizationVideoSection({
+export function AuthorizationVideoSection({
   projectId,
   legalName,
+  clientName,
   authorizationVideo,
   onChange,
   onUploadActivity,
@@ -380,6 +419,7 @@ function AuthorizationVideoSection({
 }: {
   projectId: string
   legalName: string
+  clientName?: string
   authorizationVideo?: UploadedMediaRef | null
   onChange: (next: UploadedMediaRef | null) => void
   onUploadActivity?: (change: number) => void
@@ -388,6 +428,7 @@ function AuthorizationVideoSection({
   const { t } = usePortal()
   const { authUser } = useDemo()
   const [inputMode, setInputMode] = useState<"record" | "upload">("record")
+  const [recordModalOpen, setRecordModalOpen] = useState(false)
   const [recording, setRecording] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [cameraError, setCameraError] = useState<string | null>(null)
@@ -406,14 +447,23 @@ function AuthorizationVideoSection({
   const chunksRef = useRef<Blob[]>([])
   const timerRef = useRef<number | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const discardOnStopRef = useRef(false)
   const localObjectUrlRef = useRef<{ fileId: string; url: string } | null>(null)
 
+  const attachLiveVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    liveVideoRef.current = el
+    if (el && streamRef.current) {
+      el.srcObject = streamRef.current
+      void el.play().catch(() => undefined)
+    }
+  }, [])
+
   useEffect(() => {
-    if (!recording || !liveVideoRef.current || !streamRef.current) return
+    if (!recording || !recordModalOpen || !liveVideoRef.current || !streamRef.current) return
     const el = liveVideoRef.current
     el.srcObject = streamRef.current
     void el.play().catch(() => undefined)
-  }, [recording])
+  }, [recording, recordModalOpen])
 
   useEffect(() => {
     return () => {
@@ -515,7 +565,8 @@ function AuthorizationVideoSection({
     }
   }
 
-  function stopRecording() {
+  function stopRecording(discard = false) {
+    discardOnStopRef.current = discard
     if (timerRef.current) {
       window.clearInterval(timerRef.current)
       timerRef.current = null
@@ -525,12 +576,17 @@ function AuthorizationVideoSection({
       mediaRecorderRef.current.state !== "inactive"
     ) {
       mediaRecorderRef.current.stop()
+    } else {
+      streamRef.current?.getTracks().forEach((tr) => tr.stop())
+      streamRef.current = null
     }
     setRecording(false)
+    setRecordModalOpen(false)
   }
 
   async function startRecording() {
     setCameraError(null)
+    discardOnStopRef.current = false
     if (
       typeof navigator === "undefined" ||
       !navigator.mediaDevices?.getUserMedia ||
@@ -550,7 +606,7 @@ function AuthorizationVideoSection({
         video: {
           facingMode: "user",
           width: { ideal: 1280 },
-          height: { ideal: 720 },
+          height: { ideal: 960 },
         },
         audio: {
           echoCancellation: true,
@@ -577,8 +633,13 @@ function AuthorizationVideoSection({
       }
       recorder.onstop = () => {
         stream.getTracks().forEach((tr) => tr.stop())
+        streamRef.current = null
         if (liveVideoRef.current) {
           liveVideoRef.current.srcObject = null
+        }
+        if (discardOnStopRef.current) {
+          chunksRef.current = []
+          return
         }
         const mimeType = recorder.mimeType || preferredMime || "video/webm"
         const blob = new Blob(chunksRef.current, { type: mimeType })
@@ -592,17 +653,19 @@ function AuthorizationVideoSection({
 
       recorder.start(250)
       setRecording(true)
+      setRecordModalOpen(true)
       setElapsedSec(0)
       timerRef.current = window.setInterval(() => {
         const secs = (Date.now() - startedAt) / 1000
         if (secs >= AUTH_VIDEO_MAX_SECONDS) {
           setElapsedSec(AUTH_VIDEO_MAX_SECONDS)
-          stopRecording()
+          stopRecording(false)
         } else {
           setElapsedSec(secs)
         }
       }, 100)
     } catch {
+      setRecordModalOpen(false)
       setCameraError(
         t(
           "无法开启摄像头或麦克风，请检查浏览器权限，或改用「上传视频」。",
@@ -637,7 +700,8 @@ function AuthorizationVideoSection({
           : null
 
   const displayLegalName = legalName.trim() || "[your full legal name]"
-  const statementText = buildVideoAuthorizationStatement(legalName)
+  const displayClientName = clientName?.trim()
+  const statementText = buildVideoAuthorizationStatement(legalName, clientName)
 
   return (
     <Card
@@ -679,9 +743,24 @@ function AuthorizationVideoSection({
             <span className="font-semibold underline decoration-primary/45 underline-offset-4">
               {displayLegalName}
             </span>
-            . I am the person whose likeness and voice will be used. I authorize
-            2301 Pictures, Inc. to create and use an AI avatar and AI voice of me
-            for the videos requested by me.&rdquo;
+            . I am the person whose likeness and voice will be used.{" "}
+            {displayClientName ? (
+              <>
+                The purchasing client is{" "}
+                <span className="font-semibold underline decoration-primary/45 underline-offset-4">
+                  {displayClientName}
+                </span>
+                . I authorize 2301 Pictures, Inc. to create and use an AI avatar
+                and AI voice of me for the videos requested by{" "}
+                <span className="font-semibold underline decoration-primary/45 underline-offset-4">
+                  {displayClientName}
+                </span>
+                .
+              </>
+            ) : (
+              "I authorize 2301 Pictures, Inc. to create and use an AI avatar and AI voice of me for the videos requested by me."
+            )}
+            &rdquo;
           </p>
           <span className="sr-only">{statementText}</span>
         </div>
@@ -709,76 +788,131 @@ function AuthorizationVideoSection({
           </TabsList>
 
           <TabsContent value="record" className="pt-3">
-            <div className="flex flex-col gap-3">
-              <AnimatePresence initial={false}>
-                {recording && (
-                  <motion.div
-                    key="auth-camera-live"
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={v6SpringTransition}
-                    className="overflow-hidden"
-                  >
-                    <div className="relative aspect-video max-h-[260px] w-full overflow-hidden rounded-xl bg-brand-navy">
-                      <video
-                        ref={liveVideoRef}
-                        muted
-                        autoPlay
-                        playsInline
-                        className="size-full -scale-x-100 object-cover"
-                      />
-                      <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-2 rounded-full bg-brand-navy/85 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-xs">
-                        <span className="size-2 animate-pulse rounded-full bg-red-500" />
-                        <span>{t("录制中", "Recording")}</span>
-                        <span className="font-mono tabular-nums">
-                          {Math.floor(elapsedSec)}s / {AUTH_VIDEO_MAX_SECONDS}s
-                        </span>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Video className="size-4 shrink-0 text-foreground/70" aria-hidden="true" />
+                <span>
+                  {authorizationVideo
+                    ? t("可打开全脸取景窗口重录并替换", "Open the full-frame recorder to re-record")
+                    : t("将打开全脸取景弹窗并提示朗读声明", "Opens full-frame camera dialog with statement prompt")}
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={uploading}
+                onClick={() => void startRecording()}
+              >
+                <AppMorphIcon
+                  icon={
+                    recording
+                      ? v6VideoRecordMorphIcons.active
+                      : v6VideoRecordMorphIcons.idle
+                  }
+                  spring={navMorphSpring}
+                  size={14}
+                  className="size-3.5"
+                />
+                {authorizationVideo
+                  ? t("重新录制", "Re-record")
+                  : t("开始录制授权视频", "Record Statement")}
+              </Button>
+            </div>
+          </TabsContent>
 
-              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3">
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Video className="size-4 shrink-0 text-foreground/70" aria-hidden="true" />
-                  <span>
-                    {recording
-                      ? t("读完后点击「停止并保存」", "Click Stop & Save when finished")
-                      : authorizationVideo
-                        ? t("可随时重录并替换当前授权视频", "Re-record anytime to replace this clip")
-                        : t("点击右侧按钮开启摄像头并朗读声明", "Start camera and read the statement aloud")}
+          <Dialog
+            open={recordModalOpen}
+            onOpenChange={(open) => {
+              if (!open && recording) {
+                stopRecording(true)
+              } else {
+                setRecordModalOpen(open)
+              }
+            }}
+          >
+            <DialogContent className="sm:max-w-2xl">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-base">
+                  <Camera className="size-4" aria-hidden="true" />
+                  {t("录制身份与声音授权视频", "Record Authorization Video")}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  {t(
+                    "请保持完整面部位于画面中，对着镜头清晰朗读下方声明。",
+                    "Keep your full face visible in frame and read the statement clearly."
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-lg border border-border/80 bg-muted/35 px-3.5 py-2.5">
+                <p className="text-sm leading-relaxed text-foreground">
+                  &ldquo;My name is{" "}
+                  <span className="font-semibold underline decoration-primary/45 underline-offset-4">
+                    {displayLegalName}
+                  </span>
+                  . I am the person whose likeness and voice will be used.{" "}
+                  {displayClientName ? (
+                    <>
+                      The purchasing client is{" "}
+                      <span className="font-semibold underline decoration-primary/45 underline-offset-4">
+                        {displayClientName}
+                      </span>
+                      . I authorize 2301 Pictures, Inc. to create and use an AI
+                      avatar and AI voice of me for the videos requested by{" "}
+                      <span className="font-semibold underline decoration-primary/45 underline-offset-4">
+                        {displayClientName}
+                      </span>
+                      .
+                    </>
+                  ) : (
+                    "I authorize 2301 Pictures, Inc. to create and use an AI avatar and AI voice of me for the videos requested by me."
+                  )}
+                  &rdquo;
+                </p>
+              </div>
+
+              <div className="relative aspect-[4/3] max-h-[54dvh] w-full overflow-hidden rounded-xl bg-brand-navy">
+                <video
+                  ref={attachLiveVideoRef}
+                  muted
+                  autoPlay
+                  playsInline
+                  className="size-full -scale-x-100 object-contain"
+                />
+                <div className="absolute top-3 left-3 inline-flex items-center gap-2 rounded-full bg-brand-navy/85 px-3 py-1 text-xs font-medium text-white backdrop-blur-xs">
+                  <span className="size-2 animate-pulse rounded-full bg-red-500" />
+                  <span>{t("录制中", "Recording")}</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.floor(elapsedSec)}s / {AUTH_VIDEO_MAX_SECONDS}s
                   </span>
                 </div>
+              </div>
+
+              <DialogFooter className="gap-2 sm:justify-between">
                 <Button
                   type="button"
-                  size="sm"
-                  variant={recording ? "destructive" : "default"}
-                  disabled={uploading}
-                  onClick={() =>
-                    recording ? stopRecording() : void startRecording()
-                  }
+                  variant="outline"
+                  onClick={() => stopRecording(true)}
+                >
+                  {t("取消", "Cancel")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => stopRecording(false)}
                 >
                   <AppMorphIcon
-                    icon={
-                      recording
-                        ? v6VideoRecordMorphIcons.active
-                        : v6VideoRecordMorphIcons.idle
-                    }
+                    icon={v6VideoRecordMorphIcons.active}
                     spring={navMorphSpring}
                     size={14}
                     className="size-3.5"
                   />
-                  {recording
-                    ? t("停止并保存", "Stop & Save")
-                    : authorizationVideo
-                      ? t("重新录制", "Re-record")
-                      : t("开始录制授权视频", "Record Statement")}
+                  {t("停止并保存", "Stop & Save")}
                 </Button>
-              </div>
-            </div>
-          </TabsContent>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <TabsContent value="upload" className="pt-3">
             <FileUpload
@@ -929,6 +1063,10 @@ export function StepAboutYou({
   authorizationVideo,
   onAuthorizationVideoChange,
   showAuthorizationSection = false,
+  consents,
+  onConsentsChange,
+  clientName = "",
+  clientEmail = "",
   onUploadActivity,
 }: {
   projectId: string
@@ -942,9 +1080,20 @@ export function StepAboutYou({
   authorizationVideo?: UploadedMediaRef | null
   onAuthorizationVideoChange?: (next: UploadedMediaRef | null) => void
   showAuthorizationSection?: boolean
+  consents?: WizardConsentState
+  onConsentsChange?: (next: WizardConsentState) => void
+  clientName?: string
+  clientEmail?: string
   onUploadActivity?: (change: number) => void
 }) {
   const { t, zh } = usePortal()
+  const [linkTick, setLinkTick] = useState(0)
+  const activeAuthLink: DepictedAuthorizationLink | undefined = useMemo(() => {
+    void linkTick
+    return consents?.authLinkToken
+      ? getAuthorizationLinkByToken(consents.authLinkToken)
+      : undefined
+  }, [consents?.authLinkToken, linkTick])
   const hasAboutContent = Boolean(
     about.fullName.trim() ||
       about.industry ||
@@ -961,8 +1110,8 @@ export function StepAboutYou({
         return img ? { fileId: img.fileId, alt: img.fileName || cat } : null
       })
       .filter((item): item is { fileId: string; alt: string } => Boolean(item))
-    if (confirmedList.length > 0) return confirmedList
-    return activeAvatar.sourcePhotos.slice(0, 3).map((p, idx) => ({
+    if (confirmedList.length > 0) return [confirmedList[0]]
+    return activeAvatar.sourcePhotos.slice(0, 1).map((p, idx) => ({
       fileId: p.fileId,
       alt: p.name || `photo-${idx + 1}`,
     }))
@@ -1004,7 +1153,7 @@ export function StepAboutYou({
               orientation="horizontal"
               className="items-center justify-between gap-3"
             >
-              <FieldContent className="gap-0.5">
+              <FieldContent className="min-w-0 gap-0.5">
                 <FieldLabel htmlFor="v6-reuse-avatar-switch">
                   {t(
                     "复用当前数字人形象与声音",
@@ -1214,16 +1363,302 @@ export function StepAboutYou({
         </CardContent>
       </Card>
 
-      {showAuthorizationSection && onAuthorizationVideoChange && (
-        <AuthorizationVideoSection
-          projectId={projectId}
-          legalName={about.fullName}
-          authorizationVideo={authorizationVideo}
-          onChange={onAuthorizationVideoChange}
-          onUploadActivity={onUploadActivity}
-          error={errors.authorizationVideo}
-        />
-      )}
+      {showAuthorizationSection &&
+        onAuthorizationVideoChange &&
+        consents &&
+        onConsentsChange && (
+          <div className="flex flex-col gap-4">
+            <Card>
+              <CardHeader className="border-b">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                      <UserCheck className="size-4" aria-hidden="true" />
+                      {t("出镜人授权", "Depicted Person Authorization")}
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      {t(
+                        "需由出镜人本人签署并录制授权视频后才可上传素材。",
+                        "Must be signed and video-confirmed by the Depicted Person before uploads unlock."
+                      )}
+                    </CardDescription>
+                  </div>
+                  <ToggleGroup
+                    type="single"
+                    size="sm"
+                    variant="outline"
+                    value={consents.depictedMode}
+                    onValueChange={(v) => {
+                      if (v === "self" || v === "someone_else") {
+                        onConsentsChange({ ...consents, depictedMode: v })
+                      }
+                    }}
+                  >
+                    <ToggleGroupItem value="self">
+                      {t("本人出镜", "Me")}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="someone_else">
+                      {t("他人出镜", "Someone else")}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3.5 pt-4">
+                {consents.depictedMode === "someone_else" ? (
+                  <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3.5">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {t(
+                        "他人出镜不可由您代签。输入对方姓名和邮箱生成专属授权链接：",
+                        "You cannot sign for someone else. Send them an individual Authorization Link:"
+                      )}
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel htmlFor="v6-other-depicted-name" className="text-xs">
+                          {t("出镜人法定姓名", "Depicted Person's Full Name")} *
+                        </FieldLabel>
+                        <Input
+                          id="v6-other-depicted-name"
+                          value={consents.otherPersonName}
+                          onChange={(e) =>
+                            onConsentsChange({
+                              ...consents,
+                              otherPersonName: e.target.value,
+                            })
+                          }
+                          placeholder="e.g. Jordan Lee"
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="v6-other-depicted-email" className="text-xs">
+                          {t("出镜人邮箱", "Depicted Person's Email")} *
+                        </FieldLabel>
+                        <Input
+                          id="v6-other-depicted-email"
+                          type="email"
+                          value={consents.otherPersonEmail}
+                          onChange={(e) =>
+                            onConsentsChange({
+                              ...consents,
+                              otherPersonEmail: e.target.value,
+                            })
+                          }
+                          placeholder="jordan@company.com"
+                        />
+                      </Field>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          if (
+                            !consents.otherPersonName.trim() ||
+                            !consents.otherPersonEmail.trim()
+                          ) {
+                            toast.error(
+                              t(
+                                "请填写出镜人姓名和邮箱。",
+                                "Enter the depicted person's name and email."
+                              )
+                            )
+                            return
+                          }
+                          const issued = createAuthorizationLink({
+                            orderOrProjectRef: projectId,
+                            clientName: clientName || about.fullName || "Client",
+                            clientEmail: clientEmail || "",
+                            depictedName: consents.otherPersonName,
+                            depictedEmail: consents.otherPersonEmail,
+                          })
+                          onConsentsChange({
+                            ...consents,
+                            authLinkToken: issued.token,
+                          })
+                          setLinkTick((n) => n + 1)
+                          toast.success(
+                            t(
+                              "已生成出镜人专属授权链接，请发送给对方本人签署并录制视频。",
+                              "Authorization Link issued. Send this link to the depicted person."
+                            )
+                          )
+                        }}
+                      >
+                        <Mail data-icon="inline-start" aria-hidden="true" />
+                        {activeAuthLink
+                          ? t("重新生成授权链接", "Re-issue Authorization Link")
+                          : t("生成并发送授权链接", "Send Authorization Link")}
+                      </Button>
+                      {activeAuthLink && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setLinkTick((n) => n + 1)}
+                        >
+                          <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                          {t("刷新签署状态", "Refresh status")}
+                        </Button>
+                      )}
+                    </div>
+
+                    {activeAuthLink && (
+                      <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium text-foreground">
+                            {activeAuthLink.depictedName} ({activeAuthLink.depictedEmail})
+                          </span>
+                          <Badge
+                            variant={
+                              activeAuthLink.status === "video_recorded" ||
+                              activeAuthLink.status === "under_review" ||
+                              activeAuthLink.status === "active"
+                                ? "default"
+                                : "secondary"
+                            }
+                            className="font-mono text-[0.6875rem]"
+                          >
+                            {activeAuthLink.status === "sent"
+                              ? t("已发送", "Sent")
+                              : activeAuthLink.status === "signed"
+                                ? t("已签署", "Signed")
+                                : activeAuthLink.status === "video_recorded"
+                                  ? t("已录视频", "Video recorded")
+                                  : activeAuthLink.status === "under_review"
+                                    ? t("审核中", "Under review")
+                                    : t("已激活", "Active")}
+                          </Badge>
+                        </div>
+                        <p className="truncate font-mono text-[0.6875rem] text-muted-foreground">
+                          {`${window.location.origin}/authorize/${activeAuthLink.token}`}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(
+                                `${window.location.origin}/authorize/${activeAuthLink.token}`
+                              )
+                              toast.success(t("已复制链接", "Link copied"))
+                            }}
+                          >
+                            <Copy data-icon="inline-start" aria-hidden="true" />
+                            {t("复制链接", "Copy link")}
+                          </Button>
+                          <Button asChild size="xs" variant="outline">
+                            <Link
+                              to={`/${zh ? "zh" : "en"}/authorize/${activeAuthLink.token}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {t("打开授权页面", "Open Authorization Link")}
+                            </Link>
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    {errors.authorizationVideo && (
+                      <FieldError>{errors.authorizationVideo}</FieldError>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    <LegalCheckboxRow
+                      id="v6-sch1-unified"
+                      checked={consents.acceptSchedule1}
+                      invalid={Boolean(errors.schedule1Authorization)}
+                      onCheckedChange={(v) =>
+                        onConsentsChange({
+                          ...consents,
+                          acceptSchedule1: v,
+                        })
+                      }
+                      className={cn(
+                        "rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5",
+                        errors.schedule1Authorization &&
+                          "border-destructive/60"
+                      )}
+                    >
+                      {zh ? (
+                        <>
+                          本人作为出镜人，同意{" "}
+                          <LegalDocLink to="/terms#schedule-1">
+                            《肖像、声音与生物识别授权》
+                          </LegalDocLink>{" "}
+                          与{" "}
+                          <LegalDocLink to="/biometric-privacy">
+                            《生物识别隐私告知》
+                          </LegalDocLink>
+                          。
+                        </>
+                      ) : (
+                        <>
+                          I agree to the{" "}
+                          <LegalDocLink to="/terms#schedule-1">
+                            Likeness &amp; Biometric Authorization
+                          </LegalDocLink>{" "}
+                          and{" "}
+                          <LegalDocLink to="/biometric-privacy">
+                            Biometric Privacy Notice
+                          </LegalDocLink>
+                          .
+                        </>
+                      )}
+                    </LegalCheckboxRow>
+
+                    <Field
+                      data-invalid={
+                        Boolean(errors.typedSignature) || undefined
+                      }
+                    >
+                      <FieldLabel htmlFor="v6-auth-signature" className="text-xs">
+                        {t(
+                          "电子签名（请输入您的法定全名）*",
+                          "Electronic signature (type your full legal name) *"
+                        )}
+                      </FieldLabel>
+                      <Input
+                        id="v6-auth-signature"
+                        value={consents.typedSignature}
+                        aria-invalid={Boolean(errors.typedSignature)}
+                        onChange={(e) =>
+                          onConsentsChange({
+                            ...consents,
+                            typedSignature: e.target.value,
+                          })
+                        }
+                        placeholder={
+                          about.fullName ||
+                          t("输入法定全名", "Type your full legal name")
+                        }
+                      />
+                      {errors.typedSignature && (
+                        <FieldError>{errors.typedSignature}</FieldError>
+                      )}
+                    </Field>
+
+                    {errors.schedule1Authorization && (
+                      <FieldError>{errors.schedule1Authorization}</FieldError>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {consents.depictedMode === "self" && (
+              <AuthorizationVideoSection
+                projectId={projectId}
+                legalName={consents.typedSignature || about.fullName}
+                authorizationVideo={authorizationVideo}
+                onChange={onAuthorizationVideoChange}
+                onUploadActivity={onUploadActivity}
+                error={errors.authorizationVideo}
+              />
+            )}
+          </div>
+        )}
     </div>
   )
 }
@@ -2255,6 +2690,22 @@ export function StepAppearance({
         </div>
       </div>
 
+      <p className="text-xs text-muted-foreground">
+        {zh ? (
+          <>
+            照片仅用于创建数字人，详见{" "}
+            <LegalDocLink to="/biometric-privacy">《生物识别告知》</LegalDocLink> ·{" "}
+            <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink>。
+          </>
+        ) : (
+          <>
+            Photos are used only for your avatar ({" "}
+            <LegalDocLink to="/biometric-privacy">Biometric Notice</LegalDocLink> ·{" "}
+            <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>).
+          </>
+        )}
+      </p>
+
       <V6AvatarAppearanceFields
         materials={materials}
         onChange={onChange}
@@ -3119,6 +3570,20 @@ export function StepVoice({
           )}
         </p>
       </div>
+
+      <p className="text-xs text-muted-foreground">
+        {zh ? (
+          <>
+            录音仅用于声音克隆，详见{" "}
+            <LegalDocLink to="/biometric-privacy">《生物识别告知》</LegalDocLink>。
+          </>
+        ) : (
+          <>
+            Voice audio is used only for voice cloning ({" "}
+            <LegalDocLink to="/biometric-privacy">Biometric Notice</LegalDocLink>).
+          </>
+        )}
+      </p>
 
       {/* Trilingual Verbatim Reading Scripts using official spring-animated shadcn Tabs */}
       <Card>
@@ -4339,7 +4804,7 @@ export function StepVideoContent({
   }, [contentSpec.scriptText])
 
   const extraBlocks = computeExtraRuntimeBlocks(contentSpec.durationSeconds)
-  const extraTimeFee = extraBlocks * 15
+  const extraTimeFee = extraBlocks * 10
 
   const suggestedTopics = useMemo(() => {
     const matched = V6_ACADEMY_PRESETS.filter((tp) => tp.industryId === industry)
@@ -4856,6 +5321,22 @@ export function StepVideoContent({
                   </Alert>
                 )}
 
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {zh ? (
+                    <>
+                      AI 草稿需您核实定稿，勿输入保密信息（
+                      <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink> ·{" "}
+                      <LegalDocLink to="/terms">《客户协议》</LegalDocLink>）。
+                    </>
+                  ) : (
+                    <>
+                      Verify AI drafts before approval; avoid confidential data ({" "}
+                      <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink> ·{" "}
+                      <LegalDocLink to="/terms">Agreement</LegalDocLink>).
+                    </>
+                  )}
+                </p>
+
                 <Field
                   data-invalid={
                     Boolean(error && !contentSpec.scriptText.trim()) ||
@@ -5143,16 +5624,16 @@ export function StepVideoContent({
                         {t("60 秒以内（已含 · $0）", "Up to 60s (Included · $0)")}
                       </SelectItem>
                       <SelectItem value="90">
-                        {t("61–90 秒（+30 秒 · +$15）", "61–90s (+$15)")}
+                        {t("61–90 秒（+30 秒 · +$10）", "61–90s (+$10)")}
                       </SelectItem>
                       <SelectItem value="120">
-                        {t("91–120 秒（+60 秒 · +$30）", "91–120s (+$30)")}
+                        {t("91–120 秒（+60 秒 · +$20）", "91–120s (+$20)")}
                       </SelectItem>
                       <SelectItem value="150">
-                        {t("121–150 秒（+90 秒 · +$45）", "121–150s (+$45)")}
+                        {t("121–150 秒（+90 秒 · +$30）", "121–150s (+$30)")}
                       </SelectItem>
                       <SelectItem value="180">
-                        {t("151–180 秒（+120 秒 · +$60）", "151–180s (+$60)")}
+                        {t("151–180 秒（+120 秒 · +$40）", "151–180s (+$40)")}
                       </SelectItem>
                     </SelectGroup>
                   </SelectContent>
@@ -5713,6 +6194,7 @@ export function StepFinalReview({
   consents,
   onConsentsChange,
   onJumpToStep,
+  needsRegulatedAck: _needsRegulatedAck = true,
   error,
   briefError,
 }: {
@@ -5723,6 +6205,7 @@ export function StepFinalReview({
   consents: WizardConsentState
   onConsentsChange: (next: WizardConsentState) => void
   onJumpToStep: (stepKey: string) => void
+  needsRegulatedAck?: boolean
   error?: string
   briefError?: string
 }) {
@@ -5731,7 +6214,7 @@ export function StepFinalReview({
   const extraBlocks = computeExtraRuntimeBlocks(
     project.contentSpec.durationSeconds
   )
-  const extraTimeFee = extraBlocks * 15
+  const extraTimeFee = extraBlocks * 10
   const scriptFee = (() => {
     if (
       project.contentSpec.entryMode === "own_script" ||
@@ -5773,25 +6256,8 @@ export function StepFinalReview({
   const hasMissingBriefRefs =
     missingBriefRefs.wardrobe || missingBriefRefs.environment
 
-  const [consentsExpanded, setConsentsExpanded] = useState(false)
-  const requiredConsentCount =
-    Number(consents.likenessVoice) +
-    Number(consents.digitalAvatar) +
-    Number(consents.serviceTerms)
-  const allRequiredChecked = requiredConsentCount === 3
-  const someRequiredChecked =
-    requiredConsentCount > 0 && requiredConsentCount < 3
-  const optionalConsentCount =
-    Number(consents.futureReuse) + Number(consents.publicShowcase)
-
-  function toggleAllRequired(next: boolean) {
-    onConsentsChange({
-      ...consents,
-      likenessVoice: next,
-      digitalAvatar: next,
-      serviceTerms: next,
-    })
-  }
+  void REGULATED_PROFESSIONS_ACK_TEXT
+  void SCHEDULE_1_PART_E_SHOWCASE_TEXT
 
   return (
     <div className="flex flex-col gap-5">
@@ -5831,8 +6297,8 @@ export function StepFinalReview({
             <ItemDescription>
               {usesExistingAvatar
                 ? t(
-                    "直接复用已确认的 3 视角数字人与声音资产",
-                    "Reusing your confirmed 3-view digital avatar & voice"
+                    "直接复用已确认的定妆照与声音资产",
+                    "Reusing your confirmed look photo & voice"
                   )
                 : t(
                     `正脸 ${photoCounts.front} 张 · 侧脸 ${photoCounts.side} 张 · 半身 ${photoCounts.half} 张 · 声音：${project.rawMaterials.voice?.name || "—"}`,
@@ -6055,212 +6521,38 @@ export function StepFinalReview({
         </AlertDescription>
       </Alert>
 
-      {/* Independent Electronic Consents: Master Select-All Checkbox + Collapsible Full Clauses */}
-      <Card>
-        <CardContent className="flex flex-col gap-3">
-          <Collapsible
-            open={consentsExpanded}
-            onOpenChange={setConsentsExpanded}
-          >
-            <FieldSet className="gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <FieldLegend
-                  variant="label"
-                  className="mb-0 flex items-center gap-2"
-                >
-                  <ShieldCheck className="size-4" aria-hidden="true" />
-                  {t("独立电子授权确认", "Electronic Consents & Authorization")}
-                </FieldLegend>
-                <div className="flex items-center gap-1.5">
-                  <Badge
-                    variant={allRequiredChecked ? "default" : "secondary"}
-                    className="font-mono text-[0.6875rem]"
-                  >
-                    {t(
-                      `必选 ${requiredConsentCount}/3`,
-                      `Required ${requiredConsentCount}/3`
-                    )}
-                  </Badge>
-                  <CollapsibleTrigger asChild>
-                    <Button type="button" size="xs" variant="ghost">
-                      {consentsExpanded
-                        ? t("收起条款", "Hide details")
-                        : t(
-                            `展开条款与可选项（+${optionalConsentCount}）`,
-                            `View clauses & options (+${optionalConsentCount})`
-                          )}
-                      <ChevronDown
-                        data-icon="inline-end"
-                        aria-hidden="true"
-                        className={cn(
-                          "transition-transform duration-200",
-                          consentsExpanded && "rotate-180"
-                        )}
-                      />
-                    </Button>
-                  </CollapsibleTrigger>
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-border/80 bg-muted/25 px-3.5 py-3">
-                <Field
-                  orientation="horizontal"
-                  data-invalid={Boolean(error && !allRequiredChecked) || undefined}
-                >
-                  <Checkbox
-                    id="v6-cns-all-required"
-                    aria-invalid={Boolean(error && !allRequiredChecked)}
-                    checked={
-                      allRequiredChecked
-                        ? true
-                        : someRequiredChecked
-                          ? "indeterminate"
-                          : false
-                    }
-                    onCheckedChange={(v) => toggleAllRequired(v === true)}
-                  />
-                  <FieldContent>
-                    <FieldLabel
-                      htmlFor="v6-cns-all-required"
-                      className="text-sm font-medium text-foreground"
-                    >
-                      {t(
-                        "一键同意全部 3 项必选电子授权",
-                        "Agree to all 3 required electronic consents"
-                      )}
-                    </FieldLabel>
-                    <FieldDescription className="text-xs">
-                      {t(
-                        "涵盖：素材合法所有权与制作处理、专属数字肖像与声音模型创建、服务条款与隐私说明。",
-                        "Includes likeness & voice rights, private digital avatar creation, and Service Terms & Privacy."
-                      )}
-                    </FieldDescription>
-                  </FieldContent>
-                </Field>
-              </div>
-
-              <CollapsibleContent className="-mx-1">
-                <div className="flex flex-col gap-3 px-1 pt-1 pb-1.5">
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="v6-cns-1"
-                      checked={consents.likenessVoice}
-                      onCheckedChange={(v) =>
-                        onConsentsChange({
-                          ...consents,
-                          likenessVoice: Boolean(v),
-                        })
-                      }
-                    />
-                    <FieldLabel
-                      htmlFor="v6-cns-1"
-                      className="text-xs font-normal"
-                    >
-                      *{" "}
-                      {t(
-                        "我确认对提交的照片、声音及品牌素材拥有本人或合法代理授权，同意用于本次制作处理。",
-                        "I confirm I own or hold legal authorization for the submitted photos, voice sample, and brand materials."
-                      )}
-                    </FieldLabel>
-                  </Field>
-
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="v6-cns-2"
-                      checked={consents.digitalAvatar}
-                      onCheckedChange={(v) =>
-                        onConsentsChange({
-                          ...consents,
-                          digitalAvatar: Boolean(v),
-                        })
-                      }
-                    />
-                    <FieldLabel
-                      htmlFor="v6-cns-2"
-                      className="text-xs font-normal"
-                    >
-                      *{" "}
-                      {t(
-                        "我明确授权 NextGen Avatar 创建我的专属数字肖像与声音模型（此授权独立于账号注册）。",
-                        "I explicitly authorize NextGen Avatar to create my private digital likeness and voice clone (separate from signup)."
-                      )}
-                    </FieldLabel>
-                  </Field>
-
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="v6-cns-3"
-                      checked={consents.serviceTerms}
-                      onCheckedChange={(v) =>
-                        onConsentsChange({
-                          ...consents,
-                          serviceTerms: Boolean(v),
-                        })
-                      }
-                    />
-                    <FieldLabel
-                      htmlFor="v6-cns-3"
-                      className="text-xs font-normal"
-                    >
-                      *{" "}
-                      {t(
-                        "我已阅读并同意服务条款与隐私说明，并理解提交后进入审核/选图队列，确认后启动正式制作。",
-                        "I agree to the Service Terms and Privacy Policy."
-                      )}
-                    </FieldLabel>
-                  </Field>
-
-                  <Separator />
-
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="v6-cns-4"
-                      checked={consents.futureReuse}
-                      onCheckedChange={(v) =>
-                        onConsentsChange({
-                          ...consents,
-                          futureReuse: Boolean(v),
-                        })
-                      }
-                    />
-                    <FieldLabel
-                      htmlFor="v6-cns-4"
-                      className="text-xs font-normal text-muted-foreground"
-                    >
-                      {t(
-                        "（可选）允许在账户内保存并复用已确认的数字人与声音，用于我未来的视频。",
-                        "(Optional) Save my confirmed avatar and voice for my future videos."
-                      )}
-                    </FieldLabel>
-                  </Field>
-
-                  <Field orientation="horizontal">
-                    <Checkbox
-                      id="v6-cns-5"
-                      checked={consents.publicShowcase}
-                      onCheckedChange={(v) =>
-                        onConsentsChange({
-                          ...consents,
-                          publicShowcase: Boolean(v),
-                        })
-                      }
-                    />
-                    <FieldLabel
-                      htmlFor="v6-cns-5"
-                      className="text-xs font-normal text-muted-foreground"
-                    >
-                      {t(
-                        "（可选）允许将隐藏个人隐私信息后的成片用于官网作品展示。",
-                        "(Optional) Allow NextGen Avatar to showcase the finished video as a sample."
-                      )}
-                    </FieldLabel>
-                  </Field>
-                </div>
-              </CollapsibleContent>
-            </FieldSet>
-          </Collapsible>
-        </CardContent>
-      </Card>
+      {/* Single Unified Legal Confirmation */}
+      <LegalCheckboxRow
+        id="v6-cns-unified"
+        checked={consents.confirmSubmission}
+        invalid={Boolean(error && !consents.confirmSubmission)}
+        onCheckedChange={(v) =>
+          onConsentsChange({
+            ...consents,
+            confirmSubmission: v,
+          })
+        }
+        className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5"
+      >
+        {zh ? (
+          <>
+            我同意 <LegalDocLink to="/terms">《客户协议》</LegalDocLink>、
+            <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink>、
+            <LegalDocLink to="/biometric-privacy">《生物识别告知》</LegalDocLink>、
+            <LegalDocLink to="/refund-policy">《退款政策》</LegalDocLink> 与{" "}
+            <LegalDocLink to="/regulated-professions">《受监管行业告知》</LegalDocLink>
+          </>
+        ) : (
+          <>
+            I agree to the{" "}
+            <LegalDocLink to="/terms">Customer Agreement</LegalDocLink>,{" "}
+            <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>,{" "}
+            <LegalDocLink to="/biometric-privacy">Biometric Notice</LegalDocLink>,{" "}
+            <LegalDocLink to="/refund-policy">Refund Policy</LegalDocLink>, and{" "}
+            <LegalDocLink to="/regulated-professions">Regulated Professions Notice</LegalDocLink>
+          </>
+        )}
+      </LegalCheckboxRow>
     </div>
   )
 }

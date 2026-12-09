@@ -40,10 +40,21 @@ import {
 } from "@/components/ui/stepper"
 import { useDemo, usePortal } from "./demo"
 import { BrandMark, LanguageSwitch } from "./layout"
+import {
+  getAuthorizationLinkByToken,
+  hasAcceptedRegulatedProfessions,
+  markRegulatedProfessionsAccepted,
+  recordLegalAcceptance,
+} from "./legal/legal-acceptance-store"
+import {
+  REGULATED_PROFESSIONS_ACK_TEXT,
+  SCHEDULE_1_PART_E_SHOWCASE_TEXT,
+} from "./legal/legal-registry"
 import { V6_ACADEMY_PRESETS } from "./v6-academy"
 import { consumeScriptHandoff } from "./script-handoff"
 import { computeExtraRuntimeBlocks } from "./v6-entitlements"
 import {
+  createDefaultWizardConsentState,
   StepAboutYou,
   StepAppearance,
   StepBranding,
@@ -153,13 +164,11 @@ function V6CreateWizardBody({
     null
   )
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [consents, setConsents] = useState<WizardConsentState>({
-    likenessVoice: false,
-    digitalAvatar: false,
-    serviceTerms: false,
-    futureReuse: true,
-    publicShowcase: false,
-  })
+  const [consents, setConsents] = useState<WizardConsentState>(() =>
+    createDefaultWizardConsentState(data.account.name || "")
+  )
+  const accountAckKey = data.account.email || authUser?.id || "demo-client"
+  const needsRegulatedAck = !hasAcceptedRegulatedProfessions(accountAckKey)
 
   const initOnceRef = useRef(false)
   const usesExistingAvatar = draft
@@ -431,7 +440,6 @@ function V6CreateWizardBody({
   ])
 
   const currentStep = visibleSteps[stepIndex] ?? visibleSteps[0]
-  const totalCollectionSteps = visibleSteps.length - 1
   const isReview = currentStep?.id === "review"
   const styleStepIndex = visibleSteps.findIndex((s) => s.id === "style")
   const hasSelectedStyleBalance = Boolean(
@@ -468,7 +476,7 @@ function V6CreateWizardBody({
   const extraBlocks = draft
     ? computeExtraRuntimeBlocks(draft.contentSpec.durationSeconds)
     : 0
-  const extraTimeFee = extraBlocks * 15
+  const extraTimeFee = extraBlocks * 10
   const scriptFee =
     !draft ||
     draft.contentSpec.entryMode === "own_script" ||
@@ -607,11 +615,67 @@ function V6CreateWizardBody({
           "Please specify your profession."
         )
       }
-      if (!priorAuthorizationVideo && !draft.rawMaterials.authorizationVideo) {
-        errs.authorizationVideo = t(
-          "请先录制或上传本人身份与声音授权视频后再继续。",
-          "Please record or upload your video authorization statement before continuing."
-        )
+      if (!priorAuthorizationVideo) {
+        if (consents.depictedMode === "someone_else") {
+          const link = consents.authLinkToken
+            ? getAuthorizationLinkByToken(consents.authLinkToken)
+            : undefined
+          const linkReady =
+            link &&
+            (link.status === "video_recorded" ||
+              link.status === "under_review" ||
+              link.status === "active")
+          if (!linkReady) {
+            errs.authorizationVideo = t(
+              "请先生成出镜人专属授权链接，并等待出镜人本人完成签署与授权视频录制后才能继续上传照片和声音。",
+              "Please send the Authorization Link and wait until the Depicted Person completes Schedule 1 and records the Consent Video before unlocking uploads."
+            )
+          }
+        } else {
+          if (!consents.acceptSchedule1) {
+            errs.schedule1Authorization = t(
+              "请先勾选同意《肖像、声音与生物识别授权》及《生物识别隐私告知》。",
+              "Please agree to Schedule 1 and the Biometric Privacy Notice."
+            )
+          }
+          if (!consents.typedSignature.trim()) {
+            errs.typedSignature = t(
+              "请输入您的法定全名作为电子签名。",
+              "Please type your full legal name as your electronic signature."
+            )
+          }
+          if (!draft.rawMaterials.authorizationVideo) {
+            errs.authorizationVideo = t(
+              "请先录制或上传本人身份与声音授权视频后再继续。",
+              "Please record or upload your video authorization statement before continuing."
+            )
+          }
+          if (
+            consents.acceptSchedule1 &&
+            consents.typedSignature.trim() &&
+            draft.rawMaterials.authorizationVideo
+          ) {
+            recordLegalAcceptance({
+              flow: "depicted_authorization",
+              accountId: authUser?.id || "demo-client",
+              accountEmail: data.account.email || authUser?.email || "",
+              orderOrProjectRef: draft.id,
+              documentNames: [
+                "NextGenAvatar Customer Agreement (Schedule 1)",
+                "Biometric Information Privacy Notice and Retention Policy",
+              ],
+              checkboxesChecked: [
+                {
+                  id: "schedule1_unified_authorization",
+                  text: "Schedule 1 Likeness, Voice & Biometric Authorization and Biometric Privacy Notice",
+                  checked: consents.acceptSchedule1,
+                },
+              ],
+              typedSignature: consents.typedSignature.trim(),
+              locale: zh ? "zh" : "en",
+            })
+          }
+        }
       }
     }
 
@@ -739,14 +803,10 @@ function V6CreateWizardBody({
           )
         }
       }
-      if (
-        !consents.likenessVoice ||
-        !consents.digitalAvatar ||
-        !consents.serviceTerms
-      ) {
+      if (!consents.confirmSubmission) {
         errs.review = t(
-          "请勾选全部三项必选电子授权后再提交。",
-          "Please check all three required consents before submitting."
+          "请先勾选同意条款与制作确认后再提交。",
+          "Please check the confirmation box before submitting."
         )
       }
     }
@@ -765,9 +825,27 @@ function V6CreateWizardBody({
     if (firstError) {
       toast.error(firstError)
       window.requestAnimationFrame(() => {
-        const container =
-          variant === "dialog" ? scrollContainerRef.current : document
-        const invalidEl = container?.querySelector<HTMLElement>(
+        if (variant === "dialog") {
+          const scroller = scrollContainerRef.current
+          const invalidEl = scroller?.querySelector<HTMLElement>(
+            '[aria-invalid="true"]'
+          )
+          if (scroller && invalidEl) {
+            const scrollerRect = scroller.getBoundingClientRect()
+            const elRect = invalidEl.getBoundingClientRect()
+            const offsetInside =
+              elRect.top - scrollerRect.top + scroller.scrollTop
+            const targetTop = Math.max(
+              0,
+              offsetInside -
+                Math.max(24, (scroller.clientHeight - elRect.height) / 2)
+            )
+            scroller.scrollTo({ top: targetTop, behavior: "smooth" })
+            invalidEl.focus?.({ preventScroll: true })
+          }
+          return
+        }
+        const invalidEl = document.querySelector<HTMLElement>(
           '[aria-invalid="true"]'
         )
         invalidEl?.scrollIntoView({ behavior: "smooth", block: "center" })
@@ -884,20 +962,69 @@ function V6CreateWizardBody({
           )
         }
 
+        if (needsRegulatedAck && consents.confirmSubmission) {
+          markRegulatedProfessionsAccepted(accountAckKey, {
+            accountId: authUser?.id || "demo-client",
+            accountEmail: data.account.email || authUser?.email || "",
+            orderOrProjectRef: draft.id,
+            locale: zh ? "zh" : "en",
+            checkboxText: REGULATED_PROFESSIONS_ACK_TEXT,
+          })
+        }
+
+        recordLegalAcceptance({
+          flow: "project_submission",
+          accountId: authUser?.id || "demo-client",
+          accountEmail: data.account.email || authUser?.email || "",
+          orderOrProjectRef: draft.id,
+          documentNames: [
+            "NextGenAvatar Customer Agreement",
+            "NextGenAvatar Privacy Policy",
+            "Biometric Information Privacy Notice and Retention Policy",
+            "Billing, Automatic Renewal, Cancellation and Refund Policy",
+            "Notice to Clients in Regulated and Licensed Professions",
+          ],
+          checkboxesChecked: [
+            {
+              id: "submit_unified_confirmation",
+              text: "Customer Agreement, Privacy Policy, Biometric Notice, Refund Policy, Regulated Professions Notice, runtime/no-revisions & compliance confirmed",
+              checked: consents.confirmSubmission,
+            },
+            {
+              id: "optional_part_e_showcase",
+              text: SCHEDULE_1_PART_E_SHOWCASE_TEXT,
+              checked: consents.publicShowcase,
+            },
+          ],
+          typedSignature:
+            consents.typedSignature.trim() ||
+            draft.aboutSnapshot.fullName ||
+            data.account.name ||
+            "Client",
+          metadata: {
+            estimatedRuntimeSec: draft.contentSpec.durationSeconds,
+            extraTimeFeeUsd: extraTimeFee,
+          },
+          locale: zh ? "zh" : "en",
+        })
+
         const result = await submitProject({
           projectId: draft.id,
           signerName:
-            draft.aboutSnapshot.fullName || data.account.name || "Client",
+            consents.typedSignature.trim() ||
+            draft.aboutSnapshot.fullName ||
+            data.account.name ||
+            "Client",
           consents: [
             {
               consentType: "likeness_voice_processing",
-              accepted: consents.likenessVoice,
+              accepted: true,
             },
             {
               consentType: "digital_avatar_creation",
-              accepted: consents.digitalAvatar,
+              accepted: true,
             },
-            { consentType: "service_terms", accepted: consents.serviceTerms },
+            { consentType: "service_terms", accepted: true },
             { consentType: "future_reuse", accepted: consents.futureReuse },
             {
               consentType: "public_showcase",
@@ -1219,6 +1346,10 @@ function V6CreateWizardBody({
               )
             }
             showAuthorizationSection={!priorAuthorizationVideo}
+            consents={consents}
+            onConsentsChange={setConsents}
+            clientName={data.account.name}
+            clientEmail={data.account.email}
             onUploadActivity={(change) =>
               setPendingPhotoUploads((count) => Math.max(0, count + change))
             }
@@ -1331,6 +1462,7 @@ function V6CreateWizardBody({
             consents={consents}
             onConsentsChange={setConsents}
             onJumpToStep={handleJumpToStep}
+            needsRegulatedAck={needsRegulatedAck}
             error={fieldErrors.review}
             briefError={fieldErrors.reviewBrief}
           />
@@ -1342,8 +1474,8 @@ function V6CreateWizardBody({
   const stepMetaLabel = isReview
     ? t("最终确认", "Final Review")
     : t(
-        `步骤 ${stepIndex + 1} / ${totalCollectionSteps}`,
-        `Step ${stepIndex + 1} / ${totalCollectionSteps}`
+        `步骤 ${stepIndex + 1} / ${visibleSteps.length}`,
+        `Step ${stepIndex + 1} / ${visibleSteps.length}`
       )
 
   const stepperBar = (
@@ -1353,80 +1485,51 @@ function V6CreateWizardBody({
       onValidate={(_target, navDir) =>
         navDir === "prev" ? true : validateStep(currentStep.id)
       }
-      className="gap-0"
+      className="w-full gap-0"
     >
-      <StepperList className="w-full gap-0">
-        {ALL_STEP_DEFS.map((step, idx) => {
-          const isHidden = Boolean(step.firstTimeOnly && usesExistingAvatar)
-          const isLast = idx === ALL_STEP_DEFS.length - 1
-          const visibleIdx = visibleSteps.findIndex((s) => s.id === step.id)
-          const displayNumber = visibleIdx >= 0 ? visibleIdx + 1 : idx + 1
+      <StepperList className="flex w-full items-center gap-0">
+        {visibleSteps.map((step, idx) => {
+          const isFirst = idx === 0
+          const isLast = idx === visibleSteps.length - 1
+          const displayNumber = idx + 1
           const isCompleted =
-            !isHidden &&
-            visibleIdx >= 0 &&
-            visibleIdx < maxReachedStepIndex &&
-            visibleIdx !== stepIndex
+            idx < maxReachedStepIndex && idx !== stepIndex
           const isBlockedByBalance =
             styleStepIndex >= 0 &&
-            visibleIdx > styleStepIndex &&
+            idx > styleStepIndex &&
             !hasSelectedStyleBalance
           const isReachable =
-            !isHidden &&
             !isBlockedByBalance &&
-            visibleIdx >= 0 &&
-            (visibleIdx <= maxReachedStepIndex || visibleIdx === stepIndex + 1)
+            (idx <= maxReachedStepIndex || idx === stepIndex + 1)
 
           return (
             <StepperItem
               key={step.id}
               value={step.id}
               completed={isCompleted}
-              disabled={isHidden || !isReachable}
-              asChild
+              disabled={!isReachable}
+              className={isLast ? "flex-none" : "flex-1"}
             >
-              <motion.div
-                initial={false}
-                animate={{
-                  flexGrow: isHidden || isLast ? 0 : 1,
-                  width: isHidden ? 0 : "auto",
-                  opacity: isHidden ? 0 : 1,
-                  marginRight: isHidden || isLast ? 0 : 6,
-                }}
-                transition={
-                  prefersReducedMotion ? { duration: 0.01 } : v6SpringTransition
-                }
-                aria-hidden={isHidden || undefined}
+              <StepperTrigger
                 className={cn(
-                  "min-w-0 overflow-hidden",
-                  isHidden && "pointer-events-none"
+                  "gap-1.5 py-0.5 whitespace-nowrap",
+                  isFirst && isLast
+                    ? "px-0"
+                    : isFirst
+                      ? "pr-1.5 pl-0"
+                      : isLast
+                        ? "pr-0 pl-1.5"
+                        : "px-1.5"
                 )}
               >
-                <StepperTrigger
-                  tabIndex={isHidden ? -1 : undefined}
-                  className="gap-1.5 px-1 py-0.5 whitespace-nowrap"
-                >
-                  <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
-                    {isCompleted ? undefined : (
-                      <motion.span
-                        key={displayNumber}
-                        initial={
-                          prefersReducedMotion
-                            ? false
-                            : { opacity: 0, scale: 0.8 }
-                        }
-                        animate={{ opacity: 1, scale: 1 }}
-                        transition={{ duration: 0.18 }}
-                      >
-                        {displayNumber}
-                      </motion.span>
-                    )}
-                  </StepperIndicator>
-                  <StepperTitle className="hidden text-[0.6875rem] font-medium whitespace-nowrap md:inline">
-                    {zh ? step.shortZh : step.shortEn}
-                  </StepperTitle>
-                </StepperTrigger>
-                {!isLast && <StepperSeparator className="mx-0.5 sm:mx-1" />}
-              </motion.div>
+                <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
+                  {isCompleted ? undefined : displayNumber}
+                </StepperIndicator>
+                <StepperTitle className="hidden text-[0.6875rem] font-medium whitespace-nowrap md:inline">
+                  {zh ? step.shortZh : step.shortEn}
+                </StepperTitle>
+              </StepperTrigger>
+              {!isLast && <StepperSeparator className="mx-1.5 sm:mx-2" />}
             </StepperItem>
           )
         })}
@@ -1499,10 +1602,10 @@ function V6CreateWizardBody({
             {isReview
               ? needsAddonPayment
                 ? t(
-                    `支付 $${dueTodayDollars.toFixed(0)} 并提交制作`,
-                    `Pay $${dueTodayDollars.toFixed(0)} & Submit`
+                    `支付 $${dueTodayDollars.toFixed(0)} 并提交（消耗 1 条额度）`,
+                    `Pay $${dueTodayDollars.toFixed(0)} & Submit and use 1 credit`
                   )
-                : t("提交制作 · Submit for Production", "Submit for Production")
+                : t("提交并消耗 1 条额度", "Submit and use 1 credit")
               : t("继续", "Continue")}
             {!isReview && (
               <ArrowRight data-icon="inline-end" aria-hidden="true" />
@@ -1515,14 +1618,17 @@ function V6CreateWizardBody({
 
   if (variant === "dialog") {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-        <DialogHeader className="shrink-0 gap-3 border-b border-border/80 bg-card px-6 py-3.5 text-left">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <DialogTitle className="text-base font-semibold text-foreground">
+      <div className="flex min-h-0 flex-1 flex-col overflow-clip bg-background">
+        <DialogHeader className="shrink-0 gap-3 border-b border-border/80 bg-card px-6 pt-4 pb-3.5 text-left">
+          <div className="flex min-h-8 items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <DialogTitle className="text-base leading-none font-semibold text-foreground">
                 {zh ? currentStep.zh : currentStep.en}
               </DialogTitle>
-              <Badge variant="secondary" className="font-mono text-[0.6875rem]">
+              <Badge
+                variant="secondary"
+                className="font-mono text-[0.6875rem] tabular-nums"
+              >
                 {stepMetaLabel}
               </Badge>
               {usesExistingAvatar && (
@@ -1532,7 +1638,7 @@ function V6CreateWizardBody({
                 </Badge>
               )}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1.5">
               <Button
                 type="button"
                 size="sm"
@@ -1548,6 +1654,7 @@ function V6CreateWizardBody({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  className="-mr-1.5"
                   onClick={() => {
                     if (!pendingPhotoUploads && !submitting && !saving) {
                       void persistCurrent(stepIndex + 1).catch(() => {})
@@ -1560,7 +1667,7 @@ function V6CreateWizardBody({
               </DialogClose>
             </div>
           </div>
-          {stepperBar}
+          <div className="w-full">{stepperBar}</div>
           <DialogDescription className="sr-only">
             {t("分步引导填写视频制作需求并提交。", "Guided video creation wizard.")}
           </DialogDescription>
@@ -1573,14 +1680,14 @@ function V6CreateWizardBody({
             prefersReducedMotion ? undefined : { height: dialogBodyHeight }
           }
           transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          className="min-h-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]"
+          className="min-h-0 overflow-x-hidden overflow-y-auto"
         >
-          <div ref={contentInnerRef} className="px-6 py-6">
+          <div ref={contentInnerRef} className="px-6 pt-5 pb-6">
             {stepContent}
           </div>
         </motion.div>
 
-        <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between rounded-none border-t border-border/80 bg-card px-6 py-4 sm:justify-between">
+        <DialogFooter className="mx-0 mb-0 shrink-0 flex-row items-center justify-between rounded-none border-t border-border/80 bg-card px-6 py-3.5 sm:justify-between">
           {footerActions}
         </DialogFooter>
       </div>

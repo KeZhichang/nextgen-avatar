@@ -59,6 +59,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { coverImage, sampleVideo, useDemo, usePortal } from "./demo"
 import { downloadOrderFile } from "./files"
 import { ActionLink, DataPagination, SmoothHeight } from "./layout"
+import { VideoDownloadDisclosureDialog } from "./legal/legal-components"
 import {
   AppMorphIcon,
   statusMorphSpring,
@@ -109,6 +110,8 @@ export function V6DashboardHome() {
     draftId: string | null
     step: number | null
   }>({ open: false, draftId: null, step: null })
+  const [downloadTargetProject, setDownloadTargetProject] =
+    useState<VideoProject | null>(null)
 
   const createParamOpen = searchParams.get("create") === "1"
   const createParamDraft = searchParams.get("draft")
@@ -741,7 +744,7 @@ export function V6DashboardHome() {
                   <Button
                     variant="outline"
                     size="xs"
-                    onClick={() => void handleDownloadProject(proj)}
+                    onClick={() => setDownloadTargetProject(proj)}
                   >
                     <Download data-icon="inline-start" aria-hidden="true" />
                     {t("下载", "Download")}
@@ -766,6 +769,20 @@ export function V6DashboardHome() {
           )}
         </section>
       )}
+
+      <VideoDownloadDisclosureDialog
+        open={Boolean(downloadTargetProject)}
+        onOpenChange={(open) => {
+          if (!open) setDownloadTargetProject(null)
+        }}
+        videoTitle={downloadTargetProject?.title || "Delivered Video"}
+        projectId={downloadTargetProject?.id || ""}
+        onConfirmDownload={() => {
+          if (downloadTargetProject) {
+            return handleDownloadProject(downloadTargetProject)
+          }
+        }}
+      />
 
       <V6CreateWizardDialog
         open={dialogOpen}

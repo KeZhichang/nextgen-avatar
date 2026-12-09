@@ -587,10 +587,17 @@ export type ConsentRecord = {
   revokedAt?: string | null
 }
 
-export const V6_TERMS_VERSION = "2026-11-24-review"
+export const V6_TERMS_VERSION = "2026-11-19-final"
 
-export function buildVideoAuthorizationStatement(legalName?: string): string {
+export function buildVideoAuthorizationStatement(
+  legalName?: string,
+  clientName?: string
+): string {
   const name = legalName?.trim() || "[your full legal name]"
+  const trimmedClient = clientName?.trim()
+  if (trimmedClient) {
+    return `My name is ${name}. I am the person whose likeness and voice will be used. The purchasing client is ${trimmedClient}. I authorize 2301 Pictures, Inc. to create and use an AI avatar and AI voice of me for the videos requested by ${trimmedClient}.`
+  }
   return `My name is ${name}. I am the person whose likeness and voice will be used. I authorize 2301 Pictures, Inc. to create and use an AI avatar and AI voice of me for the videos requested by me.`
 }
 
@@ -620,13 +627,13 @@ export const V6_PHOTO_QUALITY_REMINDER = {
 } as const
 
 export const V6_IDENTITY_CONFIRM_REMINDER = {
-  en: "Your selected images will become the visual foundation of your future videos. Please make sure you're happy with your appearance before confirming.",
-  zh: "您选中的这三张人物图将作为后续所有视频的数字人形象基础，请在最终确认前仔细核对每一视角的效果。",
+  en: "Your videos will be generated entirely from this selected look photo. Confirm your selection to begin formal production.",
+  zh: "视频将完全基于您选择的这张定妆照生成，确认选择后即可进入正式制作。",
 } as const
 
 export const V6_SUBMITTED_FIRST_TIME_NOTICE = {
-  en: "Your request has been submitted. Our team will prepare six image options for each of three views: front-facing close-up, side profile, and half-body. We'll notify you when they're ready for you to choose from.",
-  zh: "您的制作需求已提交。我们的团队将为您制作正脸特写、侧脸与半身三类各 6 张人物候选图，准备完成后将第一时间通过站内和邮件通知您挑选确认。",
+  en: "Your request has been submitted. Our team will prepare 6 look photos for you to choose 1 before formal production begins.",
+  zh: "您的制作需求已提交。我们的团队将为您制作 6 张定妆照候选图，准备完成后将第一时间通过站内和邮件通知您 6 选 1 确认。",
 } as const
 
 export const V6_STATUS_META: Record<
@@ -642,13 +649,13 @@ export const V6_STATUS_META: Record<
     owner: "client",
   },
   preparing_avatar: {
-    zh: "准备三类人物候选图",
-    en: "Preparing your avatar",
+    zh: "准备定妆照候选图",
+    en: "Preparing look photos",
     owner: "studio",
   },
   awaiting_identity: {
-    zh: "待三类人物确认",
-    en: "Choose your digital identity",
+    zh: "确认定妆照（6 选 1）",
+    en: "Confirm look photo",
     owner: "client",
   },
   awaiting_script: {

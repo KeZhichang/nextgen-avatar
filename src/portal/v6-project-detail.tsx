@@ -24,6 +24,16 @@ import { cn } from "cn"
 import { toast } from "sonner"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -98,9 +108,13 @@ import {
   StepperTitle,
   StepperTrigger,
 } from "@/components/ui/stepper"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { sampleVideo, useDemo, usePortal } from "./demo"
 import { downloadOrderFile, resolveFileSource, uploadProjectFiles } from "./files"
+import {
+  LegalDocLink,
+  VideoDownloadDisclosureDialog,
+} from "./legal/legal-components"
+import { SCRIPT_APPROVAL_REMINDER } from "./legal/legal-registry"
 import {
   AppMorphIcon,
   statusMorphSpring,
@@ -266,24 +280,24 @@ const IDENTITY_CATEGORIES: ReadonlyArray<{
 }> = [
   {
     id: "front",
-    titleZh: "正脸特写",
-    titleEn: "Front-facing Close-Up",
-    shortZh: "正脸特写",
-    shortEn: "Front Close-Up",
+    titleZh: "定妆照",
+    titleEn: "Look Photo",
+    shortZh: "定妆照",
+    shortEn: "Look Photo",
   },
   {
     id: "side",
-    titleZh: "侧脸视角",
-    titleEn: "Side Profile",
-    shortZh: "侧脸",
-    shortEn: "Side Profile",
+    titleZh: "定妆照",
+    titleEn: "Look Photo",
+    shortZh: "定妆照",
+    shortEn: "Look Photo",
   },
   {
     id: "half",
-    titleZh: "半身视角",
-    titleEn: "Half-Body",
-    shortZh: "半身",
-    shortEn: "Half-Body",
+    titleZh: "定妆照",
+    titleEn: "Look Photo",
+    shortZh: "定妆照",
+    shortEn: "Look Photo",
   },
 ]
 
@@ -325,8 +339,8 @@ function V6StatusTimeline({ project }: { project: VideoProject }) {
     ]
     if (!project.usesExistingAvatar) {
       base.push(
-        { id: "preparing_avatar", zh: "准备人物候选图", en: "Preparing avatar" },
-        { id: "awaiting_identity", zh: "三类人物确认", en: "Choose identity" }
+        { id: "preparing_avatar", zh: "准备定妆照候选图", en: "Preparing look photos" },
+        { id: "awaiting_identity", zh: "确认定妆照（6 选 1）", en: "Select look photo" }
       )
     }
     base.push(
@@ -432,13 +446,52 @@ function V6StatusTimeline({ project }: { project: VideoProject }) {
             })}
           </StepperList>
         </Stepper>
+        {(project.submittedAt ||
+          project.status === "in_production" ||
+          project.status === "pending_approval" ||
+          project.status === "ready_to_download" ||
+          project.status === "revision_in_progress" ||
+          project.deliveredAt) && (
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/70 pt-3 text-xs text-muted-foreground">
+            {project.submittedAt && (
+              <span>
+                {t("提交时间：", "Submitted: ")}{" "}
+                <span className="font-mono text-foreground">
+                  {formatDateTime(project.submittedAt, zh)}
+                </span>
+              </span>
+            )}
+            {(project.status === "in_production" ||
+              project.status === "pending_approval" ||
+              project.status === "ready_to_download" ||
+              project.status === "revision_in_progress") && (
+              <span>
+                {t("开始制作（Production Start）：", "Production started: ")}{" "}
+                <span className="font-mono text-foreground">
+                  {formatDateTime(
+                    project.scriptApprovedAt || project.updatedAt,
+                    zh
+                  )}
+                </span>
+              </span>
+            )}
+            {project.deliveredAt && (
+              <span>
+                {t("交付时间：", "Delivered: ")}{" "}
+                <span className="font-mono text-foreground">
+                  {formatDateTime(project.deliveredAt, zh)}
+                </span>
+              </span>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   )
 }
 
 // ============================================================================
-// 2. 18-Choose-3 Digital Identity Confirmation (Tabs + Lightbox + Confirm)
+// 2. 6-Choose-1 Look Photo Confirmation (Grid + Lightbox + Confirm Dialog)
 // ============================================================================
 function V6IdentitySelectionCard({
   project,
@@ -447,15 +500,13 @@ function V6IdentitySelectionCard({
   project: VideoProject
   candidateSets: AvatarCandidateSet[]
 }) {
-  const { t, zh } = usePortal()
+  const { t } = usePortal()
   const {
     selectCandidateImage,
     requestCandidateReplacement,
     confirmDigitalIdentity,
   } = useV6Studio()
 
-  const [activeCategory, setActiveCategory] =
-    useState<CandidateCategory>("front")
   const [lightbox, setLightbox] = useState<{
     set: AvatarCandidateSet
     image: AvatarCandidateImage
@@ -464,30 +515,30 @@ function V6IdentitySelectionCard({
   const [replaceNote, setReplaceNote] = useState("")
   const [submittingReplace, setSubmittingReplace] = useState(false)
   const [approveScriptToo, setApproveScriptToo] = useState(true)
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
 
-  const latestByCategory = useMemo(() => {
-    const map: Partial<Record<CandidateCategory, AvatarCandidateSet>> = {}
-    for (const cat of IDENTITY_CATEGORIES) {
-      const sets = candidateSets
-        .filter((s) => s.projectId === project.id && s.category === cat.id && s.isPublished)
-        .sort((a, b) => b.roundNumber - a.roundNumber)
-      if (sets[0]) map[cat.id] = sets[0]
-    }
-    return map
+  const currentSet = useMemo(() => {
+    const published = candidateSets
+      .filter(
+        (s) => s.projectId === project.id && s.isPublished && s.images.length > 0
+      )
+      .sort((a, b) => {
+        if (a.category === "front" && b.category !== "front") return -1
+        if (b.category === "front" && a.category !== "front") return 1
+        return b.roundNumber - a.roundNumber
+      })
+    return published[0]
   }, [candidateSets, project.id])
 
-  const selectedCount = IDENTITY_CATEGORIES.reduce(
-    (acc, cat) => acc + (latestByCategory[cat.id]?.selectedImageId ? 1 : 0),
-    0
+  const selectedImg = currentSet?.images.find(
+    (img) => img.id === currentSet.selectedImageId
   )
-  const allSelected = selectedCount === 3
+  const hasSelected = Boolean(selectedImg)
   const needsScriptApproval =
     !project.scriptApprovedAt &&
     project.contentSpec.entryMode !== "own_script" &&
     Boolean(project.approvedScriptText)
-
-  const currentSet = latestByCategory[activeCategory]
 
   async function handleSelect(set: AvatarCandidateSet, imageId: string) {
     const ok = await selectCandidateImage(set.id, imageId)
@@ -497,6 +548,7 @@ function V6IdentitySelectionCard({
   }
 
   async function handleRequestReplacement() {
+    if (!currentSet) return
     if (!replaceNote.trim()) {
       toast.error(
         t("请说明希望调整的方向或细节。", "Please describe what you'd like adjusted.")
@@ -507,14 +559,14 @@ function V6IdentitySelectionCard({
     try {
       const ok = await requestCandidateReplacement(
         project.id,
-        activeCategory,
+        currentSet.category,
         replaceNote.trim()
       )
       if (ok) {
         toast.success(
           t(
-            "已提交本组重新出图请求，其他已选视角将为您保留。",
-            "New options requested for this view. Your other selections are preserved."
+            "已提交重新出图请求，制作团队将更新 6 张定妆照。",
+            "New look photo options requested."
           )
         )
         setReplaceNote("")
@@ -528,12 +580,9 @@ function V6IdentitySelectionCard({
   }
 
   async function handleConfirmIdentity() {
-    if (!allSelected) {
+    if (!hasSelected) {
       toast.error(
-        t(
-          "请先在正脸特写、侧脸与半身三组中各选择 1 张。",
-          "Please pick one option in each of the three views first."
-        )
+        t("请先从 6 张定妆照中选择 1 张。", "Please pick 1 of the 6 look photos first.")
       )
       return
     }
@@ -544,15 +593,16 @@ function V6IdentitySelectionCard({
         approveScriptToo: needsScriptApproval ? approveScriptToo : false,
       })
       if (res.ok) {
+        setConfirmDialogOpen(false)
         toast.success(
           t(
-            "数字人形象已确认，项目已进入制作流程。",
-            "Digital identity confirmed. Your video is moving into production."
+            "定妆照已确认，项目已进入正式制作流程。",
+            "Look photo confirmed. Your video is moving into formal production."
           )
         )
       } else {
         toast.error(
-          t("确认未能完成，请检查三组选择后重试。", "Could not confirm selection. Please try again.")
+          t("确认未能完成，请刷新后重试。", "Could not confirm selection. Please try again.")
         )
       }
     } finally {
@@ -567,22 +617,22 @@ function V6IdentitySelectionCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-0.5">
               <CardTitle className="text-base">
-                {t("挑选数字人形象", "Choose your avatar")}
+                {t("选择数字人定妆照（6 选 1）", "Choose your look photo (1 of 6)")}
               </CardTitle>
               <CardDescription className="text-xs">
                 {t(
-                  "正脸、侧脸、半身各选 1 张",
-                  "Pick 1 photo for each of the 3 views"
+                  "请从以下 6 张完整定妆照中挑选 1 张，视频将完全基于这张照片生成。",
+                  "Select 1 look photo below. Your video will be generated entirely from this photo."
                 )}
               </CardDescription>
             </div>
             <Badge
-              variant={allSelected ? "default" : "secondary"}
+              variant={hasSelected ? "default" : "secondary"}
               className="gap-1.5 font-mono text-xs tabular-nums"
             >
               <AppMorphIcon
                 icon={
-                  allSelected
+                  hasSelected
                     ? v6PhotoSlotMorphIcons.active
                     : v6PhotoSlotMorphIcons.idle
                 }
@@ -590,180 +640,135 @@ function V6IdentitySelectionCard({
                 size={13}
                 className="size-3.5"
               />
-              {t(`已选 ${selectedCount} / 3 组`, `${selectedCount} / 3 selected`)}
+              {hasSelected ? t("已选 1 / 1", "1 / 1 selected") : t("0 / 1 未选", "0 / 1")}
             </Badge>
           </div>
         </CardHeader>
 
         <CardContent className="flex flex-col gap-4 pt-4">
-          <Tabs
-            value={activeCategory}
-            onValueChange={(v) => {
-              setActiveCategory(v as CandidateCategory)
-              setReplaceOpen(false)
-            }}
-          >
-            <TabsList className="w-full">
-              {IDENTITY_CATEGORIES.map((cat) => {
-                const chosen = Boolean(latestByCategory[cat.id]?.selectedImageId)
-                return (
-                  <TabsTrigger
-                    key={cat.id}
-                    value={cat.id}
-                    className="flex-1 gap-1.5 text-xs"
-                  >
-                    <AppMorphIcon
-                      icon={
-                        chosen
-                          ? v6PhotoSlotMorphIcons.active
-                          : v6PhotoSlotMorphIcons.idle
-                      }
-                      spring={statusMorphSpring}
-                      size={13}
-                      className={cn(
-                        "size-3.5",
-                        chosen ? "text-emerald-600" : "text-muted-foreground"
+          {currentSet && currentSet.images.length > 0 ? (
+            <div className="flex flex-col gap-4">
+              {currentSet.replacementRequested && (
+                <Alert>
+                  <RefreshCw aria-hidden="true" />
+                  <AlertTitle>
+                    {t("已申请重新提供定妆照", "New look photos requested")}
+                  </AlertTitle>
+                  <AlertDescription className="text-xs">
+                    {currentSet.replacementNote ||
+                      t(
+                        "制作团队正在为您重新准备 6 张定妆照候选图。",
+                        "Our team is preparing 6 updated look photo options."
                       )}
-                    />
-                    <span className="truncate">
-                      {zh ? cat.titleZh : cat.shortEn}
-                    </span>
-                  </TabsTrigger>
-                )
-              })}
-            </TabsList>
+                  </AlertDescription>
+                </Alert>
+              )}
 
-            {IDENTITY_CATEGORIES.map((cat) => {
-              const set = latestByCategory[cat.id]
-              return (
-                <TabsContent key={cat.id} value={cat.id} className="mt-4">
-                  {set && set.images.length > 0 ? (
-                    <div className="flex flex-col gap-4">
-                      {set.replacementRequested && (
-                        <Alert>
-                          <RefreshCw aria-hidden="true" />
-                          <AlertTitle>
-                            {t("已申请重新提供本组候选图", "New options requested for this view")}
-                          </AlertTitle>
-                          <AlertDescription className="text-xs">
-                            {set.replacementNote ||
-                              t(
-                                "团队正在为您重新准备本组候选图，其他已选视角已为您保留。",
-                                "Our team is preparing new options for this category."
-                              )}
-                          </AlertDescription>
-                        </Alert>
-                      )}
-
-                      <LayoutGroup id={`identity-grid-${project.id}-${cat.id}`}>
-                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                          {set.images.map((img, idx) => {
-                            const selected = set.selectedImageId === img.id
-                            return (
-                              <div
-                                key={img.id}
-                                role="radio"
-                                tabIndex={0}
-                                aria-checked={selected}
-                                onClick={() => void handleSelect(set, img.id)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" || e.key === " ") {
-                                    e.preventDefault()
-                                    void handleSelect(set, img.id)
-                                  }
-                                }}
-                                className={cn(
-                                  "group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-card p-1.5 text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                                  selected
-                                    ? "z-10 border-transparent"
-                                    : "z-0 border-border hover:border-foreground/25"
-                                )}
-                              >
-                                {selected && (
-                                  <motion.span
-                                    layoutId={`identity-selected-${cat.id}`}
-                                    layoutDependency={set.selectedImageId}
-                                    aria-hidden="true"
-                                    transition={v6SpringTransition}
-                                    className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/30 bg-accent/55 shadow-xs"
-                                  />
-                                )}
-                                <div className="relative z-10 aspect-[4/5] w-full overflow-hidden rounded-lg bg-muted/40">
-                                  <ResolvedMediaImage
-                                    fileId={img.fileId}
-                                    alt={`${zh ? cat.titleZh : cat.titleEn} #${idx + 1}`}
-                                    className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
-                                  />
-                                  <Button
-                                    type="button"
-                                    size="icon-xs"
-                                    variant="secondary"
-                                    aria-label={t("放大查看细节", "Inspect full size")}
-                                    className="absolute top-2 right-2 bg-card/90 opacity-90 shadow-xs backdrop-blur-xs hover:bg-card"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      setLightbox({ set, image: img })
-                                    }}
-                                  >
-                                    <Maximize2 aria-hidden="true" />
-                                  </Button>
-                                  {selected && (
-                                    <Badge className="absolute bottom-2 left-2 gap-1 shadow-xs">
-                                      <Check className="size-3" aria-hidden="true" />
-                                      {t("已选", "Selected")}
-                                    </Badge>
-                                  )}
-                                </div>
-                                <div className="relative z-10 flex items-center justify-between px-1 pt-1.5 text-xs">
-                                  <span className="font-mono text-[0.6875rem] text-muted-foreground">
-                                    #{idx + 1}
-                                  </span>
-                                  <span
-                                    className={cn(
-                                      "font-medium",
-                                      selected
-                                        ? "text-foreground"
-                                        : "text-muted-foreground"
-                                    )}
-                                  >
-                                    {selected
-                                      ? t("当前选用", "Chosen")
-                                      : t("点击选择", "Select")}
-                                  </span>
-                                </div>
-                              </div>
-                            )
-                          })}
+              <LayoutGroup id={`identity-grid-${project.id}`}>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {currentSet.images.slice(0, 6).map((img, idx) => {
+                    const selected = currentSet.selectedImageId === img.id
+                    return (
+                      <div
+                        key={img.id}
+                        role="radio"
+                        tabIndex={0}
+                        aria-checked={selected}
+                        onClick={() => void handleSelect(currentSet, img.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault()
+                            void handleSelect(currentSet, img.id)
+                          }
+                        }}
+                        className={cn(
+                          "group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-card p-1.5 text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                          selected
+                            ? "z-10 border-transparent"
+                            : "z-0 border-border hover:border-foreground/25"
+                        )}
+                      >
+                        {selected && (
+                          <motion.span
+                            layoutId={`identity-selected-${project.id}`}
+                            layoutDependency={currentSet.selectedImageId}
+                            aria-hidden="true"
+                            transition={v6SpringTransition}
+                            className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/30 bg-accent/55 shadow-xs"
+                          />
+                        )}
+                        <div className="relative z-10 aspect-[4/5] w-full overflow-hidden rounded-lg bg-muted/40">
+                          <ResolvedMediaImage
+                            fileId={img.fileId}
+                            alt={t(`定妆照 #${idx + 1}`, `Look photo #${idx + 1}`)}
+                            className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+                          />
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="secondary"
+                            aria-label={t("放大查看细节", "Inspect full size")}
+                            className="absolute top-2 right-2 bg-card/90 opacity-90 shadow-xs backdrop-blur-xs hover:bg-card"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setLightbox({ set: currentSet, image: img })
+                            }}
+                          >
+                            <Maximize2 aria-hidden="true" />
+                          </Button>
+                          {selected && (
+                            <Badge className="absolute bottom-2 left-2 gap-1 shadow-xs">
+                              <Check className="size-3" aria-hidden="true" />
+                              {t("已选定", "Selected")}
+                            </Badge>
+                          )}
                         </div>
-                      </LayoutGroup>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-dashed bg-muted/20 p-6 text-center text-xs text-muted-foreground">
-                      {t(
-                        "制作团队正在准备本组 6 张候选图，全部完成后将第一时间通知您。",
-                        "Our team is preparing 6 options for this view."
-                      )}
-                    </div>
-                  )}
-                </TabsContent>
-              )
-            })}
-          </Tabs>
+                        <div className="relative z-10 flex items-center justify-between px-1 pt-1.5 text-xs">
+                          <span className="font-mono text-[0.6875rem] text-muted-foreground">
+                            #{idx + 1}
+                          </span>
+                          <span
+                            className={cn(
+                              "font-medium",
+                              selected
+                                ? "text-foreground"
+                                : "text-muted-foreground"
+                            )}
+                          >
+                            {selected
+                              ? t("当前选用", "Chosen")
+                              : t("点击选择", "Select")}
+                          </span>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </LayoutGroup>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed bg-muted/20 p-6 text-center text-xs text-muted-foreground">
+              {t(
+                "制作团队正在准备 6 张定妆照候选图，完成后将第一时间通知您。",
+                "Our team is preparing 6 look photo options for you."
+              )}
+            </div>
+          )}
 
-          {/* Per-category Request New Options */}
+          {/* Request New Options */}
           {currentSet && (
             <Collapsible open={replaceOpen} onOpenChange={setReplaceOpen}>
               <div className="flex items-center justify-between border-t pt-3">
                 <span className="text-xs text-muted-foreground">
                   {t(
-                    "仅重做本组，保留其他已选视角",
-                    "Redoes this view only"
+                    "都不满意？可附说明请团队重新提供 6 张定妆照",
+                    "Need adjustments? Request 6 revised look photos"
                   )}
                 </span>
                 <CollapsibleTrigger asChild>
                   <Button type="button" size="xs" variant="ghost">
                     <RefreshCw data-icon="inline-start" aria-hidden="true" />
-                    {t("重做本组", "Redo view")}
+                    {t("重新出图", "Redo photos")}
                     <ChevronDown
                       data-icon="inline-end"
                       aria-hidden="true"
@@ -789,14 +794,8 @@ function V6IdentitySelectionCard({
                     />
                     <InputGroupAddon
                       align="block-end"
-                      className="justify-between border-t border-border/50 py-1.5"
+                      className="justify-end border-t border-border/50 py-1.5"
                     >
-                      <InputGroupText className="text-[0.6875rem]">
-                        {t(
-                          `仅针对「${IDENTITY_CATEGORIES.find((c) => c.id === activeCategory)?.titleZh}」`,
-                          `For ${IDENTITY_CATEGORIES.find((c) => c.id === activeCategory)?.titleEn}`
-                        )}
-                      </InputGroupText>
                       <InputGroupButton
                         disabled={submittingReplace || !replaceNote.trim()}
                         onClick={() => void handleRequestReplacement()}
@@ -813,71 +812,39 @@ function V6IdentitySelectionCard({
         </CardContent>
       </Card>
 
-      {/* Final 3-View Confirmation Summary Card */}
+      {/* Final Look Confirmation Card + Reminder */}
       <Card>
         <CardHeader className="border-b">
           <CardTitle className="text-sm">
-            {t("确认已选形象", "Confirm selection")}
+            {t("确认定妆照并开始制作", "Confirm look photo")}
           </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-4 pt-4">
-          <div className="grid grid-cols-3 gap-3">
-            {IDENTITY_CATEGORIES.map((cat) => {
-              const set = latestByCategory[cat.id]
-              const chosenImg = set?.images.find(
-                (i) => i.id === set.selectedImageId
-              )
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={cn(
-                    "flex flex-col gap-1.5 rounded-xl border p-2 text-left transition-colors hover:border-foreground/25",
-                    chosenImg ? "bg-card" : "border-dashed bg-muted/20"
-                  )}
-                >
-                  <div className="aspect-[4/5] w-full overflow-hidden rounded-lg bg-muted/40">
-                    {chosenImg ? (
-                      <ResolvedMediaImage
-                        fileId={chosenImg.fileId}
-                        alt={zh ? cat.titleZh : cat.titleEn}
-                        className="size-full object-cover object-top"
-                      />
-                    ) : (
-                      <div className="flex size-full items-center justify-center text-xs text-muted-foreground">
-                        {t("待选择", "Pending")}
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between gap-1 px-0.5 text-xs">
-                    <span className="truncate font-medium text-foreground">
-                      {zh ? cat.shortZh : cat.shortEn}
-                    </span>
-                    {chosenImg && (
-                      <CheckCircle2
-                        className="size-3.5 shrink-0 text-emerald-600"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-
-          <Alert>
-            <UserCheck aria-hidden="true" />
-            <AlertTitle>
-              {t("锁定提示", "Important")}
-            </AlertTitle>
-            <AlertDescription className="text-xs leading-relaxed">
-              {t(
-                V6_IDENTITY_CONFIRM_REMINDER.zh,
-                V6_IDENTITY_CONFIRM_REMINDER.en
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+            <div className="aspect-[4/5] w-28 shrink-0 overflow-hidden rounded-xl border bg-muted/40">
+              {selectedImg ? (
+                <ResolvedMediaImage
+                  fileId={selectedImg.fileId}
+                  alt={t("已选定妆照", "Selected look photo")}
+                  className="size-full object-cover object-top"
+                />
+              ) : (
+                <div className="flex size-full items-center justify-center px-2 text-center text-xs text-muted-foreground">
+                  {t("待选择", "None selected")}
+                </div>
               )}
-            </AlertDescription>
-          </Alert>
+            </div>
+            <Alert className="flex-1">
+              <UserCheck aria-hidden="true" />
+              <AlertTitle>{t("生成说明", "Important")}</AlertTitle>
+              <AlertDescription className="text-xs leading-relaxed">
+                {t(
+                  V6_IDENTITY_CONFIRM_REMINDER.zh,
+                  V6_IDENTITY_CONFIRM_REMINDER.en
+                )}
+              </AlertDescription>
+            </Alert>
+          </div>
 
           {needsScriptApproval && project.approvedScriptText && (
             <div className="flex flex-col gap-2.5 rounded-xl border bg-muted/25 p-3.5">
@@ -909,27 +876,91 @@ function V6IdentitySelectionCard({
         </CardContent>
         <CardFooter className="justify-between gap-3 border-t bg-muted/20">
           <span className="text-xs text-muted-foreground">
-            {allSelected
-              ? t("已选齐 3 组，可锁定形象", "Ready to confirm")
-              : t(
-                  `还差 ${3 - selectedCount} 组未选`,
-                  `${3 - selectedCount} view(s) left`
-                )}
+            {selectedImg
+              ? t(
+                  `已选择 #${selectedImg.slotIndex} 定妆照`,
+                  `Look photo #${selectedImg.slotIndex} selected`
+                )
+              : t("请先在上方 6 张定妆照中选择 1 张", "Select 1 of 6 look photos above")}
           </span>
           <Button
             type="button"
-            disabled={!allSelected || confirming}
-            onClick={() => void handleConfirmIdentity()}
+            disabled={!hasSelected || confirming}
+            onClick={() => setConfirmDialogOpen(true)}
           >
             {confirming ? (
               <Spinner data-icon="inline-start" />
             ) : (
               <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
             )}
-            {t("确认形象并开始制作", "Confirm & Start Production")}
+            {t("确认定妆照并开始制作", "Confirm & Start Production")}
           </Button>
         </CardFooter>
       </Card>
+
+      {/* Standalone Confirmation Popup Dialog */}
+      <AlertDialog
+        open={confirmDialogOpen}
+        onOpenChange={(open) => {
+          if (!confirming) setConfirmDialogOpen(open)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("确认使用这张定妆照？", "Confirm this look photo?")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                "视频将完全基于您选择的这张定妆照生成。确认选择后，订单将立即进入正式制作阶段。",
+                "Your video will be generated entirely from this look photo. Confirming moves your order straight into formal production."
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          {selectedImg && (
+            <div className="flex items-center gap-3 rounded-xl border bg-muted/25 p-3">
+              <div className="aspect-[4/5] w-20 shrink-0 overflow-hidden rounded-lg border bg-muted">
+                <ResolvedMediaImage
+                  fileId={selectedImg.fileId}
+                  alt={t("已选定妆照预览", "Selected look preview")}
+                  className="size-full object-cover object-top"
+                />
+              </div>
+              <div className="flex flex-col gap-1 text-xs">
+                <span className="font-medium text-foreground">
+                  {t(
+                    `定妆照 #${selectedImg.slotIndex}`,
+                    `Look photo #${selectedImg.slotIndex}`
+                  )}
+                </span>
+                <span className="text-muted-foreground">
+                  {t(
+                    "确认后不可更改本单人物外观",
+                    "Locks the visual appearance for this video"
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
+
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={confirming}>
+              {t("返回重选", "Choose another")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={confirming}
+              onClick={(e) => {
+                e.preventDefault()
+                void handleConfirmIdentity()
+              }}
+            >
+              {confirming && <Spinner data-icon="inline-start" />}
+              {t("确认选择，进入正式制作", "Confirm & Start Production")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Lightbox Dialog */}
       <Dialog
@@ -943,14 +974,7 @@ function V6IdentitySelectionCard({
             <>
               <DialogHeader>
                 <DialogTitle>
-                  {zh
-                    ? IDENTITY_CATEGORIES.find(
-                        (c) => c.id === lightbox.set.category
-                      )?.titleZh
-                    : IDENTITY_CATEGORIES.find(
-                        (c) => c.id === lightbox.set.category
-                      )?.titleEn}{" "}
-                  · #{lightbox.image.slotIndex}
+                  {t("定妆照", "Look Photo")} · #{lightbox.image.slotIndex}
                 </DialogTitle>
                 <DialogDescription className="text-xs">
                   {t(
@@ -1239,6 +1263,12 @@ function V6ActionItemsCard({
                     ""
                 )}
               </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {zh ? SCRIPT_APPROVAL_REMINDER.zh : SCRIPT_APPROVAL_REMINDER.en}{" "}
+                <LegalDocLink to="/terms">
+                  {t("客户协议第 11 条", "Customer Agreement §11")}
+                </LegalDocLink>
+              </p>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Button
                   type="button"
@@ -1343,6 +1373,7 @@ function V6DeliverySection({
 }) {
   const { t } = usePortal()
   const { requestRevision } = useV6Studio()
+  const [downloadDialogOpen, setDownloadDialogOpen] = useState(false)
 
   const latestVersion: ProjectDeliveryVersion | undefined = useMemo(
     () =>
@@ -1481,7 +1512,7 @@ function V6DeliverySection({
             <Button
               type="button"
               size="sm"
-              onClick={() => void handleDownload(latestVersion)}
+              onClick={() => setDownloadDialogOpen(true)}
             >
               <Download data-icon="inline-start" aria-hidden="true" />
               {t("下载成片", "Download video")}
@@ -1498,6 +1529,14 @@ function V6DeliverySection({
           </div>
         </div>
       </CardHeader>
+
+      <VideoDownloadDisclosureDialog
+        open={downloadDialogOpen}
+        onOpenChange={setDownloadDialogOpen}
+        videoTitle={latestVersion.fileName}
+        projectId={project.id}
+        onConfirmDownload={() => handleDownload(latestVersion)}
+      />
 
       <CardContent className="flex flex-col gap-4 pt-4">
         <Collapsible open={revisionOpen} onOpenChange={setRevisionOpen}>
@@ -2054,11 +2093,18 @@ export function V6ProjectDetailPanel({
             <Card size="sm">
               <CardHeader className="border-b">
                 <CardTitle className="text-sm">
-                  {t("已确认数字人形象", "Confirmed Avatar")}
+                  {t("已确认定妆照", "Confirmed Look Photo")}
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-4">
-                <div className="grid grid-cols-3 gap-3">
+                <div
+                  className={cn(
+                    "grid gap-3",
+                    confirmedIdentityImages.length === 1
+                      ? "max-w-[200px] grid-cols-1"
+                      : "grid-cols-3"
+                  )}
+                >
                   {confirmedIdentityImages.map((item) => (
                     <div
                       key={item.category}

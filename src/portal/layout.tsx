@@ -133,9 +133,15 @@ export function LanguageSwitch({ dark = false }: { dark?: boolean }) {
               onClick={() => {
                 if (isLocale(option.value) && option.value !== locale) {
                   const runNavigate = () => {
+                    const hasLocalePrefix =
+                      pathname === `/${locale}` ||
+                      pathname.startsWith(`/${locale}/`)
+                    const suffix = hasLocalePrefix
+                      ? pathname.slice(locale.length + 1)
+                      : pathname
                     void navigate(
                       {
-                        pathname: `/${option.value}${pathname.slice(locale.length + 1)}`,
+                        pathname: `/${option.value}${suffix}`,
                         search,
                         hash,
                       },
