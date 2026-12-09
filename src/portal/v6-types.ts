@@ -199,6 +199,7 @@ export type ProjectAboutSnapshot = {
 export type ProjectRawMaterials = {
   photos: UploadedMediaRef[]
   voice?: UploadedMediaRef | null
+  authorizationVideo?: UploadedMediaRef | null
   appearancePreferences?: string
   saveAsDefaultAvatar?: boolean
 }
@@ -587,6 +588,11 @@ export type ConsentRecord = {
 }
 
 export const V6_TERMS_VERSION = "2026-11-24-review"
+
+export function buildVideoAuthorizationStatement(legalName?: string): string {
+  const name = legalName?.trim() || "[your full legal name]"
+  return `My name is ${name}. I am the person whose likeness and voice will be used. I authorize 2301 Pictures, Inc. to create and use an AI avatar and AI voice of me for the videos requested by me.`
+}
 
 /** Verbatim V6 voice reading scripts (MUST keep original text intact) */
 export const V6_VOICE_READING_SCRIPTS = {

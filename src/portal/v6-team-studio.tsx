@@ -1425,6 +1425,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
   const { data } = useDemo()
   const { member, can } = useTeamAuth()
   const {
+    projects,
     candidateSets,
     actionItems,
     notes,
@@ -1474,6 +1475,19 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
   // Studio note state
   const [noteBody, setNoteBody] = useState("")
   const [savingNote, setSavingNote] = useState(false)
+
+  const projectAuthVideo = useMemo(
+    () =>
+      project.rawMaterials.authorizationVideo ??
+      projects.find(
+        (p) =>
+          p.clientId === project.clientId &&
+          p.status !== "draft" &&
+          Boolean(p.rawMaterials.authorizationVideo?.fileId)
+      )?.rawMaterials.authorizationVideo ??
+      null,
+    [project.clientId, project.rawMaterials.authorizationVideo, projects]
+  )
 
   const assignableMembers = useMemo(
     () =>
@@ -2079,6 +2093,41 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
 
                   {project.rawMaterials.voice && (
                     <ResolvedVoicePlayer voice={project.rawMaterials.voice} />
+                  )}
+
+                  {projectAuthVideo && (
+                    <div className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                          <ShieldCheck className="size-3.5 text-emerald-600" aria-hidden="true" />
+                          {t("客户授权声明视频", "Client Video Authorization")}
+                          {projectAuthVideo.durationSec ? (
+                            <Badge variant="outline" className="font-mono text-[0.6875rem]">
+                              {projectAuthVideo.durationSec}s
+                            </Badge>
+                          ) : null}
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            void downloadOrderFile(
+                              projectAuthVideo.fileId,
+                              "",
+                              projectAuthVideo.name
+                            )
+                          }
+                        >
+                          <Download data-icon="inline-start" aria-hidden="true" />
+                          {t("下载", "Download")}
+                        </Button>
+                      </div>
+                      <ResolvedDeliveryPlayer
+                        fileId={projectAuthVideo.fileId}
+                        label={projectAuthVideo.name}
+                      />
+                    </div>
                   )}
 
                   {project.rawMaterials.appearancePreferences && (

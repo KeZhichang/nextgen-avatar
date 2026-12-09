@@ -762,6 +762,7 @@ function mapProjectRow(row: AnyRow): VideoProject {
     rawMaterials: {
       photos: Array.isArray(materialsRaw.photos) ? materialsRaw.photos : [],
       voice: materialsRaw.voice ?? null,
+      authorizationVideo: materialsRaw.authorizationVideo ?? null,
       appearancePreferences: materialsRaw.appearancePreferences ?? "",
       saveAsDefaultAvatar:
         typeof materialsRaw.saveAsDefaultAvatar === "boolean"
@@ -1352,6 +1353,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         rawMaterials: {
           photos: [],
           voice: null,
+          authorizationVideo: null,
           appearancePreferences: "",
           ...initial?.rawMaterials,
         },

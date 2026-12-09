@@ -181,6 +181,17 @@ function V6CreateWizardBody({
       ALL_STEP_DEFS.filter((s) => !(usesExistingAvatar && s.firstTimeOnly)),
     [usesExistingAvatar]
   )
+  const priorAuthorizationVideo = useMemo(
+    () =>
+      projects.find(
+        (p) =>
+          p.id !== draft?.id &&
+          p.status !== "draft" &&
+          p.status !== "cancelled" &&
+          Boolean(p.rawMaterials.authorizationVideo?.fileId)
+      )?.rawMaterials.authorizationVideo ?? null,
+    [projects, draft?.id]
+  )
 
   useEffect(() => {
     if (initOnceRef.current || initializationFailed) return
@@ -272,6 +283,12 @@ function V6CreateWizardBody({
                 p.rawMaterials.photos.length > 0 || Boolean(p.rawMaterials.voice)
             )
           : undefined
+        const priorAuth =
+          priorProjects.find(
+            (p) =>
+              p.status !== "cancelled" &&
+              Boolean(p.rawMaterials.authorizationVideo?.fileId)
+          )?.rawMaterials.authorizationVideo ?? null
 
         const avatarDraft = !initialReuseDefault
           ? avatars.find(
@@ -317,6 +334,7 @@ function V6CreateWizardBody({
             ? {
                 photos: avatarDraft.sourcePhotos,
                 voice: avatarDraft.voiceSample ?? null,
+                authorizationVideo: priorAuth,
                 appearancePreferences: avatarDraft.appearancePreferences,
               }
             : !initialReuseDefault && latestMediaSource
@@ -325,10 +343,18 @@ function V6CreateWizardBody({
                   voice: latestMediaSource.rawMaterials.voice
                     ? { ...latestMediaSource.rawMaterials.voice }
                     : null,
+                  authorizationVideo: priorAuth,
                   appearancePreferences:
                     latestMediaSource.rawMaterials.appearancePreferences || "",
                 }
-              : undefined,
+              : priorAuth
+                ? {
+                    photos: [],
+                    voice: null,
+                    authorizationVideo: priorAuth,
+                    appearancePreferences: "",
+                  }
+                : undefined,
           contentSpec: handoff
             ? {
                 ...createDefaultContentSpec(),
@@ -535,6 +561,7 @@ function V6CreateWizardBody({
           rawMaterials: {
             photos: [],
             voice: null,
+            authorizationVideo: draft.rawMaterials.authorizationVideo ?? null,
             appearancePreferences: "",
             saveAsDefaultAvatar: true,
           },
@@ -578,6 +605,12 @@ function V6CreateWizardBody({
         errs.industryOther = t(
           "请填写具体的职业或行业。",
           "Please specify your profession."
+        )
+      }
+      if (!priorAuthorizationVideo && !draft.rawMaterials.authorizationVideo) {
+        errs.authorizationVideo = t(
+          "请先录制或上传本人身份与声音授权视频后再继续。",
+          "Please record or upload your video authorization statement before continuing."
         )
       }
     }
@@ -1163,6 +1196,7 @@ function V6CreateWizardBody({
       >
         {currentStep.id === "about" && (
           <StepAboutYou
+            projectId={draft.id}
             about={draft.aboutSnapshot}
             onChange={(aboutSnapshot) => patchDraft({ aboutSnapshot })}
             errors={fieldErrors}
@@ -1170,6 +1204,24 @@ function V6CreateWizardBody({
             activeAvatarVoice={activeAvatarVoice}
             usesExistingAvatar={usesExistingAvatar}
             onToggleReuseAvatar={handleToggleReuseAvatar}
+            authorizationVideo={draft.rawMaterials.authorizationVideo}
+            onAuthorizationVideoChange={(authorizationVideo) =>
+              setDraft((current) =>
+                current
+                  ? {
+                      ...current,
+                      rawMaterials: {
+                        ...current.rawMaterials,
+                        authorizationVideo,
+                      },
+                    }
+                  : current
+              )
+            }
+            showAuthorizationSection={!priorAuthorizationVideo}
+            onUploadActivity={(change) =>
+              setPendingPhotoUploads((count) => Math.max(0, count + change))
+            }
           />
         )}
 

@@ -7,6 +7,7 @@ import {
   Briefcase,
   Building2,
   Calendar as CalendarIcon,
+  Camera,
   CheckCircle2,
   ChevronDown,
   Compass,
@@ -31,6 +32,7 @@ import {
   Upload,
   User,
   UserCheck,
+  Video,
   X,
 } from "lucide-react"
 import { cn } from "cn"
@@ -101,6 +103,7 @@ import {
   MediaPlayer,
   MediaPlayerAudio,
   MediaPlayerControls,
+  MediaPlayerFullscreen,
   MediaPlayerLoading,
   MediaPlayerPlay,
   MediaPlayerSeek,
@@ -140,6 +143,7 @@ import {
   statusMorphSpring,
   v6ContentModeMorphIcons,
   v6PhotoSlotMorphIcons,
+  v6VideoRecordMorphIcons,
   v6VoiceRecordMorphIcons,
 } from "./morph-icons"
 import {
@@ -151,6 +155,7 @@ import {
 import { V6_ACADEMY_PRESETS, V6_INDUSTRIES } from "./v6-academy"
 import { computeExtraRuntimeBlocks } from "./v6-entitlements"
 import {
+  buildVideoAuthorizationStatement,
   CREATIVE_BRIEF_APPEARANCE_OPTIONS,
   CREATIVE_BRIEF_ENVIRONMENT_OPTIONS,
   CREATIVE_BRIEF_PERFORMANCE_OPTIONS,
@@ -183,6 +188,8 @@ import {
 const PHOTO_MAX_BYTES = 15 * 1024 * 1024
 export const VOICE_MAX_BYTES = 20 * 1024 * 1024
 export const VOICE_MAX_SECONDS = 15
+const AUTH_VIDEO_MAX_BYTES = 100 * 1024 * 1024
+const AUTH_VIDEO_MAX_SECONDS = 45
 
 export type WizardConsentState = {
   likenessVoice: boolean
@@ -216,6 +223,24 @@ export function probeAudioDuration(file: Blob): Promise<number | null> {
       resolve(null)
     }
     audio.src = url
+  })
+}
+
+function probeVideoDuration(file: Blob): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const video = document.createElement("video")
+    video.preload = "metadata"
+    video.onloadedmetadata = () => {
+      const dur = Number.isFinite(video.duration) ? video.duration : null
+      URL.revokeObjectURL(url)
+      resolve(dur)
+    }
+    video.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(null)
+    }
+    video.src = url
   })
 }
 
@@ -345,7 +370,555 @@ function ResolvedCompactVoiceBar({ voice }: { voice: UploadedMediaRef }) {
   )
 }
 
+function AuthorizationVideoSection({
+  projectId,
+  legalName,
+  authorizationVideo,
+  onChange,
+  onUploadActivity,
+  error,
+}: {
+  projectId: string
+  legalName: string
+  authorizationVideo?: UploadedMediaRef | null
+  onChange: (next: UploadedMediaRef | null) => void
+  onUploadActivity?: (change: number) => void
+  error?: string
+}) {
+  const { t } = usePortal()
+  const { authUser } = useDemo()
+  const [inputMode, setInputMode] = useState<"record" | "upload">("record")
+  const [recording, setRecording] = useState(false)
+  const [elapsedSec, setElapsedSec] = useState(0)
+  const [cameraError, setCameraError] = useState<string | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [localVideo, setLocalVideo] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+  const [resolvedVideo, setResolvedVideo] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+
+  const liveVideoRef = useRef<HTMLVideoElement | null>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+  const timerRef = useRef<number | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const localObjectUrlRef = useRef<{ fileId: string; url: string } | null>(null)
+
+  useEffect(() => {
+    if (!recording || !liveVideoRef.current || !streamRef.current) return
+    const el = liveVideoRef.current
+    el.srcObject = streamRef.current
+    void el.play().catch(() => undefined)
+  }, [recording])
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) window.clearInterval(timerRef.current)
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        mediaRecorderRef.current.stop()
+      }
+      streamRef.current?.getTracks().forEach((tr) => tr.stop())
+      if (localObjectUrlRef.current) {
+        URL.revokeObjectURL(localObjectUrlRef.current.url)
+        localObjectUrlRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const fileId = authorizationVideo?.fileId
+    if (
+      !fileId ||
+      isDirectMediaUrl(fileId) ||
+      localObjectUrlRef.current?.fileId === fileId
+    ) {
+      return
+    }
+    let cancelled = false
+    let revoke: (() => void) | undefined
+    void resolveFileSource(fileId).then((resolved) => {
+      if (cancelled) {
+        resolved?.revoke?.()
+        return
+      }
+      if (resolved?.url) {
+        revoke = resolved.revoke
+        setResolvedVideo({ fileId, url: resolved.url })
+      }
+    })
+    return () => {
+      cancelled = true
+      revoke?.()
+    }
+  }, [authorizationVideo?.fileId])
+
+  async function persistVideoBlob(
+    blob: Blob,
+    fileName: string,
+    durationSec?: number
+  ) {
+    setUploading(true)
+    onUploadActivity?.(1)
+    try {
+      const probed =
+        durationSec ?? (await probeVideoDuration(blob).catch(() => null))
+      const resolvedDur = probed ? Math.max(1, Math.round(probed)) : undefined
+      const file = new File([blob], fileName, {
+        type: blob.type || "video/webm",
+      })
+      const objectUrl = URL.createObjectURL(file)
+      let savedRef: UploadedMediaRef
+      try {
+        const remote = await uploadProjectFiles(
+          projectId,
+          "auxiliary",
+          [file],
+          { localOnly: authUser?.isDemo }
+        )
+        savedRef = {
+          fileId: remote[0].fileId,
+          name: remote[0].name,
+          contentType: remote[0].type || file.type,
+          size: remote[0].size || file.size,
+          durationSec: resolvedDur,
+          uploadedAt: new Date().toISOString(),
+        }
+      } catch {
+        const fallbackDataUrl = await readAsDataUrl(file)
+        savedRef = {
+          fileId: fallbackDataUrl,
+          name: file.name,
+          contentType: file.type,
+          size: file.size,
+          durationSec: resolvedDur,
+          uploadedAt: new Date().toISOString(),
+        }
+      }
+
+      if (localObjectUrlRef.current) {
+        URL.revokeObjectURL(localObjectUrlRef.current.url)
+      }
+      localObjectUrlRef.current = { fileId: savedRef.fileId, url: objectUrl }
+      setLocalVideo({ fileId: savedRef.fileId, url: objectUrl })
+      onChange(savedRef)
+      toast.success(t("授权视频已保存", "Authorization video saved"))
+    } finally {
+      onUploadActivity?.(-1)
+      setUploading(false)
+    }
+  }
+
+  function stopRecording() {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current)
+      timerRef.current = null
+    }
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== "inactive"
+    ) {
+      mediaRecorderRef.current.stop()
+    }
+    setRecording(false)
+  }
+
+  async function startRecording() {
+    setCameraError(null)
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setCameraError(
+        t(
+          "当前浏览器不支持网页录制视频，已切换至「上传视频」。",
+          "Camera recording is unavailable here. Switched to Upload Video."
+        )
+      )
+      setInputMode("upload")
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "user",
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      })
+      streamRef.current = stream
+      chunksRef.current = []
+      const preferredMime = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm",
+        "video/mp4",
+      ].find((m) => MediaRecorder.isTypeSupported(m))
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream)
+      mediaRecorderRef.current = recorder
+      const startedAt = Date.now()
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data)
+      }
+      recorder.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop())
+        if (liveVideoRef.current) {
+          liveVideoRef.current.srcObject = null
+        }
+        const mimeType = recorder.mimeType || preferredMime || "video/webm"
+        const blob = new Blob(chunksRef.current, { type: mimeType })
+        const ext = mimeType.includes("mp4") ? "mp4" : "webm"
+        const dur = Math.min(
+          AUTH_VIDEO_MAX_SECONDS,
+          Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+        )
+        void persistVideoBlob(blob, `authorization-statement-${dur}s.${ext}`, dur)
+      }
+
+      recorder.start(250)
+      setRecording(true)
+      setElapsedSec(0)
+      timerRef.current = window.setInterval(() => {
+        const secs = (Date.now() - startedAt) / 1000
+        if (secs >= AUTH_VIDEO_MAX_SECONDS) {
+          setElapsedSec(AUTH_VIDEO_MAX_SECONDS)
+          stopRecording()
+        } else {
+          setElapsedSec(secs)
+        }
+      }, 100)
+    } catch {
+      setCameraError(
+        t(
+          "无法开启摄像头或麦克风，请检查浏览器权限，或改用「上传视频」。",
+          "Camera or microphone access was denied. Please upload a recorded video instead."
+        )
+      )
+      setInputMode("upload")
+    }
+  }
+
+  async function handleVideoUpload(files: File[]) {
+    const file = files[0]
+    if (!file) return
+    if (file.size > AUTH_VIDEO_MAX_BYTES) {
+      toast.error(
+        t("视频文件需小于 100 MB。", "Video file must be under 100 MB.")
+      )
+      return
+    }
+    await persistVideoBlob(file, file.name)
+  }
+
+  const currentFileId = authorizationVideo?.fileId
+  const playableSrc = !currentFileId
+    ? null
+    : localVideo?.fileId === currentFileId
+      ? localVideo.url
+      : isDirectMediaUrl(currentFileId)
+        ? currentFileId
+        : resolvedVideo?.fileId === currentFileId
+          ? resolvedVideo.url
+          : null
+
+  const displayLegalName = legalName.trim() || "[your full legal name]"
+  const statementText = buildVideoAuthorizationStatement(legalName)
+
+  return (
+    <Card
+      aria-invalid={Boolean(error && !authorizationVideo) || undefined}
+      className={cn(
+        error && !authorizationVideo && "ring-1 ring-destructive/60"
+      )}
+    >
+      <CardHeader className="border-b">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-0.5">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <ShieldCheck className="size-4 text-foreground/80" aria-hidden="true" />
+              {t("身份与声音授权视频（仅首次录制）", "Authorization Video (One-Time)")} *
+            </CardTitle>
+            <CardDescription className="text-xs">
+              {t(
+                "仅需完成一次。请对着镜头用英文清晰朗读下方法律授权声明。",
+                "Recorded once per account. Read the statement below clearly on camera."
+              )}
+            </CardDescription>
+          </div>
+          {authorizationVideo && (
+            <Badge
+              variant="outline"
+              className="border-emerald-200 bg-emerald-50 text-xs text-emerald-700"
+            >
+              <CheckCircle2 className="mr-1 size-3" aria-hidden="true" />
+              {t("已保存授权视频", "Recorded")}
+            </Badge>
+          )}
+        </div>
+      </CardHeader>
+
+      <CardContent className="flex flex-col gap-4">
+        <div className="rounded-lg border border-border/80 bg-muted/35 px-3.5 py-3">
+          <p className="text-sm leading-relaxed text-foreground">
+            &ldquo;My name is{" "}
+            <span className="font-semibold underline decoration-primary/45 underline-offset-4">
+              {displayLegalName}
+            </span>
+            . I am the person whose likeness and voice will be used. I authorize
+            2301 Pictures, Inc. to create and use an AI avatar and AI voice of me
+            for the videos requested by me.&rdquo;
+          </p>
+          <span className="sr-only">{statementText}</span>
+        </div>
+
+        {cameraError && (
+          <Alert>
+            <AlertCircle aria-hidden="true" />
+            <AlertDescription className="text-xs">{cameraError}</AlertDescription>
+          </Alert>
+        )}
+
+        <Tabs
+          value={inputMode}
+          onValueChange={(v) => setInputMode(v as "record" | "upload")}
+        >
+          <TabsList className="w-fit">
+            <TabsTrigger value="record" className="gap-1.5 text-xs">
+              <Camera className="size-3.5" aria-hidden="true" />
+              {t("在线录制", "Record video")}
+            </TabsTrigger>
+            <TabsTrigger value="upload" className="gap-1.5 text-xs">
+              <Upload className="size-3.5" aria-hidden="true" />
+              {t("上传视频", "Upload video")}
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="record" className="pt-3">
+            <div className="flex flex-col gap-3">
+              <AnimatePresence initial={false}>
+                {recording && (
+                  <motion.div
+                    key="auth-camera-live"
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={v6SpringTransition}
+                    className="overflow-hidden"
+                  >
+                    <div className="relative aspect-video max-h-[260px] w-full overflow-hidden rounded-xl bg-brand-navy">
+                      <video
+                        ref={liveVideoRef}
+                        muted
+                        autoPlay
+                        playsInline
+                        className="size-full -scale-x-100 object-cover"
+                      />
+                      <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-2 rounded-full bg-brand-navy/85 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-xs">
+                        <span className="size-2 animate-pulse rounded-full bg-red-500" />
+                        <span>{t("录制中", "Recording")}</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.floor(elapsedSec)}s / {AUTH_VIDEO_MAX_SECONDS}s
+                        </span>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Video className="size-4 shrink-0 text-foreground/70" aria-hidden="true" />
+                  <span>
+                    {recording
+                      ? t("读完后点击「停止并保存」", "Click Stop & Save when finished")
+                      : authorizationVideo
+                        ? t("可随时重录并替换当前授权视频", "Re-record anytime to replace this clip")
+                        : t("点击右侧按钮开启摄像头并朗读声明", "Start camera and read the statement aloud")}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={recording ? "destructive" : "default"}
+                  disabled={uploading}
+                  onClick={() =>
+                    recording ? stopRecording() : void startRecording()
+                  }
+                >
+                  <AppMorphIcon
+                    icon={
+                      recording
+                        ? v6VideoRecordMorphIcons.active
+                        : v6VideoRecordMorphIcons.idle
+                    }
+                    spring={navMorphSpring}
+                    size={14}
+                    className="size-3.5"
+                  />
+                  {recording
+                    ? t("停止并保存", "Stop & Save")
+                    : authorizationVideo
+                      ? t("重新录制", "Re-record")
+                      : t("开始录制授权视频", "Record Statement")}
+                </Button>
+              </div>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="upload" className="pt-3">
+            <FileUpload
+              accept="video/mp4,video/webm,video/quicktime,video/*"
+              maxSize={AUTH_VIDEO_MAX_BYTES}
+              maxFiles={1}
+              disabled={uploading || recording}
+              onAccept={(files) => void handleVideoUpload(files)}
+              onFileReject={(file, message) => {
+                toast.error(`${file.name}: ${message}`)
+              }}
+            >
+              <FileUploadDropzone className="flex h-[156px] flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed bg-muted/25 px-6 text-center">
+                <Video className="size-6 text-muted-foreground" aria-hidden="true" />
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-sm font-medium">
+                    {t(
+                      "拖拽或上传 MP4 / MOV / WebM 授权视频",
+                      "Drop or upload MP4, MOV, or WebM video"
+                    )}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {t("文件大小不超过 100 MB。", "Up to 100 MB.")}
+                  </span>
+                </div>
+                <FileUploadTrigger asChild>
+                  <Button type="button" size="sm" disabled={uploading || recording}>
+                    <Upload data-icon="inline-start" aria-hidden="true" />
+                    {uploading
+                      ? t("上传中…", "Uploading…")
+                      : t("选择视频文件", "Choose Video File")}
+                  </Button>
+                </FileUploadTrigger>
+              </FileUploadDropzone>
+            </FileUpload>
+          </TabsContent>
+        </Tabs>
+
+        <AnimatePresence initial={false}>
+          {authorizationVideo && !recording && (
+            <motion.div
+              key="auth-video-preview"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2 text-xs font-medium">
+                    <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                    <span className="truncate">{authorizationVideo.name}</span>
+                    {authorizationVideo.durationSec ? (
+                      <Badge variant="outline" className="font-mono text-[0.6875rem]">
+                        {authorizationVideo.durationSec}s
+                      </Badge>
+                    ) : null}
+                    {authorizationVideo.size ? (
+                      <span className="font-mono text-[0.6875rem] font-normal text-muted-foreground">
+                        {formatFileSizeLabel(authorizationVideo.size)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {playableSrc && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() =>
+                          downloadFile(playableSrc, authorizationVideo.name)
+                        }
+                      >
+                        <Download data-icon="inline-start" aria-hidden="true" />
+                        {t("下载", "Download")}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        onChange(null)
+                        window.setTimeout(() => {
+                          if (localObjectUrlRef.current) {
+                            URL.revokeObjectURL(localObjectUrlRef.current.url)
+                            localObjectUrlRef.current = null
+                          }
+                          setLocalVideo(null)
+                          setResolvedVideo(null)
+                        }, 240)
+                      }}
+                    >
+                      <Trash2 data-icon="inline-start" aria-hidden="true" />
+                      {t("移除", "Remove")}
+                    </Button>
+                  </div>
+                </div>
+                {playableSrc && (
+                  <MediaPlayer
+                    key={playableSrc}
+                    label={authorizationVideo.name}
+                    className="aspect-video max-h-[240px] w-full overflow-hidden rounded-lg bg-brand-navy text-white"
+                  >
+                    <MediaPlayerVideo
+                      src={playableSrc}
+                      playsInline
+                      preload="metadata"
+                      className="size-full object-contain"
+                    />
+                    <MediaPlayerLoading />
+                    <MediaPlayerControls className="absolute inset-x-0 bottom-0 flex flex-col items-stretch gap-1 bg-gradient-to-t from-black/85 to-transparent p-2.5 pt-5 text-white">
+                      <MediaPlayerSeek />
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1">
+                          <MediaPlayerPlay aria-label={t("播放或暂停", "Play or pause")} />
+                          <MediaPlayerVolume />
+                          <MediaPlayerTime className="font-mono text-xs" />
+                        </div>
+                        <MediaPlayerFullscreen />
+                      </div>
+                    </MediaPlayerControls>
+                  </MediaPlayer>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {error && !authorizationVideo && (
+          <FieldError>{error}</FieldError>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function StepAboutYou({
+  projectId,
   about,
   onChange,
   errors,
@@ -353,7 +926,12 @@ export function StepAboutYou({
   activeAvatarVoice,
   usesExistingAvatar,
   onToggleReuseAvatar,
+  authorizationVideo,
+  onAuthorizationVideoChange,
+  showAuthorizationSection = false,
+  onUploadActivity,
 }: {
+  projectId: string
   about: ProjectAboutSnapshot
   onChange: (next: ProjectAboutSnapshot) => void
   errors: Record<string, string>
@@ -361,6 +939,10 @@ export function StepAboutYou({
   activeAvatarVoice?: UploadedMediaRef | null
   usesExistingAvatar?: boolean
   onToggleReuseAvatar?: (reuse: boolean) => void
+  authorizationVideo?: UploadedMediaRef | null
+  onAuthorizationVideoChange?: (next: UploadedMediaRef | null) => void
+  showAuthorizationSection?: boolean
+  onUploadActivity?: (change: number) => void
 }) {
   const { t, zh } = usePortal()
   const hasAboutContent = Boolean(
@@ -631,6 +1213,17 @@ export function StepAboutYou({
           </FieldGroup>
         </CardContent>
       </Card>
+
+      {showAuthorizationSection && onAuthorizationVideoChange && (
+        <AuthorizationVideoSection
+          projectId={projectId}
+          legalName={about.fullName}
+          authorizationVideo={authorizationVideo}
+          onChange={onAuthorizationVideoChange}
+          onUploadActivity={onUploadActivity}
+          error={errors.authorizationVideo}
+        />
+      )}
     </div>
   )
 }

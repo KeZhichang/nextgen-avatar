@@ -156,6 +156,11 @@ export const v6VoiceRecordMorphIcons: MorphIconPair = {
   active: Square,
 }
 
+export const v6VideoRecordMorphIcons: MorphIconPair = {
+  idle: Video,
+  active: Square,
+}
+
 export const v6ContentModeMorphIcons: Record<
   "own_script" | "help_write" | "find_topic",
   MorphIconPair
