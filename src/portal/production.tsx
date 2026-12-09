@@ -131,6 +131,7 @@ import {
 } from "./files"
 import {
   ActionLink,
+  DataPagination,
   FadeTransition,
   OrderIdLabel,
   PageWidth,
@@ -143,7 +144,7 @@ import {
   V6ProjectStatusBadge,
 } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
-import type { VideoProject } from "./v6-types"
+import { getApprovedDeliveries, type VideoProject } from "./v6-types"
 import { PortalVideo } from "./video"
 
 export function EditableOrderTitle({ order }: { order: Order }) {
@@ -870,6 +871,8 @@ function ClientOrderHubPage() {
   const prefersReducedMotion = useReducedMotion()
   const [listFilter, setListFilter] = useState<"all" | "action">("all")
   const [search, setSearch] = useState("")
+  const [queuePage, setQueuePage] = useState(1)
+  const queuePageSize = 8
   const [createOpen, setCreateOpen] = useState(false)
   const springTransition = prefersReducedMotion
     ? { duration: 0 }
@@ -937,6 +940,12 @@ function ClientOrderHubPage() {
       proj.id.toLowerCase().includes(keyword)
     )
   })
+  const queueTotalPages = Math.max(1, Math.ceil(filteredProjects.length / queuePageSize))
+  const safeQueuePage = Math.min(Math.max(1, queuePage), queueTotalPages)
+  const pagedProjects = filteredProjects.slice(
+    (safeQueuePage - 1) * queuePageSize,
+    safeQueuePage * queuePageSize
+  )
 
   function selectProject(proj: VideoProject) {
     void navigate(href("video-review", { project: proj.id }), {
@@ -955,7 +964,10 @@ function ClientOrderHubPage() {
             </h2>
             <Tabs
               value={listFilter}
-              onValueChange={(v) => setListFilter(v as "all" | "action")}
+              onValueChange={(v) => {
+                setListFilter(v as "all" | "action")
+                setQueuePage(1)
+              }}
             >
               <TabsList className="h-7 p-0.5">
                 <TabsTrigger value="all" className="h-6 px-2 text-[0.6875rem]">
@@ -974,7 +986,10 @@ function ClientOrderHubPage() {
             </InputGroupAddon>
             <InputGroupInput
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value)
+                setQueuePage(1)
+              }}
               placeholder={t("筛选视频项目名称…", "Filter videos…")}
               aria-label={t("筛选我的视频项目", "Filter my videos")}
               className="text-xs"
@@ -985,7 +1000,7 @@ function ClientOrderHubPage() {
         <ScrollArea className="min-h-0 flex-1">
           <LayoutGroup id="client-order-threads-group">
             <div className="flex flex-col divide-y">
-              {filteredProjects.map((proj) => {
+              {pagedProjects.map((proj) => {
                 const isSelected = proj.id === selectedProject.id
                 const styleText = proj.isTrial
                   ? t("尝鲜体验", "Trial")
@@ -1023,11 +1038,16 @@ function ClientOrderHubPage() {
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                         {proj.title || t("未命名视频项目", "Untitled Video")}
                       </span>
-                      {proj.deliveries.length > 0 && (
-                        <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">
-                          {proj.deliveries[proj.deliveries.length - 1]?.versionCode}
-                        </span>
-                      )}
+                      {(() => {
+                        const approved = getApprovedDeliveries(proj.deliveries)
+                        const latest = approved[approved.length - 1]
+                        if (!latest) return null
+                        return (
+                          <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground">
+                            {latest.versionCode}
+                          </span>
+                        )
+                      })()}
                     </div>
                   </button>
                 )
@@ -1042,6 +1062,16 @@ function ClientOrderHubPage() {
             </div>
           </LayoutGroup>
         </ScrollArea>
+        {filteredProjects.length > 0 && (
+          <DataPagination
+            compact
+            page={safeQueuePage}
+            pageSize={queuePageSize}
+            total={filteredProjects.length}
+            onPageChange={setQueuePage}
+            className="shrink-0"
+          />
+        )}
       </aside>
 
       {/* Right: Structured V6 Project Detail */}

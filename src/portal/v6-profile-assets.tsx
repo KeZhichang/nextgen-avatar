@@ -462,7 +462,7 @@ function AvatarEditorDialog({
         <DialogHeader className="border-b p-4 sm:p-5">
           <DialogTitle>{t("更新形象", "Update avatar")}</DialogTitle>
           <DialogDescription>
-            {t("照片、声音和造型偏好保存为形象草稿，当前数字人仍可使用。", "Save photos, voice, and preferences as an avatar draft. Your current avatar stays available.")}
+            {t("保存为形象草稿，不影响当前已生效数字人。", "Saved as draft; your active avatar stays available.")}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-5">
@@ -624,8 +624,8 @@ export function V6AvatarPreview() {
               </EmptyTitle>
               <EmptyDescription>
                 {t(
-                  "选定三视角照片后，即可在这里查看并复用数字人。",
-                  "Confirm your front, side, and half-body portraits to view and reuse your avatar here."
+                  "选定三视角照片后可在此复用。",
+                  "Confirm your 3-view photos to reuse your avatar here."
                 )}
               </EmptyDescription>
             </EmptyHeader>
@@ -633,7 +633,7 @@ export function V6AvatarPreview() {
               <EmptyContent>
                 <Button size="sm" onClick={() => setWizardMode(avatarDraft ? "draft" : "current")}>
                   <Plus data-icon="inline-start" aria-hidden="true" />
-                  {t("开始创建第一条视频", "Start First Video")}
+                  {t("新建视频", "New video")}
                 </Button>
               </EmptyContent>
             )}
@@ -671,7 +671,7 @@ export function V6AvatarPreview() {
             >
               <Plus data-icon="inline-start" aria-hidden="true" />
               {featuredAvatar.status === "ready"
-                ? t("使用此数字人制作视频", "Create video with avatar")
+                ? t("用此形象新建视频", "New video with avatar")
                 : t("新建视频", "New video")}
             </Button>
           )}
@@ -748,14 +748,8 @@ export function V6AvatarVersionHistory() {
     <Card size="sm">
       <CardHeader className="border-b">
         <CardTitle className="text-sm">
-          {t("历史数字人版本记录", "Avatar Version History")}
+          {t("历史形象版本", "Avatar Versions")}
         </CardTitle>
-        <CardDescription className="text-xs">
-          {t(
-            "新版本确认前不会覆盖已生效旧版，历史项目引用的版本保持不变。",
-            "Confirmed versions stay preserved until a new version is explicitly approved."
-          )}
-        </CardDescription>
       </CardHeader>
       <CardContent className="pt-4">
         <ItemGroup>
@@ -814,9 +808,6 @@ export function V6BrandProfileSection() {
     <Card className="@container/brand" role="region" aria-labelledby="profile-brand-title">
       <CardHeader>
         <CardTitle><h2 id="profile-brand-title">{t("默认品牌名片", "Default Brand Profile")}</h2></CardTitle>
-        <CardDescription className="text-xs">
-          {t("创建新视频时会自动带入这里的品牌与字幕设置。", "These brand and subtitle preferences prefill new videos.")}
-        </CardDescription>
         {!editing && (
           <CardAction>
             <Button
@@ -1030,12 +1021,12 @@ function BrandProfileEditor({ onExit }: { onExit: () => void }) {
             />
             <FieldContent>
               <FieldLabel htmlFor="prof-ending-card">
-                {t("默认添加片尾名片（Ending Card）", "Include ending card by default")}
+                {t("默认添加片尾名片", "Include ending card")}
               </FieldLabel>
               <FieldDescription className="text-xs">
                 {t(
-                  "仅展示您主动填写的公开信息，不会自动暴露账号邮箱。",
-                  "Shows only public details you enter below."
+                  "仅展示此处填写的公开信息，不暴露账号邮箱。",
+                  "Shows only public details entered below."
                 )}
               </FieldDescription>
             </FieldContent>
@@ -1300,14 +1291,8 @@ function BrandProfileEditor({ onExit }: { onExit: () => void }) {
                 />
                 <FieldContent>
                   <FieldLabel htmlFor="prof-subtitles-switch">
-                    {t("默认开启屏幕字幕", "Include subtitles by default")}
+                    {t("默认开启字幕", "Include subtitles")}
                   </FieldLabel>
-                  <FieldDescription className="text-xs">
-                    {t(
-                      "开启后团队会为成片自动匹配品牌风格字幕。",
-                      "Studio adds clean on-screen captions matching your brand."
-                    )}
-                  </FieldDescription>
                 </FieldContent>
               </Field>
             </div>

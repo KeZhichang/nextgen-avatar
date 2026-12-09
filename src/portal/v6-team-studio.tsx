@@ -19,6 +19,7 @@ import {
   PenLine,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -26,6 +27,7 @@ import {
   Upload,
   UserCheck,
   Video,
+  X,
 } from "lucide-react"
 import { cn } from "cn"
 import { toast } from "sonner"
@@ -119,7 +121,7 @@ import {
   resolveFileSource,
   uploadProjectFiles,
 } from "./files"
-import { ActionLink, SmoothHeight } from "./layout"
+import { ActionLink, DataPagination, SmoothHeight } from "./layout"
 import {
   AppMorphIcon,
   statusMorphSpring,
@@ -129,7 +131,11 @@ import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
 import {
   formatSpokenLanguageLabel,
+  getApprovedDeliveries,
   getCreativeBriefLabels,
+  getNextDeliveryVersionCode,
+  getPendingDelivery,
+  isDeliveryApproved,
   LEDGER_EVENT_LABELS,
   v6SpringTransition,
   type AvatarCandidateImage,
@@ -295,6 +301,76 @@ function ResolvedVoicePlayer({ voice }: { voice: UploadedMediaRef }) {
   )
 }
 
+function ResolvedDeliveryPlayer({
+  fileId,
+  label,
+}: {
+  fileId?: string | null
+  label: string
+}) {
+  const { t } = usePortal()
+  const [resolved, setResolved] = useState<{
+    fileId: string
+    url: string
+  } | null>(null)
+
+  useEffect(() => {
+    if (!fileId || isDirectUrl(fileId)) return
+    let active = true
+    let revoke: (() => void) | undefined
+    void resolveFileSource(fileId).then((res) => {
+      if (!active) {
+        res?.revoke?.()
+        return
+      }
+      if (res?.url) {
+        revoke = res.revoke
+        setResolved({ fileId, url: res.url })
+      }
+    })
+    return () => {
+      active = false
+      revoke?.()
+    }
+  }, [fileId])
+
+  const src =
+    fileId && isDirectUrl(fileId)
+      ? fileId
+      : fileId && resolved?.fileId === fileId
+        ? resolved.url
+        : sampleVideo
+
+  return (
+    <div className="overflow-hidden rounded-xl bg-brand-navy">
+      <MediaPlayer
+        key={fileId || label}
+        label={label}
+        className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
+      >
+        <MediaPlayerVideo
+          src={src}
+          playsInline
+          preload="metadata"
+          className="size-full object-contain"
+        />
+        <MediaPlayerLoading />
+        <MediaPlayerControls className="absolute inset-x-0 bottom-0 flex flex-col items-stretch gap-1 bg-gradient-to-t from-black/85 to-transparent p-2.5 pt-5 text-white">
+          <MediaPlayerSeek />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <MediaPlayerPlay aria-label={t("播放或暂停", "Play or pause")} />
+              <MediaPlayerVolume />
+              <MediaPlayerTime className="font-mono text-xs" />
+            </div>
+            <MediaPlayerFullscreen />
+          </div>
+        </MediaPlayerControls>
+      </MediaPlayer>
+    </div>
+  )
+}
+
 const TEAM_CATEGORIES: ReadonlyArray<{
   id: CandidateCategory
   zh: string
@@ -306,7 +382,7 @@ const TEAM_CATEGORIES: ReadonlyArray<{
 ]
 
 const TEAM_QUEUE_STATUSES: Record<
-  "team" | "client" | "production" | "revision" | "delivered",
+  "team" | "client" | "production" | "approval" | "revision" | "delivered",
   VideoProjectStatus[]
 > = {
   team: ["submitted", "preparing_avatar", "revision_in_progress"],
@@ -317,6 +393,7 @@ const TEAM_QUEUE_STATUSES: Record<
     "payment_required",
   ],
   production: ["in_production"],
+  approval: ["pending_approval"],
   revision: ["revision_in_progress"],
   delivered: ["ready_to_download"],
 }
@@ -354,12 +431,23 @@ export function V6AdminProjectsPage() {
 
   const canViewAll = can("orders:view_all")
   const canAssign = can("orders:assign")
+  const canDeliverFinal = can("production:deliver_final")
 
   const [topView, setTopView] = useState<"tasks" | "ledger">("tasks")
   const [filter, setFilter] = useState<
-    "all" | "team" | "client" | "production" | "revision" | "delivered"
+    | "all"
+    | "team"
+    | "client"
+    | "production"
+    | "approval"
+    | "revision"
+    | "delivered"
   >("all")
   const [search, setSearch] = useState("")
+  const [taskPage, setTaskPage] = useState(1)
+  const [taskPageSize, setTaskPageSize] = useState(10)
+  const [ledgerPage, setLedgerPage] = useState(1)
+  const [ledgerPageSize, setLedgerPageSize] = useState(10)
 
   const assignableMembers = useMemo(
     () =>
@@ -400,6 +488,9 @@ export function V6AdminProjectsPage() {
       production: visibleProjects.filter((p) =>
         TEAM_QUEUE_STATUSES.production.includes(p.status)
       ).length,
+      approval: visibleProjects.filter((p) =>
+        TEAM_QUEUE_STATUSES.approval.includes(p.status)
+      ).length,
       revision: visibleProjects.filter((p) =>
         TEAM_QUEUE_STATUSES.revision.includes(p.status)
       ).length,
@@ -429,6 +520,20 @@ export function V6AdminProjectsPage() {
     })
   }, [visibleProjects, filter, search])
 
+  const taskTotalPages = Math.max(1, Math.ceil(filteredProjects.length / taskPageSize))
+  const safeTaskPage = Math.min(Math.max(1, taskPage), taskTotalPages)
+  const pagedProjects = filteredProjects.slice(
+    (safeTaskPage - 1) * taskPageSize,
+    safeTaskPage * taskPageSize
+  )
+
+  const ledgerTotalPages = Math.max(1, Math.ceil(ledger.length / ledgerPageSize))
+  const safeLedgerPage = Math.min(Math.max(1, ledgerPage), ledgerTotalPages)
+  const pagedLedger = ledger.slice(
+    (safeLedgerPage - 1) * ledgerPageSize,
+    safeLedgerPage * ledgerPageSize
+  )
+
   async function handleAssign(proj: VideoProject, memberId: string) {
     const picked = assignableMembers.find((m) => m.id === memberId)
     const ok = await studioUpdateProjectStatus(proj.id, proj.status, {
@@ -455,9 +560,6 @@ export function V6AdminProjectsPage() {
               {counts.team}
             </CardTitle>
           </CardHeader>
-          <CardFooter className="text-xs text-muted-foreground">
-            {t("含新提交、准备候选图与待修改", "Submitted, preparing, revisions")}
-          </CardFooter>
         </Card>
 
         <Card className="@container/card">
@@ -467,9 +569,6 @@ export function V6AdminProjectsPage() {
               {counts.client}
             </CardTitle>
           </CardHeader>
-          <CardFooter className="text-xs text-muted-foreground">
-            {t("待 18 选 3、待审台词或补资料", "Identity, script, or missing info")}
-          </CardFooter>
         </Card>
 
         <Card className="@container/card">
@@ -479,9 +578,14 @@ export function V6AdminProjectsPage() {
               {counts.production}
             </CardTitle>
           </CardHeader>
-          <CardFooter className="text-xs text-muted-foreground">
-            {t("已锁定三视角形象与台词定稿", "Identity & script locked")}
-          </CardFooter>
+          {counts.approval > 0 && (
+            <CardFooter className="text-xs text-muted-foreground">
+              {t(
+                `待审批 ${counts.approval}`,
+                `${counts.approval} awaiting approval`
+              )}
+            </CardFooter>
+          )}
         </Card>
 
         <Card className="@container/card">
@@ -491,9 +595,6 @@ export function V6AdminProjectsPage() {
               {counts.delivered}
             </CardTitle>
           </CardHeader>
-          <CardFooter className="text-xs text-muted-foreground">
-            {t("客户可随时在线观看与下载", "Ready for client download")}
-          </CardFooter>
         </Card>
       </div>
 
@@ -537,17 +638,19 @@ export function V6AdminProjectsPage() {
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6">
             <Tabs
               value={filter}
-              onValueChange={(v) =>
+              onValueChange={(v) => {
                 setFilter(
                   v as
                     | "all"
                     | "team"
                     | "client"
                     | "production"
+                    | "approval"
                     | "revision"
                     | "delivered"
                 )
-              }
+                setTaskPage(1)
+              }}
             >
               <TabsList className="flex-wrap">
                 <TabsTrigger value="all" className="text-xs">
@@ -561,6 +664,9 @@ export function V6AdminProjectsPage() {
                 </TabsTrigger>
                 <TabsTrigger value="production" className="text-xs">
                   {t("正式制作", "Production")} ({counts.production})
+                </TabsTrigger>
+                <TabsTrigger value="approval" className="text-xs">
+                  {t("待审批", "Approval")} ({counts.approval})
                 </TabsTrigger>
                 <TabsTrigger value="revision" className="text-xs">
                   {t("待修改", "Revision")} ({counts.revision})
@@ -577,7 +683,10 @@ export function V6AdminProjectsPage() {
               </InputGroupAddon>
               <InputGroupInput
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value)
+                  setTaskPage(1)
+                }}
                 placeholder={t("搜索项目、客户或公司…", "Search project or client…")}
                 aria-label={t("搜索制作任务", "Search tasks")}
               />
@@ -608,13 +717,13 @@ export function V6AdminProjectsPage() {
                 </TableHeader>
                 <TableBody>
                   <AnimatePresence initial={false}>
-                    {filteredProjects.length > 0 ? (
-                      filteredProjects.map((proj) => {
+                    {pagedProjects.length > 0 ? (
+                      pagedProjects.map((proj) => {
                         const styleLabel = proj.isTrial
                           ? t("尝鲜体验", "Trial")
                           : proj.videoStyle === "cinematic"
-                            ? "AI Cinematic"
-                            : "AI Presenter"
+                            ? t("AI 电影口播", "AI Cinematic")
+                            : t("AI 标准口播", "AI Presenter")
                         const latestDelivery =
                           proj.deliveries[proj.deliveries.length - 1]
                         return (
@@ -649,9 +758,24 @@ export function V6AdminProjectsPage() {
                                       <span>·</span>
                                       <Badge
                                         variant="outline"
-                                        className="h-4 px-1 font-mono text-[0.625rem]"
+                                        className={cn(
+                                          "h-4 px-1 font-mono text-[0.625rem]",
+                                          latestDelivery.approvalStatus ===
+                                            "pending" &&
+                                            "border-amber-300 bg-amber-50 text-amber-900",
+                                          latestDelivery.approvalStatus ===
+                                            "rejected" &&
+                                            "border-destructive/40 text-destructive"
+                                        )}
                                       >
                                         {latestDelivery.versionCode}
+                                        {latestDelivery.approvalStatus ===
+                                        "pending"
+                                          ? ` · ${t("待审", "Pending")}`
+                                          : latestDelivery.approvalStatus ===
+                                              "rejected"
+                                            ? ` · ${t("驳回", "Rejected")}`
+                                            : ""}
                                       </Badge>
                                     </>
                                   )}
@@ -676,6 +800,7 @@ export function V6AdminProjectsPage() {
                               <V6ProjectStatusBadge
                                 status={proj.status}
                                 zh={zh}
+                                audience="studio"
                               />
                             </TableCell>
                             <TableCell className="py-3.5">
@@ -718,6 +843,8 @@ export function V6AdminProjectsPage() {
                               <ActionLink
                                 size="sm"
                                 variant={
+                                  (proj.status === "pending_approval" &&
+                                    canDeliverFinal) ||
                                   TEAM_QUEUE_STATUSES.team.includes(proj.status)
                                     ? "default"
                                     : "outline"
@@ -726,7 +853,10 @@ export function V6AdminProjectsPage() {
                                   project: proj.id,
                                 })}
                               >
-                                {t("进入处理", "Open")}
+                                {proj.status === "pending_approval" &&
+                                canDeliverFinal
+                                  ? t("审批交付", "Review")
+                                  : t("进入处理", "Open")}
                                 <ArrowRight
                                   data-icon="inline-end"
                                   aria-hidden="true"
@@ -765,6 +895,18 @@ export function V6AdminProjectsPage() {
                   </AnimatePresence>
                 </TableBody>
               </Table>
+              {filteredProjects.length > 0 && (
+                <DataPagination
+                  page={safeTaskPage}
+                  pageSize={taskPageSize}
+                  total={filteredProjects.length}
+                  onPageChange={setTaskPage}
+                  onPageSizeChange={(nextSize) => {
+                    setTaskPageSize(nextSize)
+                    setTaskPage(1)
+                  }}
+                />
+              )}
             </SmoothHeight>
           </CardContent>
         </Card>
@@ -828,7 +970,7 @@ export function V6AdminProjectsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {ledger.map((row) => {
+                  {pagedLedger.map((row) => {
                     const ev = LEDGER_EVENT_LABELS[row.eventType] ?? {
                       zh: row.eventType,
                       en: row.eventType,
@@ -868,6 +1010,18 @@ export function V6AdminProjectsPage() {
                   })}
                 </TableBody>
               </Table>
+              {ledger.length > 0 && (
+                <DataPagination
+                  page={safeLedgerPage}
+                  pageSize={ledgerPageSize}
+                  total={ledger.length}
+                  onPageChange={setLedgerPage}
+                  onPageSizeChange={(nextSize) => {
+                    setLedgerPageSize(nextSize)
+                    setLedgerPage(1)
+                  }}
+                />
+              )}
             </CardContent>
           </Card>
         </div>
@@ -1063,14 +1217,8 @@ function StudioCandidateManager({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-0.5">
               <CardTitle className="text-sm">
-                {t("三类人物候选图管理（3 × 6 = 18 张）", "3-View Candidate Manager (18 total)")}
+                {t("候选图管理 (18 张)", "Candidate Manager (18)")}
               </CardTitle>
-              <CardDescription className="text-xs">
-                {t(
-                  "正脸特写、侧脸、半身每类满 6 张后才可统一发布给客户挑选确认。",
-                  "Upload 6 cohesive images per category; publish once all 18 are ready."
-                )}
-              </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge
@@ -1283,11 +1431,16 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
     studioUpdateProjectStatus,
     studioRequestMissingInfo,
     studioSubmitScriptForApproval,
+    studioSubmitForApproval,
+    adminApproveDelivery,
+    adminRejectDelivery,
     studioDeliverVideo,
     addProjectNote,
   } = useV6Studio()
 
+  const isAdmin = member?.roleId === "admin"
   const canAssign = can("orders:assign")
+  const canDeliverFinal = can("production:deliver_final")
   const [etaDraft, setEtaDraft] = useState(project.estimatedDeliveryDate || "")
   const [savingEta, setSavingEta] = useState(false)
   const [statusBusy, setStatusBusy] = useState(false)
@@ -1313,6 +1466,10 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
   const [deliveryRes, setDeliveryRes] = useState("1080p")
   const [deliveryNotes, setDeliveryNotes] = useState("")
   const [publishingDelivery, setPublishingDelivery] = useState(false)
+  const [approvingId, setApprovingId] = useState<string | null>(null)
+  const [rejectOpen, setRejectOpen] = useState(false)
+  const [rejectReason, setRejectReason] = useState("")
+  const [rejecting, setRejecting] = useState(false)
 
   // Studio note state
   const [noteBody, setNoteBody] = useState("")
@@ -1340,6 +1497,21 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
     [notes, project.id]
   )
 
+  const pendingDelivery = useMemo(
+    () => getPendingDelivery(project.deliveries),
+    [project.deliveries]
+  )
+  const approvedDeliveries = useMemo(
+    () => getApprovedDeliveries(project.deliveries),
+    [project.deliveries]
+  )
+  const nextVersionCode = getNextDeliveryVersionCode(project.deliveries)
+  const latestRejectedDelivery = useMemo(() => {
+    if (pendingDelivery) return undefined
+    const latest = project.deliveries[project.deliveries.length - 1]
+    return latest?.approvalStatus === "rejected" ? latest : undefined
+  }, [pendingDelivery, project.deliveries])
+
   // Production gate checks (V6 Section 6 & 10)
   const identityConfirmed = useMemo(() => {
     if (project.usesExistingAvatar) return true
@@ -1356,6 +1528,8 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
   )
   const scriptReady =
     project.contentSpec.entryMode === "own_script" ||
+    (project.contentSpec.entryMode === "help_write" &&
+      Boolean(project.contentSpec.scriptText.trim())) ||
     Boolean(project.scriptApprovedAt)
   const canEnterProduction =
     identityConfirmed && !hasOpenMissingInfo && scriptReady
@@ -1363,8 +1537,8 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
   const styleLabel = project.isTrial
     ? t("尝鲜体验 · AI 标准口播", "Trial · AI Presenter")
     : project.videoStyle === "cinematic"
-      ? "AI Cinematic"
-      : "AI Presenter"
+      ? t("AI 电影口播", "AI Cinematic")
+      : t("AI 标准口播", "AI Presenter")
 
   async function handleSaveEta() {
     setSavingEta(true)
@@ -1463,7 +1637,14 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
         const url = URL.createObjectURL(file)
         setDeliveryFile({ fileId: url, fileName: file.name })
       }
-      toast.success(t("视频文件已就绪，点击发布即可交付", "Video file ready to publish"))
+      toast.success(
+        canDeliverFinal
+          ? t("视频文件已就绪，点击发布即可交付", "Video file ready to publish")
+          : t(
+              "视频文件已就绪，点击提交即可送管理员审批",
+              "Video file ready to submit for approval"
+            )
+      )
     } finally {
       setUploadingDelivery(false)
     }
@@ -1476,29 +1657,108 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
     }
     setPublishingDelivery(true)
     try {
-      const res = await studioDeliverVideo({
-        projectId: project.id,
-        fileId: deliveryFile.fileId,
-        fileName: deliveryFile.fileName,
-        aspectRatio: project.contentSpec.aspectRatio,
-        resolution: deliveryRes,
-        notes: deliveryNotes.trim(),
-        uploadedBy: member?.name || "Studio Producer",
-      })
-      if (res.ok) {
-        setDeliveryFile(null)
-        setDeliveryNotes("")
-        toast.success(
-          t(
-            "成片已发布给客户，客户端状态已更新为「已交付 · 可下载」。",
-            "Video delivered. Client can now watch and download."
+      if (canDeliverFinal) {
+        const res = await studioDeliverVideo({
+          projectId: project.id,
+          fileId: deliveryFile.fileId,
+          fileName: deliveryFile.fileName,
+          aspectRatio: project.contentSpec.aspectRatio,
+          resolution: deliveryRes,
+          notes: deliveryNotes.trim(),
+          uploadedBy: member?.name || "Admin",
+        })
+        if (res.ok) {
+          setDeliveryFile(null)
+          setDeliveryNotes("")
+          toast.success(
+            t(
+              "成片已发布给客户，客户端状态已更新为「已交付 · 可下载」。",
+              "Video delivered. Client can now watch and download."
+            )
           )
-        )
+        } else {
+          toast.error(t("发布失败，请重试", "Could not publish delivery"))
+        }
       } else {
-        toast.error(t("发布失败，请重试", "Could not publish delivery"))
+        const res = await studioSubmitForApproval({
+          projectId: project.id,
+          fileId: deliveryFile.fileId,
+          fileName: deliveryFile.fileName,
+          aspectRatio: project.contentSpec.aspectRatio,
+          resolution: deliveryRes,
+          notes: deliveryNotes.trim(),
+          uploadedBy: member?.name || "Studio Producer",
+        })
+        if (res.ok) {
+          setDeliveryFile(null)
+          setDeliveryNotes("")
+          toast.success(
+            t(
+              "已提交给管理员审批，管理员确认后将统一交付给客户。",
+              "Submitted for admin approval. Admin will publish to client after review."
+            )
+          )
+        } else {
+          toast.error(t("提交审批失败，请重试", "Could not submit for approval"))
+        }
       }
     } finally {
       setPublishingDelivery(false)
+    }
+  }
+
+  async function handleApprovePending(deliveryId: string) {
+    setApprovingId(deliveryId)
+    try {
+      const res = await adminApproveDelivery({
+        projectId: project.id,
+        deliveryId,
+        reviewedBy: member?.name || "Admin",
+      })
+      if (res.ok) {
+        setRejectOpen(false)
+        setRejectReason("")
+        toast.success(
+          t(
+            "审批通过！成片已交付给客户，客户现在可在线观看与下载。",
+            "Approved and delivered. Client can now watch and download."
+          )
+        )
+      } else {
+        toast.error(t("审批交付失败，请重试", "Could not approve delivery"))
+      }
+    } finally {
+      setApprovingId(null)
+    }
+  }
+
+  async function handleRejectPending(deliveryId: string) {
+    if (!rejectReason.trim()) {
+      toast.error(t("请填写驳回原因或修改意见", "Please enter a rejection reason"))
+      return
+    }
+    setRejecting(true)
+    try {
+      const res = await adminRejectDelivery({
+        projectId: project.id,
+        deliveryId,
+        reason: rejectReason.trim(),
+        reviewedBy: member?.name || "Admin",
+      })
+      if (res.ok) {
+        setRejectReason("")
+        setRejectOpen(false)
+        toast.success(
+          t(
+            "已驳回该待审版本，项目已退回给制作人员修改重传。",
+            "Rejected and returned to producer for revision."
+          )
+        )
+      } else {
+        toast.error(t("驳回操作失败，请重试", "Could not reject delivery"))
+      }
+    } finally {
+      setRejecting(false)
     }
   }
 
@@ -1516,7 +1776,8 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
             ? "identity"
             : project.status === "revision_in_progress"
               ? "revision"
-              : project.status === "ready_to_download"
+              : project.status === "ready_to_download" ||
+                  project.status === "pending_approval"
                 ? "delivery"
                 : "production",
         body: noteBody.trim(),
@@ -1539,7 +1800,11 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
             <h2 className="truncate text-base font-semibold text-foreground">
               {project.title || t("未命名项目", "Untitled Project")}
             </h2>
-            <V6ProjectStatusBadge status={project.status} zh={zh} />
+            <V6ProjectStatusBadge
+              status={project.status}
+              zh={zh}
+              audience="studio"
+            />
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             <span>
@@ -1636,10 +1901,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Calendar className="size-4 shrink-0" aria-hidden="true" />
                 <span>
-                  {t(
-                    "预计交付时间（仅团队填写后才对客户展示）",
-                    "Estimated delivery (shown to client only when set)"
-                  )}
+                  {t("预计交付", "Est. delivery")}
                 </span>
               </div>
               <div className="flex w-full items-center gap-2 sm:w-auto">
@@ -1648,8 +1910,8 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                     value={etaDraft}
                     onChange={(e) => setEtaDraft(e.target.value)}
                     placeholder={t(
-                      "例如：2026-12-08 或 确认后 48 小时内",
-                      "e.g. Dec 8 or Within 48h"
+                      "如 2026-12-08",
+                      "e.g. Dec 8 or 48h"
                     )}
                     className="text-xs"
                   />
@@ -1667,11 +1929,13 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
           </Card>
 
           <Tabs
+            key={`${project.id}-${isAdmin ? "admin" : "staff"}`}
             defaultValue={
               project.status === "preparing_avatar" ||
               project.status === "awaiting_identity"
                 ? "candidates"
                 : project.status === "in_production" ||
+                    project.status === "pending_approval" ||
                     project.status === "ready_to_download" ||
                     project.status === "revision_in_progress"
                   ? "delivery"
@@ -1681,20 +1945,22 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
             <TabsList className="w-full flex-wrap">
               <TabsTrigger value="brief" className="flex-1 gap-1.5 text-xs">
                 <FileText className="size-3.5" aria-hidden="true" />
-                {t("客户资料与需求", "Brief & Materials")}
+                {t("资料需求", "Brief")}
               </TabsTrigger>
               <TabsTrigger value="candidates" className="flex-1 gap-1.5 text-xs">
                 <UserCheck className="size-3.5" aria-hidden="true" />
-                {t("三类候选图 (18图)", "18 Candidates")}
+                {t("候选图", "Candidates")}
               </TabsTrigger>
               <TabsTrigger value="delivery" className="flex-1 gap-1.5 text-xs">
                 <Film className="size-3.5" aria-hidden="true" />
-                {t("台词与成片交付", "Script & Delivery")}
+                {t("台词与交付", "Delivery")}
               </TabsTrigger>
-              <TabsTrigger value="notes" className="flex-1 gap-1.5 text-xs">
-                <PenLine className="size-3.5" aria-hidden="true" />
-                {t("项目留言", "Notes")} ({projectNotes.length})
-              </TabsTrigger>
+              {isAdmin && (
+                <TabsTrigger value="notes" className="flex-1 gap-1.5 text-xs">
+                  <PenLine className="size-3.5" aria-hidden="true" />
+                  {t("留言", "Notes")} ({projectNotes.length})
+                </TabsTrigger>
+              )}
             </TabsList>
 
             {/* Tab 1: Brief & Raw Materials */}
@@ -2094,6 +2360,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                         !canEnterProduction ||
                         statusBusy ||
                         project.status === "in_production" ||
+                        project.status === "pending_approval" ||
                         project.status === "ready_to_download"
                       }
                       onClick={() => void handleMoveStatus("in_production")}
@@ -2204,19 +2471,204 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                 </CardContent>
               </Card>
 
+              {/* Pending Admin Approval Card */}
+              {pendingDelivery && (
+                <Card className="border-amber-200/90">
+                  <CardHeader className="border-b">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <ShieldCheck
+                          className="size-4 text-amber-700"
+                          aria-hidden="true"
+                        />
+                        <CardTitle className="text-sm">
+                          {t(
+                            `待审批成片 · ${pendingDelivery.versionCode}`,
+                            `Pending Approval · ${pendingDelivery.versionCode}`
+                          )}
+                        </CardTitle>
+                        <Badge
+                          variant="outline"
+                          className="border-amber-300 bg-amber-50 text-[0.6875rem] text-amber-900"
+                        >
+                          {t("待审批", "Pending")}
+                        </Badge>
+                      </div>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {pendingDelivery.uploadedBy} ·{" "}
+                        {formatDateTime(pendingDelivery.createdAt, zh)}
+                      </span>
+                    </div>
+                    <CardDescription className="text-xs">
+                      {pendingDelivery.fileName} · {pendingDelivery.resolution} ·{" "}
+                      {pendingDelivery.aspectRatio}
+                      {pendingDelivery.notes
+                        ? ` · ${pendingDelivery.notes}`
+                        : ""}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="flex flex-col gap-3 pt-4">
+                    <ResolvedDeliveryPlayer
+                      fileId={pendingDelivery.fileId}
+                      label={pendingDelivery.fileName}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        onClick={() =>
+                          void downloadOrderFile(
+                            pendingDelivery.fileId,
+                            sampleVideo,
+                            pendingDelivery.fileName
+                          )
+                        }
+                      >
+                        <Download data-icon="inline-start" aria-hidden="true" />
+                        {t("下载检查", "Download")}
+                      </Button>
+                    </div>
+
+                    {!canDeliverFinal && (
+                      <Alert>
+                        <Clock aria-hidden="true" />
+                        <AlertTitle>
+                          {t("已提交管理员审批", "Submitted for approval")}
+                        </AlertTitle>
+                        <AlertDescription className="text-xs">
+                          {t(
+                            "审批通过前客户不可见；如需替换，可在下方重新上传。",
+                            "Hidden from client until approved. Upload below to replace."
+                          )}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+
+                    {canDeliverFinal && rejectOpen && (
+                      <div className="flex flex-col gap-2.5 rounded-xl border border-destructive/30 bg-destructive/5 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            {t(
+                              "填写内部驳回意见（仅制作团队可见）",
+                              "Internal rejection feedback (studio only)"
+                            )}
+                          </span>
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            onClick={() => setRejectOpen(false)}
+                            aria-label={t("取消", "Cancel")}
+                          >
+                            <X aria-hidden="true" />
+                          </Button>
+                        </div>
+                        <InputGroup className="bg-background">
+                          <InputGroupTextarea
+                            rows={2}
+                            value={rejectReason}
+                            onChange={(e) => setRejectReason(e.target.value)}
+                            placeholder={t(
+                              "请说明需要修改的画面、口播或字幕问题…",
+                              "Describe what the producer should revise before re-submitting…"
+                            )}
+                          />
+                          <InputGroupAddon
+                            align="block-end"
+                            className="justify-end border-t border-border/50 py-1.5"
+                          >
+                            <InputGroupButton
+                              variant="destructive"
+                              disabled={rejecting || !rejectReason.trim()}
+                              onClick={() =>
+                                void handleRejectPending(pendingDelivery.id)
+                              }
+                            >
+                              {rejecting && <Spinner />}
+                              {t("确认驳回", "Confirm Reject")}
+                            </InputGroupButton>
+                          </InputGroupAddon>
+                        </InputGroup>
+                      </div>
+                    )}
+                  </CardContent>
+                  {canDeliverFinal && (
+                    <CardFooter className="flex-wrap justify-between gap-3 border-t bg-muted/20">
+                      <span className="text-xs text-muted-foreground">
+                        {approvedDeliveries.length === 0 &&
+                        !project.entitlementConsumedAt
+                          ? t(
+                              "通过后将核销额度并通知客户",
+                              "Consumes credit and notifies client"
+                            )
+                          : t(
+                              "通过后将更新客户成片并通知",
+                              "Publishes revision to client"
+                            )}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={approvingId === pendingDelivery.id || rejecting}
+                          onClick={() => setRejectOpen((v) => !v)}
+                        >
+                          <RotateCcw data-icon="inline-start" aria-hidden="true" />
+                          {t("驳回", "Reject")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={approvingId === pendingDelivery.id || rejecting}
+                          onClick={() =>
+                            void handleApprovePending(pendingDelivery.id)
+                          }
+                        >
+                          {approvingId === pendingDelivery.id ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <CheckCircle2
+                              data-icon="inline-start"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {t("通过并交付", "Approve & Deliver")}
+                        </Button>
+                      </div>
+                    </CardFooter>
+                  )}
+                </Card>
+              )}
+
+              {/* Rejection Notice when returned to producer */}
+              {latestRejectedDelivery && (
+                <Alert variant="destructive">
+                  <AlertCircle aria-hidden="true" />
+                  <AlertTitle>
+                    {t(
+                      `上次提交 (${latestRejectedDelivery.versionCode}) 未通过审批`,
+                      `Previous submission (${latestRejectedDelivery.versionCode}) was rejected`
+                    )}
+                  </AlertTitle>
+                  <AlertDescription className="text-xs">
+                    {latestRejectedDelivery.reviewNote ||
+                      t("请按管理员要求调整后重新上传提交。", "Please revise and resubmit.")}
+                    {latestRejectedDelivery.reviewedBy
+                      ? ` — ${latestRejectedDelivery.reviewedBy}`
+                      : ""}
+                  </AlertDescription>
+                </Alert>
+              )}
+
               {/* Final / Revision Delivery Uploader */}
               <Card>
                 <CardHeader className="border-b">
                   <CardTitle className="text-sm">
-                    {project.deliveries.length > 0
-                      ? t(
-                          `上传修改版成片（将发布为 v${project.deliveries.length + 1}.0，不重复扣额度）`,
-                          `Upload Revision (v${project.deliveries.length + 1}.0 · no extra credit)`
-                        )
-                      : t(
-                          "上传最终无水印成片（首次交付将核销预留额度）",
-                          "Upload Final Delivery (v1.0)"
-                        )}
+                    {canDeliverFinal
+                      ? t(`上传正式成片 (${nextVersionCode})`, `Upload Final (${nextVersionCode})`)
+                      : t(`上传待审成片 (${nextVersionCode})`, `Upload for Approval (${nextVersionCode})`)}
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-3 pt-4">
@@ -2317,101 +2769,108 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                   >
                     {publishingDelivery ? (
                       <Spinner data-icon="inline-start" />
-                    ) : (
+                    ) : canDeliverFinal ? (
                       <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
+                    ) : (
+                      <Send data-icon="inline-start" aria-hidden="true" />
                     )}
-                    {t("发布成片给客户", "Publish Delivery")}
+                    {canDeliverFinal
+                      ? t("直接交付", "Publish")
+                      : pendingDelivery
+                        ? t("重新提交审批", "Resubmit")
+                        : t("提交审批", "Submit for approval")}
                   </Button>
                 </CardFooter>
               </Card>
 
-              {/* Published Versions History */}
+              {/* Delivery & Submission History */}
               {project.deliveries.length > 0 && (
                 <Card size="sm">
                   <CardHeader className="border-b">
                     <CardTitle className="text-sm">
-                      {t("已发布成片版本", "Published Deliveries")}
+                      {t("成片提交与交付记录", "Delivery & Submission History")}
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="flex flex-col gap-3 pt-4">
-                    <div className="overflow-hidden rounded-xl bg-brand-navy">
-                      <MediaPlayer
-                        label={
-                          project.deliveries[project.deliveries.length - 1]
-                            ?.fileName || "Delivery"
-                        }
-                        className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
-                      >
-                        <MediaPlayerVideo
-                          src={
-                            isDirectUrl(
-                              project.deliveries[project.deliveries.length - 1]
-                                ?.fileId
-                            )
-                              ? project.deliveries[
-                                  project.deliveries.length - 1
-                                ]?.fileId
-                              : sampleVideo
-                          }
-                          playsInline
-                          preload="metadata"
-                          className="size-full object-contain"
+                    {(() => {
+                      const previewVer =
+                        approvedDeliveries[approvedDeliveries.length - 1] ??
+                        project.deliveries[project.deliveries.length - 1]
+                      return (
+                        <ResolvedDeliveryPlayer
+                          fileId={previewVer?.fileId}
+                          label={previewVer?.fileName || "Delivery"}
                         />
-                        <MediaPlayerLoading />
-                        <MediaPlayerControls className="absolute inset-x-0 bottom-0 flex flex-col items-stretch gap-1 bg-gradient-to-t from-black/85 to-transparent p-2.5 pt-5 text-white">
-                          <MediaPlayerSeek />
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1">
-                              <MediaPlayerPlay />
-                              <MediaPlayerVolume />
-                              <MediaPlayerTime className="font-mono text-xs" />
-                            </div>
-                            <MediaPlayerFullscreen />
-                          </div>
-                        </MediaPlayerControls>
-                      </MediaPlayer>
-                    </div>
+                      )
+                    })()}
                     <ItemGroup>
-                      {[...project.deliveries].reverse().map((ver) => (
-                        <Item key={ver.id} variant="outline" size="sm">
-                          <ItemContent>
-                            <ItemTitle className="text-xs">
-                              <span className="font-mono">{ver.versionCode}</span>
-                              <span className="truncate font-normal">
-                                {ver.fileName}
-                              </span>
-                            </ItemTitle>
-                            <ItemDescription className="text-[0.6875rem]">
-                              {ver.uploadedBy} · {formatDateTime(ver.createdAt, zh)}
-                              {ver.notes ? ` · ${ver.notes}` : ""}
-                            </ItemDescription>
-                          </ItemContent>
-                          <ItemActions>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              onClick={() =>
-                                void downloadOrderFile(
-                                  ver.fileId,
-                                  sampleVideo,
-                                  ver.fileName
-                                )
-                              }
-                            >
-                              <Download data-icon="inline-start" aria-hidden="true" />
-                              {t("下载", "Download")}
-                            </Button>
-                          </ItemActions>
-                        </Item>
-                      ))}
+                      {[...project.deliveries].reverse().map((ver) => {
+                        const approved = isDeliveryApproved(ver)
+                        return (
+                          <Item key={ver.id} variant="outline" size="sm">
+                            <ItemContent>
+                              <ItemTitle className="flex-wrap gap-1.5 text-xs">
+                                <span className="font-mono">{ver.versionCode}</span>
+                                <span className="truncate font-normal">
+                                  {ver.fileName}
+                                </span>
+                                <Badge
+                                  variant="outline"
+                                  className={cn(
+                                    "text-[0.625rem]",
+                                    approved
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : ver.approvalStatus === "pending"
+                                        ? "border-amber-300 bg-amber-50 text-amber-900"
+                                        : "border-destructive/40 bg-destructive/5 text-destructive"
+                                  )}
+                                >
+                                  {approved
+                                    ? t("已交付", "Delivered")
+                                    : ver.approvalStatus === "pending"
+                                      ? t("待审批", "Pending")
+                                      : t("已驳回", "Rejected")}
+                                </Badge>
+                              </ItemTitle>
+                              <ItemDescription className="text-[0.6875rem]">
+                                {ver.uploadedBy} · {formatDateTime(ver.createdAt, zh)}
+                                {ver.notes ? ` · ${ver.notes}` : ""}
+                                {ver.approvalStatus === "rejected" && ver.reviewNote
+                                  ? ` · ${t("驳回：", "Rejected: ")}${ver.reviewNote}`
+                                  : ""}
+                                {approved && ver.reviewedBy
+                                  ? ` · ${t("审批：", "Approved by ")}${ver.reviewedBy}`
+                                  : ""}
+                              </ItemDescription>
+                            </ItemContent>
+                            <ItemActions>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                onClick={() =>
+                                  void downloadOrderFile(
+                                    ver.fileId,
+                                    sampleVideo,
+                                    ver.fileName
+                                  )
+                                }
+                              >
+                                <Download data-icon="inline-start" aria-hidden="true" />
+                                {t("下载", "Download")}
+                              </Button>
+                            </ItemActions>
+                          </Item>
+                        )
+                      })}
                     </ItemGroup>
                   </CardContent>
                 </Card>
               )}
             </TabsContent>
 
-            {/* Tab 4: Structured Notes */}
+            {/* Tab 4: Structured Notes (admin-only) */}
+            {isAdmin && (
             <TabsContent value="notes" className="mt-4">
               <Card>
                 <CardHeader className="border-b">
@@ -2499,6 +2958,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                 </CardContent>
               </Card>
             </TabsContent>
+            )}
           </Tabs>
         </div>
       </ScrollArea>
@@ -2514,10 +2974,15 @@ export function V6StudioWorkbench() {
   const navigate = useNavigate()
   const prefersReducedMotion = useReducedMotion()
 
-  const [queueFilter, setQueueFilter] = useState<"all" | "team">("all")
+  const [queueFilter, setQueueFilter] = useState<"all" | "team" | "approval">(
+    "all"
+  )
   const [search, setSearch] = useState("")
+  const [queuePage, setQueuePage] = useState(1)
+  const queuePageSize = 8
 
   const canViewAll = can("orders:view_all")
+  const canDeliverFinal = can("production:deliver_final")
   const visibleProjects = useMemo(() => {
     const nonDraft = projects.filter((p) => p.status !== "draft")
     const scoped = canViewAll
@@ -2538,11 +3003,17 @@ export function V6StudioWorkbench() {
   const teamPendingCount = visibleProjects.filter((p) =>
     TEAM_QUEUE_STATUSES.team.includes(p.status)
   ).length
+  const approvalPendingCount = visibleProjects.filter((p) =>
+    TEAM_QUEUE_STATUSES.approval.includes(p.status)
+  ).length
 
   const requestedId = searchParams.get("project")
   const selectedProject =
     (requestedId
       ? visibleProjects.find((p) => p.id === requestedId)
+      : undefined) ??
+    (canDeliverFinal
+      ? visibleProjects.find((p) => p.status === "pending_approval")
       : undefined) ??
     visibleProjects.find((p) => TEAM_QUEUE_STATUSES.team.includes(p.status)) ??
     visibleProjects[0]
@@ -2552,6 +3023,12 @@ export function V6StudioWorkbench() {
     if (queueFilter === "team" && !TEAM_QUEUE_STATUSES.team.includes(proj.status)) {
       return false
     }
+    if (
+      queueFilter === "approval" &&
+      !TEAM_QUEUE_STATUSES.approval.includes(proj.status)
+    ) {
+      return false
+    }
     if (!kw) return true
     return (
       proj.title.toLowerCase().includes(kw) ||
@@ -2559,6 +3036,12 @@ export function V6StudioWorkbench() {
       (proj.clientName || "").toLowerCase().includes(kw)
     )
   })
+  const queueTotalPages = Math.max(1, Math.ceil(filteredProjects.length / queuePageSize))
+  const safeQueuePage = Math.min(Math.max(1, queuePage), queueTotalPages)
+  const pagedQueueProjects = filteredProjects.slice(
+    (safeQueuePage - 1) * queuePageSize,
+    safeQueuePage * queuePageSize
+  )
 
   if (!selectedProject) {
     return (
@@ -2584,36 +3067,63 @@ export function V6StudioWorkbench() {
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-[1440px] min-h-0 flex-1 gap-4 px-3 py-3.5 sm:px-6 sm:py-5 xl:h-[calc(100dvh-3.5rem)] xl:max-h-[calc(100dvh-3.5rem)] xl:flex-none xl:grid-cols-[300px_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden xl:px-8">
+    <div className="mx-auto grid w-full max-w-[1440px] min-h-0 flex-1 gap-4 px-3 py-3.5 sm:px-6 sm:py-5 xl:h-[calc(100dvh-3.5rem)] xl:max-h-[calc(100dvh-3.5rem)] xl:flex-none xl:grid-cols-[320px_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden xl:px-8">
       {/* Left: Studio Project Queue */}
       <aside className="flex max-h-60 min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xs xl:max-h-full">
         <div className="flex flex-col gap-2.5 border-b p-3.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-foreground">
+            <span className="shrink-0 whitespace-nowrap text-sm font-semibold text-foreground">
               {t("制作队列", "Studio queue")}
             </span>
-            <Tabs
-              value={queueFilter}
-              onValueChange={(v) => setQueueFilter(v as "all" | "team")}
-            >
-              <TabsList className="h-7 p-0.5">
-                <TabsTrigger value="all" className="h-6 px-2 text-[0.6875rem]">
-                  {t("全部", "All")} ({visibleProjects.length})
-                </TabsTrigger>
-                <TabsTrigger value="team" className="h-6 px-2 text-[0.6875rem]">
-                  {t("待处理", "Team")}
-                  {teamPendingCount > 0 ? ` (${teamPendingCount})` : ""}
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+              {visibleProjects.length}
+            </span>
           </div>
+          <Tabs
+            value={queueFilter}
+            onValueChange={(v) => {
+              setQueueFilter(v as "all" | "team" | "approval")
+              setQueuePage(1)
+            }}
+            className="w-full"
+          >
+            <TabsList className="h-8 w-full p-0.5">
+              <TabsTrigger
+                value="all"
+                className="h-7 flex-1 px-1.5 text-xs whitespace-nowrap"
+              >
+                {t("全部", "All")} ({visibleProjects.length})
+              </TabsTrigger>
+              <TabsTrigger
+                value="team"
+                className="h-7 flex-1 px-1.5 text-xs whitespace-nowrap"
+              >
+                {t("待处理", "Team")}
+                {teamPendingCount > 0 ? ` (${teamPendingCount})` : ""}
+              </TabsTrigger>
+              {(canDeliverFinal || approvalPendingCount > 0) && (
+                <TabsTrigger
+                  value="approval"
+                  className="h-7 flex-1 px-1.5 text-xs whitespace-nowrap"
+                >
+                  {t("待审批", "Approval")}
+                  {approvalPendingCount > 0
+                    ? ` (${approvalPendingCount})`
+                    : ""}
+                </TabsTrigger>
+              )}
+            </TabsList>
+          </Tabs>
           <InputGroup className="h-8 bg-muted/40">
             <InputGroupAddon>
               <Search aria-hidden="true" className="size-3.5" />
             </InputGroupAddon>
             <InputGroupInput
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setQueuePage(1)
+              }}
               placeholder={t("搜索项目或客户…", "Filter projects…")}
               className="text-xs"
             />
@@ -2623,7 +3133,7 @@ export function V6StudioWorkbench() {
         <ScrollArea className="min-h-0 flex-1">
           <LayoutGroup id="studio-v6-queue">
             <div className="flex flex-col divide-y">
-              {filteredProjects.map((proj) => {
+              {pagedQueueProjects.map((proj) => {
                 const isSelected = proj.id === selectedProject.id
                 return (
                   <button
@@ -2657,7 +3167,11 @@ export function V6StudioWorkbench() {
                       <span className="truncate text-[0.6875rem] font-medium text-muted-foreground">
                         {proj.aboutSnapshot.fullName || proj.clientName || "Client"}
                       </span>
-                      <V6ProjectStatusBadge status={proj.status} zh={zh} />
+                      <V6ProjectStatusBadge
+                        status={proj.status}
+                        zh={zh}
+                        audience="studio"
+                      />
                     </div>
                     <span className="relative z-10 truncate text-sm font-medium text-foreground">
                       {proj.title || t("未命名项目", "Untitled")}
@@ -2673,6 +3187,16 @@ export function V6StudioWorkbench() {
             </div>
           </LayoutGroup>
         </ScrollArea>
+        {filteredProjects.length > 0 && (
+          <DataPagination
+            compact
+            page={safeQueuePage}
+            pageSize={queuePageSize}
+            total={filteredProjects.length}
+            onPageChange={setQueuePage}
+            className="shrink-0"
+          />
+        )}
       </aside>
 
       {/* Right: V6 Studio Detail Workbench */}

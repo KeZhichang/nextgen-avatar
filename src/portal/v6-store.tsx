@@ -26,6 +26,8 @@ import {
 } from "./v6-entitlements"
 import {
   createDefaultCreativeBrief,
+  getApprovedDeliveries,
+  getNextDeliveryVersionCode,
   normalizeCreativeBrief,
   V6_TERMS_VERSION,
   type AvatarCandidateImage,
@@ -976,6 +978,26 @@ export type V6StudioContextValue = {
     projectId: string,
     scriptText: string
   ) => Promise<boolean>
+  studioSubmitForApproval: (params: {
+    projectId: string
+    fileId: string
+    fileName: string
+    aspectRatio: string
+    resolution?: string
+    notes?: string
+    uploadedBy?: string
+  }) => Promise<{ ok: boolean; error?: string }>
+  adminApproveDelivery: (params: {
+    projectId: string
+    deliveryId: string
+    reviewedBy?: string
+  }) => Promise<{ ok: boolean; error?: string }>
+  adminRejectDelivery: (params: {
+    projectId: string
+    deliveryId: string
+    reason: string
+    reviewedBy?: string
+  }) => Promise<{ ok: boolean; error?: string }>
   studioDeliverVideo: (params: {
     projectId: string
     fileId: string
@@ -1693,6 +1715,11 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         nextAvatars = [newAvatar, ...nextAvatars]
       }
 
+      const hasClientScript =
+        project.contentSpec.entryMode === "own_script" ||
+        (project.contentSpec.entryMode === "help_write" &&
+          Boolean(project.contentSpec.scriptText.trim()))
+
       const updatedProject: VideoProject = {
         ...project,
         brandProfileId: brandId,
@@ -1701,12 +1728,10 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         entitlementReservedAt: ts,
         status: "submitted",
         submittedAt: ts,
-        approvedScriptText:
-          project.contentSpec.entryMode === "own_script"
-            ? project.contentSpec.scriptText
-            : project.approvedScriptText,
-        scriptApprovedAt:
-          project.contentSpec.entryMode === "own_script" ? ts : null,
+        approvedScriptText: hasClientScript
+          ? project.contentSpec.scriptText
+          : project.approvedScriptText,
+        scriptApprovedAt: hasClientScript ? ts : null,
         updatedAt: ts,
       }
 
@@ -1993,10 +2018,14 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       const ts = nowIso()
       const shouldActivateNewAvatar =
         project.rawMaterials.saveAsDefaultAvatar !== false
+      const hasClientScript =
+        project.contentSpec.entryMode === "own_script" ||
+        (project.contentSpec.entryMode === "help_write" &&
+          Boolean(project.contentSpec.scriptText.trim()))
       const needsScriptApproval =
         !project.scriptApprovedAt &&
         !params.approveScriptToo &&
-        project.contentSpec.entryMode !== "own_script"
+        !hasClientScript
       const nextStatus: VideoProjectStatus = needsScriptApproval
         ? "awaiting_script"
         : "in_production"
@@ -2744,6 +2773,286 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     [getLiveClient, notifyV6Event, refresh, updateLocal]
   )
 
+  const studioSubmitForApproval = useCallback(
+    async (params: {
+      projectId: string
+      fileId: string
+      fileName: string
+      aspectRatio: string
+      resolution?: string
+      notes?: string
+      uploadedBy?: string
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const project = stateRef.current.projects.find(
+        (p) => p.id === params.projectId
+      )
+      if (!project) return { ok: false, error: "project_not_found" }
+
+      const ts = nowIso()
+      const approvedCount = getApprovedDeliveries(project.deliveries).length
+      const isRevision =
+        approvedCount > 0 || Boolean(project.entitlementConsumedAt)
+      const versionCode = getNextDeliveryVersionCode(project.deliveries)
+      const actor = params.uploadedBy || "Studio Producer"
+      const newDelivery: ProjectDeliveryVersion = {
+        id: makeId("del"),
+        versionCode,
+        fileId: params.fileId,
+        fileName: params.fileName,
+        aspectRatio: params.aspectRatio,
+        resolution: params.resolution || "1080p",
+        notes: params.notes?.trim() || "",
+        uploadedBy: actor,
+        createdAt: ts,
+        isRevision,
+        approvalStatus: "pending",
+      }
+      const nextDeliveries: ProjectDeliveryVersion[] = [
+        ...project.deliveries.map((d) =>
+          d.approvalStatus === "pending"
+            ? {
+                ...d,
+                approvalStatus: "rejected" as const,
+                reviewedBy: actor,
+                reviewedAt: ts,
+                reviewNote: "Replaced by newer submission",
+              }
+            : d
+        ),
+        newDelivery,
+      ]
+
+      const sb = getLiveClient()
+      if (sb) {
+        const { error: updateErr } = await sb
+          .from("video_projects")
+          .update({
+            deliveries: nextDeliveries,
+            status: "pending_approval",
+          })
+          .eq("id", project.id)
+        if (updateErr) return { ok: false, error: updateErr.message }
+        await refresh()
+        return { ok: true }
+      }
+
+      updateLocal((c) => ({
+        ...c,
+        projects: c.projects.map((p) =>
+          p.id === project.id
+            ? {
+                ...p,
+                deliveries: nextDeliveries,
+                status: "pending_approval",
+                updatedAt: ts,
+              }
+            : p
+        ),
+      }))
+      return { ok: true }
+    },
+    [getLiveClient, refresh, updateLocal]
+  )
+
+  const adminApproveDelivery = useCallback(
+    async (params: {
+      projectId: string
+      deliveryId: string
+      reviewedBy?: string
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const project = stateRef.current.projects.find(
+        (p) => p.id === params.projectId
+      )
+      if (!project) return { ok: false, error: "project_not_found" }
+
+      const target = project.deliveries.find((d) => d.id === params.deliveryId)
+      if (!target) return { ok: false, error: "delivery_not_found" }
+      if (
+        target.approvalStatus === "approved" &&
+        project.status === "ready_to_download"
+      ) {
+        return { ok: true }
+      }
+
+      const ts = nowIso()
+      const reviewer = params.reviewedBy || "Admin"
+      const approvedBefore = getApprovedDeliveries(project.deliveries).length
+      const isRevision =
+        approvedBefore > 0 || Boolean(project.entitlementConsumedAt)
+
+      const nextDeliveries: ProjectDeliveryVersion[] = project.deliveries.map(
+        (d) =>
+          d.id === target.id
+            ? {
+                ...d,
+                approvalStatus: "approved" as const,
+                reviewedBy: reviewer,
+                reviewedAt: ts,
+                reviewNote: null,
+              }
+            : d
+      )
+
+      const sb = getLiveClient()
+      if (sb) {
+        if (!isRevision) {
+          const { error: consumeErr } = await sb.rpc(
+            "consume_project_entitlement",
+            { p_project_id: project.id }
+          )
+          if (consumeErr) return { ok: false, error: consumeErr.message }
+        }
+        const { error: updateErr } = await sb
+          .from("video_projects")
+          .update({
+            deliveries: nextDeliveries,
+            status: "ready_to_download",
+            delivered_at: project.deliveredAt ?? ts,
+          })
+          .eq("id", project.id)
+        if (updateErr) return { ok: false, error: updateErr.message }
+        await refresh()
+        notifyV6Event({
+          kind: isRevision ? "revision_delivered" : "video_delivered",
+          projectId: project.id,
+          projectTitle: project.title || project.id,
+          titleZh: isRevision
+            ? `修改版成片 ${target.versionCode} 已交付`
+            : `正式成片 ${target.versionCode} 已交付`,
+          titleEn: isRevision
+            ? `Revised video ${target.versionCode} delivered`
+            : `Final video ${target.versionCode} delivered`,
+          bodyZh: `项目「${project.title || project.id}」已上传无水印 MP4，欢迎在线观看与下载。`,
+          bodyEn: `Your watermark-free MP4 for "${project.title || project.id}" is ready to watch and download.`,
+          note: target.notes,
+          dedupeKey: `${isRevision ? "revision" : "delivery"}:${project.id}:${target.versionCode}`,
+        })
+        return { ok: true }
+      }
+
+      const shouldConsume = !isRevision && Boolean(project.entitlementBucketId)
+      updateLocal((c) => ({
+        ...c,
+        buckets: shouldConsume
+          ? consumeBucketInMemory(c.buckets, project.entitlementBucketId)
+          : c.buckets,
+        ledger: shouldConsume
+          ? [
+              {
+                id: makeId("ldg"),
+                userId: project.clientId,
+                bucketId: project.entitlementBucketId,
+                sourceOrderId: null,
+                projectId: project.id,
+                entitlementType: project.entitlementType,
+                eventType: "consume",
+                delta: 0,
+                note: `Initial delivery (${target.versionCode})`,
+                createdAt: ts,
+              },
+              ...c.ledger,
+            ]
+          : c.ledger,
+        projects: c.projects.map((p) =>
+          p.id === project.id
+            ? {
+                ...p,
+                deliveries: nextDeliveries,
+                status: "ready_to_download",
+                deliveredAt: p.deliveredAt ?? ts,
+                entitlementConsumedAt: p.entitlementConsumedAt ?? ts,
+                updatedAt: ts,
+              }
+            : p
+        ),
+      }))
+      notifyV6Event({
+        kind: isRevision ? "revision_delivered" : "video_delivered",
+        projectId: project.id,
+        projectTitle: project.title || project.id,
+        titleZh: isRevision
+          ? `修改版成片 ${target.versionCode} 已交付`
+          : `正式成片 ${target.versionCode} 已交付`,
+        titleEn: isRevision
+          ? `Revised video ${target.versionCode} delivered`
+          : `Final video ${target.versionCode} delivered`,
+        bodyZh: `项目「${project.title || project.id}」已上传无水印 MP4，欢迎在线观看与下载。`,
+        bodyEn: `Your watermark-free MP4 for "${project.title || project.id}" is ready to watch and download.`,
+        dedupeKey: `${isRevision ? "revision" : "delivery"}:${project.id}:${target.versionCode}`,
+      })
+      return { ok: true }
+    },
+    [getLiveClient, notifyV6Event, refresh, updateLocal]
+  )
+
+  const adminRejectDelivery = useCallback(
+    async (params: {
+      projectId: string
+      deliveryId: string
+      reason: string
+      reviewedBy?: string
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const project = stateRef.current.projects.find(
+        (p) => p.id === params.projectId
+      )
+      if (!project) return { ok: false, error: "project_not_found" }
+
+      const target = project.deliveries.find((d) => d.id === params.deliveryId)
+      if (!target) return { ok: false, error: "delivery_not_found" }
+
+      const ts = nowIso()
+      const reviewer = params.reviewedBy || "Admin"
+      const nextDeliveries: ProjectDeliveryVersion[] = project.deliveries.map(
+        (d) =>
+          d.id === target.id
+            ? {
+                ...d,
+                approvalStatus: "rejected" as const,
+                reviewedBy: reviewer,
+                reviewedAt: ts,
+                reviewNote: params.reason.trim(),
+              }
+            : d
+      )
+      const isRevision =
+        getApprovedDeliveries(nextDeliveries).length > 0 ||
+        Boolean(project.entitlementConsumedAt)
+      const nextStatus: VideoProjectStatus = isRevision
+        ? "revision_in_progress"
+        : "in_production"
+
+      const sb = getLiveClient()
+      if (sb) {
+        const { error: updateErr } = await sb
+          .from("video_projects")
+          .update({
+            deliveries: nextDeliveries,
+            status: nextStatus,
+          })
+          .eq("id", project.id)
+        if (updateErr) return { ok: false, error: updateErr.message }
+        await refresh()
+        return { ok: true }
+      }
+
+      updateLocal((c) => ({
+        ...c,
+        projects: c.projects.map((p) =>
+          p.id === project.id
+            ? {
+                ...p,
+                deliveries: nextDeliveries,
+                status: nextStatus,
+                updatedAt: ts,
+              }
+            : p
+        ),
+      }))
+      return { ok: true }
+    },
+    [getLiveClient, refresh, updateLocal]
+  )
+
   const studioDeliverVideo = useCallback(
     async (params: {
       projectId: string
@@ -2760,22 +3069,40 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       if (!project) return { ok: false, error: "project_not_found" }
 
       const ts = nowIso()
+      const approvedCount = getApprovedDeliveries(project.deliveries).length
       const isRevision =
-        project.deliveries.length > 0 || Boolean(project.entitlementConsumedAt)
-      const versionNum = project.deliveries.length + 1
+        approvedCount > 0 || Boolean(project.entitlementConsumedAt)
+      const versionCode = getNextDeliveryVersionCode(project.deliveries)
+      const actor = params.uploadedBy || "Admin"
       const newDelivery: ProjectDeliveryVersion = {
         id: makeId("del"),
-        versionCode: `v${versionNum}.0`,
+        versionCode,
         fileId: params.fileId,
         fileName: params.fileName,
         aspectRatio: params.aspectRatio,
         resolution: params.resolution || "1080p",
         notes: params.notes?.trim() || "",
-        uploadedBy: params.uploadedBy || "Studio Producer",
+        uploadedBy: actor,
         createdAt: ts,
         isRevision,
+        approvalStatus: "approved",
+        reviewedBy: actor,
+        reviewedAt: ts,
       }
-      const nextDeliveries = [...project.deliveries, newDelivery]
+      const nextDeliveries: ProjectDeliveryVersion[] = [
+        ...project.deliveries.map((d) =>
+          d.approvalStatus === "pending"
+            ? {
+                ...d,
+                approvalStatus: "rejected" as const,
+                reviewedBy: actor,
+                reviewedAt: ts,
+                reviewNote: "Superseded by direct delivery",
+              }
+            : d
+        ),
+        newDelivery,
+      ]
 
       const sb = getLiveClient()
       if (sb) {
@@ -2981,6 +3308,9 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       studioUpsertCandidateSet,
       studioPublishCandidates,
       studioSubmitScriptForApproval,
+      studioSubmitForApproval,
+      adminApproveDelivery,
+      adminRejectDelivery,
       studioDeliverVideo,
       adminGrantOrAdjustEntitlement,
     }),
@@ -3011,6 +3341,9 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       studioUpsertCandidateSet,
       studioPublishCandidates,
       studioSubmitScriptForApproval,
+      studioSubmitForApproval,
+      adminApproveDelivery,
+      adminRejectDelivery,
       studioDeliverVideo,
       adminGrantOrAdjustEntitlement,
     ]

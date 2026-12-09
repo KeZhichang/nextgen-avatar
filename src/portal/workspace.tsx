@@ -34,7 +34,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import {
   Card,
   CardContent,
-  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -78,6 +77,7 @@ import {
 import { downloadFile } from "./files"
 import {
   ActionLink,
+  DataPagination,
   OrderIdLabel,
 } from "./layout"
 import {
@@ -722,6 +722,8 @@ export function WorkspacePage() {
   const { t, href, zh } = usePortal()
   const { data, authUser, isLiveSupabase, saveAccountProfile } = useDemo()
   const [query] = useSearchParams()
+  const [billingPage, setBillingPage] = useState(1)
+  const [billingPageSize, setBillingPageSize] = useState(10)
   const tab: "overview" | "billing" | "profile" =
     query.get("tab") === "billing"
       ? "billing"
@@ -732,6 +734,12 @@ export function WorkspacePage() {
     authUser && !authUser.isDemo && value.clientId
       ? value.clientId === authUser.id
       : value.client === data.account.name
+  )
+  const billingTotalPages = Math.max(1, Math.ceil(orders.length / billingPageSize))
+  const safeBillingPage = Math.min(Math.max(1, billingPage), billingTotalPages)
+  const pagedOrders = orders.slice(
+    (safeBillingPage - 1) * billingPageSize,
+    safeBillingPage * billingPageSize
   )
 
   return (
@@ -744,17 +752,9 @@ export function WorkspacePage() {
             <V6BillingBalanceSummary />
             <Card className="gap-0 overflow-hidden py-0 shadow-xs">
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6 sm:py-4">
-                <div className="flex flex-col gap-0.5">
-                  <CardTitle className="text-base font-semibold">
-                    <h2>{t("付款与收据记录", "Payment history")}</h2>
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    {t(
-                      "查看历史美元支付记录，随时获取 Stripe 官方收据或下载凭证。",
-                      "Review past USD payments and download official receipts."
-                    )}
-                  </CardDescription>
-                </div>
+                <CardTitle className="text-base font-semibold">
+                  <h2>{t("付款与收据", "Payment history")}</h2>
+                </CardTitle>
                 <Badge
                   variant="outline"
                   className="bg-muted/30 font-mono text-[0.6875rem] font-medium text-muted-foreground"
@@ -764,7 +764,8 @@ export function WorkspacePage() {
               </CardHeader>
               <CardContent className="p-0">
                 {orders.length > 0 ? (
-                  <Table className="min-w-[640px]">
+                  <>
+                    <Table className="min-w-[640px]">
                     <TableHeader>
                       <TableRow>
                         <TableHead className="px-6">
@@ -781,7 +782,7 @@ export function WorkspacePage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {orders.map((value) => {
+                      {pagedOrders.map((value) => {
                         const matchedPlan = data.plans.find(
                           (item) => item.id === value.plan
                         )
@@ -895,6 +896,17 @@ export function WorkspacePage() {
                       })}
                     </TableBody>
                   </Table>
+                  <DataPagination
+                    page={safeBillingPage}
+                    pageSize={billingPageSize}
+                    total={orders.length}
+                    onPageChange={setBillingPage}
+                    onPageSizeChange={(nextSize) => {
+                      setBillingPageSize(nextSize)
+                      setBillingPage(1)
+                    }}
+                  />
+                  </>
                 ) : (
                   <Empty className="py-14">
                     <EmptyHeader>
@@ -906,14 +918,14 @@ export function WorkspacePage() {
                       </EmptyTitle>
                       <EmptyDescription>
                         {t(
-                          "完成首次套餐下单后，所有交易记录与官方收据将自动同步至此。",
-                          "Your invoices and official Stripe receipts will appear here after your first order."
+                          "下单后将在此自动同步付款记录与官方收据。",
+                          "Invoices and Stripe receipts appear here after purchase."
                         )}
                       </EmptyDescription>
                     </EmptyHeader>
                     <ActionLink primary size="sm" to={href("checkout")}>
                       <Plus data-icon="inline-start" aria-hidden="true" />
-                      {t("前往选择套餐", "Browse packages")}
+                      {t("购买额度", "Buy credits")}
                     </ActionLink>
                   </Empty>
                 )}
@@ -926,8 +938,8 @@ export function WorkspacePage() {
                   />
                   <span>
                     {t(
-                      "所有交易均由 Stripe 加密处理；如需企业对公抬头发票，请联系 ",
-                      "Payments are securely processed by Stripe. Need a custom company invoice? Contact "
+                      "由 Stripe 加密处理 · 企业对公发票请联系 ",
+                      "Processed by Stripe · Need a company invoice? Contact "
                     )}
                     <a
                       href="mailto:support@nextgenavatar.com"

@@ -1089,10 +1089,10 @@ function CheckoutForm() {
           {
             id: "presenter" as const,
             shortLabel: t("标准口播", "Standard"),
-            title: t("AI 标准版口播", "AI Standard Presenter"),
+            title: t("AI 标准口播", "AI Presenter"),
             summary: t(
-              "固定机位自然口播 · 适合科普、教学与品牌日常更新",
-              "Fixed-camera natural delivery · Ideal for explainers & FAQs"
+              "单机位自然口播 · 适合科普与日常更新",
+              "Single-angle delivery · Ideal for explainers & updates"
             ),
             morph: checkoutPlanMorphIcons.presenter,
             items: presenterPlans,
@@ -1104,10 +1104,10 @@ function CheckoutForm() {
           {
             id: "cinematic" as const,
             shortLabel: t("电影口播", "Cinematic"),
-            title: t("AI 电影版口播", "AI Cinematic Presenter"),
+            title: t("AI 电影口播", "AI Cinematic"),
             summary: t(
-              "多场景多机位运镜 · 适合新品发布、商业广告与品牌片",
-              "Multi-scene angles & transitions · Built for launches & brand films"
+              "多场景电影运镜 · 适合广告与品牌发布",
+              "Multi-scene cinematography · Built for launches & ads"
             ),
             morph: checkoutPlanMorphIcons.cinematic,
             items: cinematicPlans,
@@ -1119,10 +1119,10 @@ function CheckoutForm() {
           {
             id: "other" as const,
             shortLabel: t("混合套餐", "Hybrid"),
-            title: t("个人品牌混合与混搭", "Hybrid & Mixed Plans"),
+            title: t("标准 + 电影混合套餐", "Hybrid & Mixed Plans"),
             summary: t(
-              "标准 + 电影组合混搭 · 含 6+2 个人品牌特惠一口价套餐",
-              "Standard + Cinematic bundles · Includes the flat-fee 6+2 Hybrid offer"
+              "标准与电影组合 · 含 6+2 个人品牌特惠套餐",
+              "Standard + Cinematic bundles · Includes 6+2 Hybrid offer"
             ),
             morph: checkoutPlanMorphIcons.other,
             items: otherStandardPlans,
@@ -1470,47 +1470,42 @@ function CheckoutForm() {
 
                 {/* Production Terms + Subtle 2301 Pictures Studio Seal */}
                 <div className="flex items-center justify-between gap-6 border-t border-dashed border-border pt-5">
-                  <ol className="flex min-w-0 flex-1 flex-col gap-2.5 text-xs">
+                  <ul className="flex min-w-0 flex-1 flex-col gap-2 text-xs">
                     {[
                       {
-                        num: "01",
+                        key: "activation",
                         label: t("自动建单", "Instant activation"),
                         text: t(
-                          "付款成功后自动生成专属项目订单，并立即开具 Stripe 官方收据。",
-                          "Order & credits unlock immediately upon payment with an official Stripe receipt."
+                          "付款后立即解锁额度并开具收据",
+                          "Credits unlock on payment with receipt"
                         ),
                       },
                       {
-                        num: "02",
+                        key: "review",
                         label: t("先审片后交付", "Approve before final"),
                         text: t(
-                          "每条成片先提供预览版在线审片，按时间点确认满意后再交付无水印母版。",
-                          "Every video goes through timecoded online review before watermark-free delivery."
+                          "确认满意后再交付无水印母版",
+                          "Online review before watermark-free delivery"
                         ),
                       },
                       {
-                        num: "03",
-                        label: t("档案永久复用", "Reusable studio assets"),
+                        key: "reuse",
+                        label: t("资产永久复用", "Reusable assets"),
                         text: t(
-                          "人物与声音素材留存于工作台，后续加单可直接复用无需重拍。",
-                          "Presenter & voice assets remain archived in your workspace for future batches."
+                          "人物与声音素材留存复用，无需重拍",
+                          "Avatar & voice stay archived for future batches"
                         ),
                       },
                     ].map((term) => (
-                      <li key={term.num} className="flex items-baseline gap-2.5">
-                        <span className="shrink-0 font-mono text-[0.6875rem] font-semibold text-primary/85">
-                          {term.num}
-                        </span>
-                        <span className="leading-relaxed text-muted-foreground">
-                          <strong className="font-semibold text-foreground">
-                            {term.label}
-                          </strong>
-                          {" — "}
-                          {term.text}
-                        </span>
+                      <li key={term.key} className="leading-relaxed text-muted-foreground">
+                        <strong className="font-semibold text-foreground">
+                          {term.label}
+                        </strong>
+                        {" — "}
+                        {term.text}
                       </li>
                     ))}
-                  </ol>
+                  </ul>
 
                   {/* Minimalist Circular Studio Seal */}
                   <div
@@ -1596,8 +1591,8 @@ function CheckoutForm() {
                   </CardTitle>
                   <CardDescription className="text-xs">
                     {t(
-                      "无建档费 · 含专属数字人形象 · 成片均为 1080P 高清交付",
-                      "No setup fee · Custom avatar included · All videos delivered in 1080P"
+                      "无建档费 · 含专属数字人 · 1080P 交付",
+                      "No setup fee · Custom avatar · 1080P delivery"
                     )}
                   </CardDescription>
                 </div>
@@ -1992,8 +1987,8 @@ function CheckoutForm() {
                                 </span>
                                 <span className="text-xs text-muted-foreground">
                                   {t(
-                                    "按需购买单条成片，随时下单，无需绑定月度套餐",
-                                    "Order a single video on demand with no monthly commitment"
+                                    "按条随买随用，不绑月度套餐",
+                                    "Single video on demand, no monthly plan"
                                   )}
                                 </span>
                               </div>
@@ -2053,8 +2048,8 @@ function CheckoutForm() {
                                   </span>
                                   <span className="text-xs text-muted-foreground">
                                     {t(
-                                      "新客限购 1 次 · 先用 1 条成片验证数字人形象、口型与配音质感",
-                                      "Limit 1 per account · Validate your digital presenter look and voice quality with 1 video"
+                                      "新客限购 1 次 · 体验专属数字人成片",
+                                      "Limit 1 · Try a custom digital presenter video"
                                     )}
                                   </span>
                                 </div>
@@ -2460,8 +2455,8 @@ function CheckoutForm() {
           </CardContent>
           <CardFooter className="justify-center text-xs text-muted-foreground">
             {t(
-              "付款确认后返回工作台，可在账单页下载收据。",
-              "After payment, return to your workspace. Download receipts from Billing."
+              "付款后自动到账，可在账单页下载收据。",
+              "Credits unlock immediately. Download receipts in Billing."
             )}
           </CardFooter>
         </Card>

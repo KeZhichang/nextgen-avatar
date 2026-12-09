@@ -158,8 +158,11 @@ export function sanitizeSkillConfig(
         })
     : fallback.files
 
+  const hasExplicitPrompt = typeof raw?.activePrompt === "string"
   const rawPrompt =
-    typeof raw?.activePrompt === "string" ? raw.activePrompt : fallback.activePrompt
+    typeof raw?.activePrompt === "string"
+      ? raw.activePrompt
+      : fallback.activePrompt
   const activePrompt = rawPrompt.trim().slice(0, MAX_SKILL_PROMPT_CHARS)
 
   const name =
@@ -176,7 +179,11 @@ export function sanitizeSkillConfig(
     name,
     sourceType,
     files,
-    activePrompt: activePrompt || (sourceType === "builtin" ? BUILTIN_PLANNER_SKILL_PROMPT : ""),
+    activePrompt:
+      activePrompt ||
+      (!hasExplicitPrompt && sourceType === "builtin"
+        ? BUILTIN_PLANNER_SKILL_PROMPT
+        : ""),
     updatedBy: typeof raw?.updatedBy === "string" ? raw.updatedBy : fallback.updatedBy ?? null,
     updatedAt: typeof raw?.updatedAt === "string" ? raw.updatedAt : fallback.updatedAt ?? null,
   }

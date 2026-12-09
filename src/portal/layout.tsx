@@ -405,6 +405,7 @@ export function SmoothHeight({
 }) {
   const innerRef = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState<number | "auto">("auto")
+  const [isAnimating, setIsAnimating] = useState(false)
   const prefersReducedMotion = useReducedMotion()
 
   useLayoutEffect(() => {
@@ -430,7 +431,9 @@ export function SmoothHeight({
       initial={false}
       animate={{ height }}
       transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-      className={cn("overflow-hidden", className)}
+      onAnimationStart={() => setIsAnimating(true)}
+      onAnimationComplete={() => setIsAnimating(false)}
+      className={cn(isAnimating ? "overflow-hidden" : "overflow-visible", className)}
     >
       <div ref={innerRef}>{children}</div>
     </motion.div>
@@ -587,6 +590,7 @@ export function DataPagination({
   total,
   onPageChange,
   onPageSizeChange,
+  pageSizeOptions = [5, 10, 20, 50],
   compact = false,
   className,
 }: {
@@ -595,6 +599,7 @@ export function DataPagination({
   total: number
   onPageChange: (nextPage: number) => void
   onPageSizeChange?: (nextSize: number) => void
+  pageSizeOptions?: number[]
   compact?: boolean
   className?: string
 }) {
@@ -649,7 +654,7 @@ export function DataPagination({
               </SelectTrigger>
               <SelectContent align="start">
                 <SelectGroup>
-                  {[5, 10, 20, 50].map((size) => (
+                  {pageSizeOptions.map((size) => (
                     <SelectItem key={size} value={String(size)}>
                       {size}
                     </SelectItem>

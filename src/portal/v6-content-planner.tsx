@@ -1,9 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router"
 import { AnimatedMarkdown } from "flowtoken"
 import "flowtoken/dist/styles.css"
 import { motion, useReducedMotion } from "motion/react"
-import { useStickToBottom } from "use-stick-to-bottom"
 import {
   ArrowRight,
   Clock,
@@ -45,7 +44,6 @@ import {
 } from "@/components/ui/empty"
 import {
   Field,
-  FieldDescription,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field"
@@ -78,7 +76,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useDemo, usePortal } from "./demo"
-import { SmoothHeight } from "./layout"
+import { DataPagination, SmoothHeight } from "./layout"
 import {
   AppMorphIcon,
   statusMorphSpring,
@@ -86,6 +84,13 @@ import {
   v6CheckToggleMorphIcons,
   v6CopyMorphIcons,
 } from "./morph-icons"
+import {
+  AutoGrowTextarea,
+  consumeSseStream,
+  type PlannerLang,
+  PlannerLangToggle,
+  StreamingScriptViewport,
+} from "./planner-stream-primitives"
 import { saveScriptHandoff, clearScriptHandoff } from "./script-handoff"
 import {
   DEFAULT_PLANNER_PACING,
@@ -93,8 +98,6 @@ import {
 } from "./skill-package-parser"
 import { V6CreateWizardDialog } from "./v6-create"
 import { useV6Studio } from "./v6-store"
-
-type PlannerLang = "zh-CN" | "en" | "es"
 
 type BusinessProfile = {
   roleLabel: string
@@ -367,137 +370,6 @@ async function getAccessToken(): Promise<string | null> {
   return data.session?.access_token ?? null
 }
 
-async function consumeSseStream(
-  response: Response,
-  onEvent: (event: string, data: Record<string, unknown>) => void
-) {
-  if (!response.body) {
-    throw new Error("missing_stream_body")
-  }
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let buffer = ""
-
-  const dispatchBlock = (block: string) => {
-    const lines = block.split(/\r?\n/)
-    let eventName = "message"
-    const dataParts: string[] = []
-    for (const rawLine of lines) {
-      if (rawLine.startsWith("event:")) {
-        eventName = rawLine.slice(6).trim()
-      } else if (rawLine.startsWith("data:")) {
-        dataParts.push(rawLine.slice(5).trim())
-      }
-    }
-    if (!dataParts.length) return
-    try {
-      const parsed = JSON.parse(dataParts.join("\n")) as Record<string, unknown>
-      onEvent(eventName, parsed)
-    } catch {
-      // Ignore malformed SSE event payload
-    }
-  }
-
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let boundary = buffer.indexOf("\n\n")
-    while (boundary !== -1) {
-      const block = buffer.slice(0, boundary)
-      buffer = buffer.slice(boundary + 2)
-      if (block.trim()) dispatchBlock(block)
-      boundary = buffer.indexOf("\n\n")
-    }
-  }
-
-  const tail = decoder.decode()
-  if (tail) buffer += tail
-  if (buffer.trim()) dispatchBlock(buffer)
-}
-
-function StreamingScriptViewport({
-  content,
-  placeholder,
-  animation,
-  className,
-  fadeTop = false,
-  streamKey,
-}: {
-  content: string
-  placeholder: string
-  animation: string | null
-  className: string
-  fadeTop?: boolean
-  streamKey?: string | number
-}) {
-  const { scrollRef, contentRef } = useStickToBottom({
-    resize: "smooth",
-    initial: "instant",
-  })
-
-  const showMask = fadeTop && content.length > 60
-  const maskClass = showMask
-    ? " [mask-image:linear-gradient(to_bottom,transparent_0%,black_28%,black_100%)]"
-    : ""
-
-  return (
-    <div
-      ref={scrollRef}
-      className={`${className} overflow-y-auto no-scrollbar${maskClass}`}
-    >
-      <div
-        ref={contentRef}
-        className="[&_p]:mb-2 [&_p:last-child]:mb-0 [&_span]:!inline"
-      >
-        {content ? (
-          <AnimatedMarkdown
-            key={streamKey}
-            content={content}
-            animation={animation}
-            sep="diff"
-            animationDuration="0.45s"
-            animationTimingFunction="ease-out"
-          />
-        ) : (
-          <span className="text-muted-foreground">{placeholder}</span>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function AutoGrowTextarea({
-  value,
-  onChange,
-  id,
-  className,
-}: {
-  value: string
-  onChange: (value: string) => void
-  id?: string
-  className?: string
-}) {
-  const ref = useRef<HTMLTextAreaElement | null>(null)
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.style.height = "auto"
-    const nextHeight = Math.max(240, el.scrollHeight + 4)
-    el.style.height = `${nextHeight}px`
-  }, [value])
-
-  return (
-    <Textarea
-      ref={ref}
-      id={id}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={`resize-none overflow-hidden ${className ?? ""}`}
-    />
-  )
-}
 
 export function V6ContentPlannerPage() {
   const { t, href, zh } = usePortal()
@@ -560,9 +432,12 @@ export function V6ContentPlannerPage() {
     return []
   })
 
-  const [activeTab, setActiveTab] = useState<"plan" | "profile" | "history">(
-    "plan"
+  const [activeTab, setActiveTab] = useState<"plan" | "profile">("plan")
+  const [planResultTab, setPlanResultTab] = useState<"current" | "history">(
+    "current"
   )
+  const [historyPage, setHistoryPage] = useState(1)
+  const [historyPageSize, setHistoryPageSize] = useState(6)
   const [setupMode, setSetupMode] = useState<"website" | "manual">("website")
   const [activePlanId, setActivePlanId] = useState<string | null>(
     () => plans[0]?.id ?? null
@@ -726,6 +601,13 @@ export function V6ContentPlannerPage() {
     }
   }, [isLiveSupabase])
 
+  const historyTotalPages = Math.max(1, Math.ceil(plans.length / historyPageSize))
+  const safeHistoryPage = Math.min(Math.max(1, historyPage), historyTotalPages)
+  const pagedPlans = plans.slice(
+    (safeHistoryPage - 1) * historyPageSize,
+    safeHistoryPage * historyPageSize
+  )
+
   const profileReady = Boolean(
     profile.confirmedAt && (profile.roleLabel.trim() || profile.description.trim())
   )
@@ -833,6 +715,7 @@ export function V6ContentPlannerPage() {
       return
     }
     setGenerating(true)
+    setPlanResultTab("current")
     setStreamingPreview(null)
     setFallbackNotice(null)
     const countNum = Number(planCount)
@@ -1065,8 +948,8 @@ export function V6ContentPlannerPage() {
       setActivePlanId(fallbackPlan.id)
       setFallbackNotice(
         t(
-          "当前服务端尚未配置大模型 API Key（或处于本地演示模式），已为您生成本地结构化示例稿以便预览完整交互流程；管理员在「AI 模型配置」接入密钥后即可实时调用大模型。",
-          "Server AI key is not configured yet (or running in local preview). Generated structured preview drafts so you can test the full review & handoff flow."
+          "演示模式：当前使用本地示例稿，配置 AI 密钥后可实时生成。",
+          "Preview mode: showing sample scripts until an AI key is configured."
         )
       )
     } catch {
@@ -1089,8 +972,8 @@ export function V6ContentPlannerPage() {
       setActivePlanId(fallbackPlan.id)
       setFallbackNotice(
         t(
-          "暂未连通实时 AI 接口，已自动使用本地示例稿便于继续体验审稿与交接流程。",
-          "Live AI endpoint unavailable—loaded local preview drafts so you can continue reviewing."
+          "暂未连通 AI 接口，已展示本地示例稿。",
+          "AI unavailable; showing local sample drafts."
         )
       )
     } finally {
@@ -1434,18 +1317,10 @@ export function V6ContentPlannerPage() {
   return (
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:gap-6 sm:px-8 sm:py-6">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("AI 内容策划", "AI Content Planner")}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "基于您的业务档案，为您准备可直接制作的口播脚本。",
-              "Tailored video topics and ready-to-read scripts built from your business profile."
-            )}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("AI 内容策划", "AI Content Planner")}
+        </h2>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -1456,7 +1331,7 @@ export function V6ContentPlannerPage() {
             }}
           >
             <Plus data-icon="inline-start" aria-hidden="true" />
-            {t("开始新视频", "Start a New Video")}
+            {t("新建视频", "New video")}
           </Button>
         </div>
       </div>
@@ -1465,7 +1340,7 @@ export function V6ContentPlannerPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-muted-foreground">
-            {t("当前可用视频额度：", "Available video credits:")}
+            {t("可用额度：", "Available:")}
           </span>
           <Badge variant="outline" className="inline-flex items-center gap-1.5 font-mono tabular-nums">
             <AppMorphIcon
@@ -1495,7 +1370,7 @@ export function V6ContentPlannerPage() {
         {totalAvailableCredits === 0 && (
           <Button size="xs" variant="outline" asChild>
             <Link to={href("checkout")}>
-              {t("去购买视频套餐", "Buy video credits")}
+              {t("购买额度", "Buy credits")}
               <ArrowRight data-icon="inline-end" aria-hidden="true" />
             </Link>
           </Button>
@@ -1504,7 +1379,7 @@ export function V6ContentPlannerPage() {
 
       <Tabs
         value={activeTab}
-        onValueChange={(v) => setActiveTab(v as "plan" | "profile" | "history")}
+        onValueChange={(v) => setActiveTab(v as "plan" | "profile")}
         className="flex flex-col gap-5"
       >
         <TabsList className="w-fit">
@@ -1516,15 +1391,6 @@ export function V6ContentPlannerPage() {
             <SlidersHorizontal data-icon="inline-start" aria-hidden="true" />
             {t("业务档案", "Business Profile")}
           </TabsTrigger>
-          <TabsTrigger value="history">
-            <History data-icon="inline-start" aria-hidden="true" />
-            {t("历史计划", "History")}
-            {plans.length > 0 && (
-              <span className="ml-1 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
-                ({plans.length})
-              </span>
-            )}
-          </TabsTrigger>
         </TabsList>
 
         {/* Tab 1: Plan Workspace */}
@@ -1533,15 +1399,12 @@ export function V6ContentPlannerPage() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base font-semibold">
-                  {t(
-                    "第一步：一次建立您的业务与内容档案",
-                    "Step 1: Tell us once about your business"
-                  )}
+                  {t("建立业务档案", "Set up your business profile")}
                 </CardTitle>
                 <CardDescription>
                   {t(
-                    "输入官网地址由 AI 自动提取，或直接用几句话描述您的业务。确认后将长期复用。",
-                    "Read from your website or describe what you do in a few lines. We'll reuse this for future plans."
+                    "输入官网自动提取，或手动填写。",
+                    "Scan your website or fill in manually."
                   )}
                 </CardDescription>
               </CardHeader>
@@ -1597,12 +1460,6 @@ export function V6ContentPlannerPage() {
                           {t("读取官网", "Read Website")}
                         </InputGroupButton>
                       </InputGroup>
-                      <FieldDescription>
-                        {t(
-                          "仅读取公开网页内容生成可编辑建议，不自动发布或修改现有项目。",
-                          "Reads public pages only to suggest editable fields."
-                        )}
-                      </FieldDescription>
                     </Field>
                   </FieldGroup>
                 )}
@@ -1744,7 +1601,7 @@ export function V6ContentPlannerPage() {
               <CardFooter className="justify-end border-t pt-4">
                 <Button type="button" onClick={() => handleSaveProfile(true)}>
                   <Save data-icon="inline-start" aria-hidden="true" />
-                  {t("确认档案并进入内容策划", "Save profile & continue")}
+                  {t("保存并继续", "Save & continue")}
                 </Button>
               </CardFooter>
             </Card>
@@ -1754,7 +1611,7 @@ export function V6ContentPlannerPage() {
               <Card>
                 <CardHeader>
                   <CardTitle className="text-base font-semibold">
-                    {t("准备下一批个性化视频内容", "Prepare your next batch of videos")}
+                    {t("生成内容计划", "Create content plan")}
                   </CardTitle>
                   <CardAction>
                     <Button
@@ -1783,8 +1640,8 @@ export function V6ContentPlannerPage() {
                         value={focusNote}
                         onChange={(e) => setFocusNote(e.target.value)}
                         placeholder={t(
-                          "留空则自动生成常青选题；可补充新品、活动或近期案例...",
-                          "Leave blank for an evergreen mix, or note a new offer or recent case..."
+                          "例如：春季新品发布、限时优惠或近期案例…",
+                          "e.g. Spring launch, promo, or recent client case…"
                         )}
                       />
                     </Field>
@@ -1812,25 +1669,11 @@ export function V6ContentPlannerPage() {
                         </ToggleGroup>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-muted-foreground">
-                          {t("口播语言", "Language")}
-                        </span>
-                        <ToggleGroup
-                          type="single"
-                          value={planLang}
-                          onValueChange={(v) => {
-                            if (v === "zh-CN" || v === "en" || v === "es")
-                              setPlanLang(v)
-                          }}
-                          variant="outline"
-                          size="sm"
-                        >
-                          <ToggleGroupItem value="zh-CN">中文</ToggleGroupItem>
-                          <ToggleGroupItem value="en">EN</ToggleGroupItem>
-                          <ToggleGroupItem value="es">ES</ToggleGroupItem>
-                        </ToggleGroup>
-                      </div>
+                      <PlannerLangToggle
+                        value={planLang}
+                        onChange={setPlanLang}
+                        label={t("口播语言", "Language")}
+                      />
                     </div>
 
                     <Button
@@ -1844,8 +1687,8 @@ export function V6ContentPlannerPage() {
                         <Compass data-icon="inline-start" aria-hidden="true" />
                       )}
                       {generating
-                        ? t("正在策划选题与口播稿...", "Preparing plan & scripts...")
-                        : t("生成本期内容计划", "Prepare my content plan")}
+                        ? t("生成中...", "Generating...")
+                        : t("生成计划", "Generate plan")}
                     </Button>
                   </div>
                 </CardContent>
@@ -1861,34 +1704,53 @@ export function V6ContentPlannerPage() {
                 </Alert>
               )}
 
-              {/* Generated Plan Items */}
-              {!activePlan ? (
-                <Empty className="rounded-xl border bg-card py-14">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <Compass aria-hidden="true" />
-                    </EmptyMedia>
-                    <EmptyTitle>
-                      {t("还没有已生成的内容计划", "No content plan yet")}
-                    </EmptyTitle>
-                    <EmptyDescription>
-                      {t(
-                        "点击上方「生成本期内容计划」，AI 将根据您的业务档案准备完整的选题与口播稿。",
-                        "Click 'Prepare my content plan' above to generate tailored topics and spoken scripts."
-                      )}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-base font-semibold text-foreground">
-                      {activePlan.periodLabel}
-                    </h3>
-                  </div>
+              {/* Generated Plan & History Tabs */}
+              <Tabs
+                value={planResultTab}
+                onValueChange={(v) =>
+                  setPlanResultTab(v as "current" | "history")
+                }
+                className="flex flex-col gap-4"
+              >
+                <TabsList className="w-fit">
+                  <TabsTrigger value="current">
+                    <Compass data-icon="inline-start" aria-hidden="true" />
+                    {activePlan
+                      ? activePlan.periodLabel
+                      : t("本期内容计划", "Current Plan")}
+                  </TabsTrigger>
+                  <TabsTrigger value="history">
+                    <History data-icon="inline-start" aria-hidden="true" />
+                    {t("历史计划", "History")}
+                    {plans.length > 0 && (
+                      <span className="ml-1 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                        ({plans.length})
+                      </span>
+                    )}
+                  </TabsTrigger>
+                </TabsList>
 
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {activePlan.items.map((item, index) => {
+                <TabsContent value="current" className="m-0 flex flex-col gap-4">
+                  {!activePlan ? (
+                    <Empty className="rounded-xl border bg-card py-14">
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <Compass aria-hidden="true" />
+                        </EmptyMedia>
+                        <EmptyTitle>
+                          {t("还没有内容计划", "No content plan yet")}
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          {t(
+                            "生成后可在这里审阅脚本，并一键带入视频制作。",
+                            "Generated topics and scripts appear here for review."
+                          )}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  ) : (
+                    <div className="grid gap-4 md:grid-cols-2">
+                    {activePlan.items.map((item) => {
                       const isReplacingThis =
                         replacingId === item.id &&
                         replacingPreview?.itemId === item.id
@@ -1908,12 +1770,6 @@ export function V6ContentPlannerPage() {
                           >
                             <CardHeader className="gap-2">
                               <div className="flex items-center gap-1.5">
-                                <Badge
-                                  variant="outline"
-                                  className="font-mono text-[0.6875rem] tabular-nums"
-                                >
-                                  #{String(index + 1).padStart(2, "0")}
-                                </Badge>
                                 <Badge
                                   variant="secondary"
                                   className="inline-flex items-center gap-1.5 text-[0.6875rem]"
@@ -1989,12 +1845,6 @@ export function V6ContentPlannerPage() {
                         >
                           <CardHeader className="gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge
-                                variant="outline"
-                                className="font-mono text-[0.6875rem] tabular-nums"
-                              >
-                                #{String(index + 1).padStart(2, "0")}
-                              </Badge>
                               <Badge variant="secondary" className="text-[0.6875rem]">
                                 {item.pillar}
                               </Badge>
@@ -2015,16 +1865,12 @@ export function V6ContentPlannerPage() {
                                 ~{estSec}s
                               </span>
                             </CardAction>
-
-                            <CardDescription className="text-xs leading-relaxed">
-                              {item.whySelected || item.angle}
-                            </CardDescription>
                           </CardHeader>
 
                           <CardContent className="pt-0">
-                            <div className="rounded-lg border bg-muted/30 px-3 py-2.5 text-xs leading-5 text-muted-foreground">
-                              <p className="line-clamp-3">{item.scriptText}</p>
-                            </div>
+                            <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+                              {item.scriptText}
+                            </p>
                           </CardContent>
 
                           <CardFooter className="mt-auto flex-wrap justify-between gap-2 pt-2">
@@ -2039,7 +1885,7 @@ export function V6ContentPlannerPage() {
                                   data-icon="inline-start"
                                   aria-hidden="true"
                                 />
-                                {t("审阅与改稿", "Review & edit")}
+                                {t("审阅脚本", "Review script")}
                               </Button>
 
                               <Button
@@ -2057,7 +1903,7 @@ export function V6ContentPlannerPage() {
                                     aria-hidden="true"
                                   />
                                 )}
-                                {t("换一题", "Replace")}
+                                {t("换一个", "Swap topic")}
                               </Button>
                             </div>
 
@@ -2066,7 +1912,7 @@ export function V6ContentPlannerPage() {
                               size="sm"
                               onClick={() => handleHandoffToProduction(item)}
                             >
-                              {t("去制作", "Create video")}
+                              {t("用此脚本制作", "Use for video")}
                               <ArrowRight
                                 data-icon="inline-end"
                                 aria-hidden="true"
@@ -2146,9 +1992,86 @@ export function V6ContentPlannerPage() {
                         </CardFooter>
                       </Card>
                     )}
-                  </div>
-                </div>
-              )}
+                    </div>
+                  )}
+                </TabsContent>
+
+                <TabsContent value="history" className="m-0">
+                  {plans.length === 0 ? (
+                    <Empty className="rounded-xl border bg-card py-14">
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <History aria-hidden="true" />
+                        </EmptyMedia>
+                        <EmptyTitle>{t("暂无历史计划", "No saved plans yet")}</EmptyTitle>
+                        <EmptyDescription>
+                          {t(
+                            "生成的内容计划会自动保存在这里。",
+                            "Generated plans are saved here."
+                          )}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setPlanResultTab("current")}
+                        >
+                          {t("前往生成计划", "Create a plan")}
+                        </Button>
+                      </EmptyContent>
+                    </Empty>
+                  ) : (
+                    <div className="flex flex-col gap-4">
+                      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {pagedPlans.map((p) => (
+                          <Card key={p.id}>
+                            <CardHeader>
+                              <CardTitle className="text-sm font-semibold">
+                                {p.periodLabel}
+                              </CardTitle>
+                              <CardDescription className="font-mono text-xs">
+                                {new Date(p.createdAt).toLocaleDateString()} ·{" "}
+                                {p.items.length} {t("条", "items")}
+                              </CardDescription>
+                            </CardHeader>
+                            {p.focusNote && (
+                              <CardContent className="pt-0 text-xs text-muted-foreground">
+                                {t("本期重点：", "Focus: ")}
+                                {p.focusNote}
+                              </CardContent>
+                            )}
+                            <CardFooter className="justify-end">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setActivePlanId(p.id)
+                                  setPlanResultTab("current")
+                                }}
+                              >
+                                {t("打开此计划", "Open plan")}
+                              </Button>
+                            </CardFooter>
+                          </Card>
+                        ))}
+                      </div>
+                      <DataPagination
+                        page={safeHistoryPage}
+                        pageSize={historyPageSize}
+                        total={plans.length}
+                        onPageChange={setHistoryPage}
+                        pageSizeOptions={[6, 12, 24]}
+                        onPageSizeChange={(nextSize) => {
+                          setHistoryPageSize(nextSize)
+                          setHistoryPage(1)
+                        }}
+                        className="rounded-xl border bg-card"
+                      />
+                    </div>
+                  )}
+                </TabsContent>
+              </Tabs>
             </>
           )}
         </TabsContent>
@@ -2158,14 +2081,8 @@ export function V6ContentPlannerPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base font-semibold">
-                {t("业务与内容档案", "Business & Content Profile")}
+                {t("业务档案", "Business Profile")}
               </CardTitle>
-              <CardDescription>
-                {t(
-                  "修改档案仅影响后续新生成的计划，不会改变已提交或已交付的历史视频项目。",
-                  "Updates apply to future plans only and never alter submitted video projects."
-                )}
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-5">
               <FieldGroup className="grid gap-4 md:grid-cols-2">
@@ -2320,8 +2237,8 @@ export function V6ContentPlannerPage() {
                       }))
                     }
                     placeholder={t(
-                      "例如：不承诺审批通过率、不谈具体利率数字、结尾统一引导私信预约...",
-                      "e.g. No rate guarantees, include compliance disclaimer, invite viewers to book a call..."
+                      "例如：不承诺审批率、结尾引导预约咨询…",
+                      "e.g. No rate guarantees, end with a booking CTA…"
                     )}
                   />
                 </Field>
@@ -2334,69 +2251,6 @@ export function V6ContentPlannerPage() {
               </Button>
             </CardFooter>
           </Card>
-        </TabsContent>
-
-        {/* Tab 3: History */}
-        <TabsContent value="history" className="m-0">
-          {plans.length === 0 ? (
-            <Empty className="rounded-xl border bg-card py-14">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <History aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>{t("暂无历史计划", "No saved plans yet")}</EmptyTitle>
-                <EmptyDescription>
-                  {t(
-                    "您生成的每一期内容计划都会保存在这里，随时可以回看或继续制作。",
-                    "Every content plan you generate is archived here for reuse."
-                  )}
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setActiveTab("plan")}
-                >
-                  {t("前往生成计划", "Create a plan")}
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : (
-            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              {plans.map((p) => (
-                <Card key={p.id}>
-                  <CardHeader>
-                    <CardTitle className="text-sm font-semibold">
-                      {p.periodLabel}
-                    </CardTitle>
-                    <CardDescription className="font-mono text-xs">
-                      {new Date(p.createdAt).toLocaleDateString()} ·{" "}
-                      {p.items.length} {t("条", "items")}
-                    </CardDescription>
-                  </CardHeader>
-                  {p.focusNote && (
-                    <CardContent className="pt-0 text-xs text-muted-foreground">
-                      {t("本期重点：", "Focus: ")}
-                      {p.focusNote}
-                    </CardContent>
-                  )}
-                  <CardFooter className="justify-end">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setActivePlanId(p.id)
-                        setActiveTab("plan")
-                      }}
-                    >
-                      {t("打开此计划", "Open plan")}
-                    </Button>
-                  </CardFooter>
-                </Card>
-              ))}
-            </div>
-          )}
         </TabsContent>
       </Tabs>
 
@@ -2637,7 +2491,7 @@ export function V6ContentPlannerPage() {
                     handleHandoffToProduction(target)
                   }}
                 >
-                  {t("带入脚本去制作", "Create video")}
+                  {t("用此脚本制作", "Use for video")}
                   <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </Button>
               </SheetFooter>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router"
-import { AnimatePresence, LayoutGroup, motion } from "motion/react"
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react"
 import { startOfToday } from "date-fns"
 import {
   AlertCircle,
@@ -9,6 +9,7 @@ import {
   Calendar as CalendarIcon,
   CheckCircle2,
   ChevronDown,
+  Compass,
   Copy,
   Download,
   Edit3,
@@ -124,9 +125,11 @@ import {
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { getSupabaseClient } from "@/lib/supabase"
 import { useDemo, usePortal } from "./demo"
 import { downloadFile, resolveFileSource, uploadProjectFiles, type UploadedFileRecord } from "./files"
 import { SmoothHeight } from "./layout"
@@ -139,6 +142,12 @@ import {
   v6PhotoSlotMorphIcons,
   v6VoiceRecordMorphIcons,
 } from "./morph-icons"
+import {
+  consumeSseStream,
+  type PlannerLang,
+  PlannerLangToggle,
+  StreamingScriptViewport,
+} from "./planner-stream-primitives"
 import { V6_ACADEMY_PRESETS, V6_INDUSTRIES } from "./v6-academy"
 import { computeExtraRuntimeBlocks } from "./v6-entitlements"
 import {
@@ -382,17 +391,9 @@ export function StepAboutYou({
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("先认识一下您和您的业务。", "Let's get to know you.")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "这些信息将帮助制作团队呈现更贴合您身份的专业形象，不影响历史已提交项目。",
-              "Help us create a video that represents you and your business."
-            )}
-          </p>
-        </div>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("填写您的基本信息", "About you")}
+        </h1>
         {hasAboutContent && (
           <Button
             type="button"
@@ -431,12 +432,12 @@ export function StepAboutYou({
                 <FieldDescription className="text-xs">
                   {usesExistingAvatar
                     ? t(
-                        "关闭后可重新上传照片与声音。",
-                        "Turn off to upload new photos and voice."
+                        "关闭后可上传新照片与声音",
+                        "Turn off to upload new photos and voice"
                       )
                     : t(
-                        "已关闭，将在后续步骤重新上传照片与声音。",
-                        "Off: you will upload new photos and voice next."
+                        "已关闭，将在后续步骤重新上传",
+                        "Off: upload new photos and voice next"
                       )}
                 </FieldDescription>
               </FieldContent>
@@ -691,12 +692,12 @@ export function StepVideoStyle({
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("选择本次视频的制作风格。", "Choose your video style.")}
+          {t("选择视频风格", "Choose video style")}
         </h1>
         <p className="text-sm text-muted-foreground">
           {t(
-            "选择本次视频风格，确认提交时才会使用 1 条对应额度。",
-            "Select a style for your next video. Your credit is only used when you submit."
+            "提交时消耗 1 条对应额度",
+            "Uses 1 matching credit on submission"
           )}
         </p>
       </div>
@@ -724,12 +725,12 @@ export function StepVideoStyle({
         <Alert>
           <Ticket aria-hidden="true" />
           <AlertTitle>
-            {t("当前尚未拥有可用视频额度", "Choose a plan to get started")}
+            {t("暂无可用视频额度", "No video credits available")}
           </AlertTitle>
           <AlertDescription>
             {t(
-              "补购单条、套餐或尝鲜体验后，会自动返回本步骤并保留您的草稿。",
-              "Purchase a plan, single video, or trial — you'll return right here with your draft saved."
+              "购买后自动返回此步骤并保留草稿。",
+              "You'll return right here with your draft saved."
             )}
           </AlertDescription>
           <AlertAction>
@@ -738,7 +739,7 @@ export function StepVideoStyle({
                 <Link to={buyTrialUrl}>{t("尝鲜 $59", "Trial $59")}</Link>
               </Button>
               <Button size="xs" asChild>
-                <Link to={buyPresenterUrl}>{t("去选购", "Choose plan")}</Link>
+                <Link to={buyPresenterUrl}>{t("购买额度", "Buy credits")}</Link>
               </Button>
             </div>
           </AlertAction>
@@ -836,8 +837,8 @@ export function StepVideoStyle({
                   <CardTitle>{t("AI 标准口播", "AI Presenter")}</CardTitle>
                   <CardDescription className="text-xs">
                     {t(
-                      "单一视角、自然口播、基础后期字幕及特效，适合日常专业内容。",
-                      "Single-angle natural speaking delivery with clean subtitles and light motion."
+                      "单机位自然口播，适合日常分享与科普。",
+                      "Single-angle natural delivery with clean subtitles."
                     )}
                   </CardDescription>
                 </CardHeader>
@@ -884,7 +885,7 @@ export function StepVideoStyle({
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Link to={buyPresenterUrl}>
-                        {t("购买更多视频", "Buy more videos")}
+                        {t("购买额度", "Buy credits")}
                       </Link>
                     </Button>
                   )}
@@ -973,8 +974,8 @@ export function StepVideoStyle({
                   <CardTitle>{t("AI 电影口播", "AI Cinematic")}</CardTitle>
                   <CardDescription className="text-xs">
                     {t(
-                      "多场景、多角度、丰富镜头语言及轻量运镜、精细剪辑与特效。",
-                      "Multi-scene, multi-angle storytelling with camera motion and cinematic polish."
+                      "多场景运镜与精剪，适合品牌与发布片。",
+                      "Multi-scene storytelling with camera motion and polish."
                     )}
                   </CardDescription>
                 </CardHeader>
@@ -1021,7 +1022,7 @@ export function StepVideoStyle({
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Link to={buyCinematicUrl}>
-                        {t("购买更多视频", "Buy more videos")}
+                        {t("购买额度", "Buy credits")}
                       </Link>
                     </Button>
                   )}
@@ -1073,12 +1074,12 @@ export function StepVideoStyle({
                 </span>
                 <div className="flex flex-col gap-0.5">
                   <span className="text-sm font-semibold text-foreground">
-                    {t("使用新用户尝鲜体验额度（1 条）", "Use Trial Video Credit (1 available)")}
+                    {t("新客尝鲜体验（1 条）", "Trial Credit (1 available)")}
                   </span>
                   <span className="text-xs text-muted-foreground">
                     {t(
-                      "体验视频按 AI 标准口播制作，提交后将使用您的尝鲜体验额度。",
-                      "Produced as an AI Presenter video using your 1-time trial credit."
+                      "按 AI 标准口播制作，提交消耗 1 条尝鲜额度。",
+                      "Produced as AI Presenter using your 1-time trial credit."
                     )}
                   </span>
                 </div>
@@ -1591,23 +1592,53 @@ function V6PhotoUploadSlot({
 export function StepAppearance({
   projectId,
   materials,
+  contentSpec,
   onChange,
+  onContentSpecChange,
   onUploadActivity,
+  errors,
 }: {
   projectId: string
   materials: ProjectRawMaterials
+  contentSpec: ProjectContentSpec
   onChange: (update: (previous: ProjectRawMaterials) => ProjectRawMaterials) => void
+  onContentSpecChange: (
+    next:
+      | ProjectContentSpec
+      | ((previous: ProjectContentSpec) => ProjectContentSpec)
+  ) => void
   onUploadActivity: (change: number) => void
   error?: string
+  errors?: Record<string, string>
 }) {
-  const { t } = usePortal()
+  const { t, zh } = usePortal()
   const { authUser } = useDemo()
+  const brief = normalizeCreativeBrief(contentSpec.creativeBrief)
+
+  function updateBrief(
+    patch:
+      | Partial<ProjectCreativeBrief>
+      | ((prev: ProjectCreativeBrief) => Partial<ProjectCreativeBrief>)
+  ) {
+    onContentSpecChange((prevSpec) => {
+      const prevBrief = normalizeCreativeBrief(prevSpec.creativeBrief)
+      const resolvedPatch =
+        typeof patch === "function" ? patch(prevBrief) : patch
+      return {
+        ...prevSpec,
+        creativeBrief: {
+          ...prevBrief,
+          ...resolvedPatch,
+        },
+      }
+    })
+  }
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("上传三视角清晰照片。", "Upload your photos.")}
+          {t("上传三视角照片", "Upload your photos")}
         </h1>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
@@ -1635,6 +1666,7 @@ export function StepAppearance({
         materials={materials}
         onChange={onChange}
         onUploadActivity={onUploadActivity}
+        hideAppearancePreferences
         uploadPhoto={async (file, onProgress) => {
           const [uploaded] = await uploadProjectFiles(projectId, "photos", [file], {
             localOnly: Boolean(authUser?.isDemo),
@@ -1643,6 +1675,283 @@ export function StepAppearance({
           return uploaded
         }}
       />
+
+      {/* Personal Creative Brief */}
+      <Card>
+        <CardHeader className="border-b">
+          <CardTitle className="text-base font-semibold text-foreground">
+            {t("创作偏好", "Creative preferences")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <FieldGroup className="flex flex-col gap-4">
+            {/* Row 1: Wardrobe & Environment (2 columns) */}
+            <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel>{t("服装", "Wardrobe")}</FieldLabel>
+                <RadioGroup
+                  value={brief.wardrobe}
+                  onValueChange={(v) =>
+                    updateBrief({
+                      wardrobe: v as ProjectCreativeBrief["wardrobe"],
+                    })
+                  }
+                  className="flex flex-col gap-2"
+                >
+                  {CREATIVE_BRIEF_WARDROBE_OPTIONS.map((opt) => {
+                    const id = `v6-brief-wardrobe-${opt.value}`
+                    const selected = brief.wardrobe === opt.value
+                    return (
+                      <label
+                        key={opt.value}
+                        htmlFor={id}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
+                          selected
+                            ? "font-medium text-foreground"
+                            : "text-foreground/80"
+                        )}
+                      >
+                        <RadioGroupItem id={id} value={opt.value} />
+                        <span>{zh ? opt.zh : opt.en}</span>
+                      </label>
+                    )
+                  })}
+                </RadioGroup>
+              </Field>
+
+              <Field>
+                <FieldLabel>{t("场景", "Environment")}</FieldLabel>
+                <RadioGroup
+                  value={brief.environment}
+                  onValueChange={(v) =>
+                    updateBrief({
+                      environment: v as ProjectCreativeBrief["environment"],
+                    })
+                  }
+                  className="flex flex-col gap-2"
+                >
+                  {CREATIVE_BRIEF_ENVIRONMENT_OPTIONS.map((opt) => {
+                    const id = `v6-brief-env-${opt.value}`
+                    const selected = brief.environment === opt.value
+                    return (
+                      <label
+                        key={opt.value}
+                        htmlFor={id}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
+                          selected
+                            ? "font-medium text-foreground"
+                            : "text-foreground/80"
+                        )}
+                      >
+                        <RadioGroupItem id={id} value={opt.value} />
+                        <span>{zh ? opt.zh : opt.en}</span>
+                      </label>
+                    )
+                  })}
+                </RadioGroup>
+              </Field>
+            </div>
+
+            {/* Full-width conditional reference image uploaders */}
+            <AnimatePresence initial={false}>
+              {brief.wardrobe === "my_own_reference" && (
+                <motion.div
+                  key="my-own-wardrobe-reference-uploader"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={v6SpringTransition}
+                  className="overflow-hidden"
+                >
+                  <V6ReferenceUploadField
+                    projectId={projectId}
+                    label={t("上传服装参考图", "Upload wardrobe reference images")}
+                    description={t(
+                      "请至少上传 1 张（最多 4 张）期望的穿搭/服装参考图，完成后方可继续下一步。",
+                      "Upload 1–4 reference images of your preferred outfit (at least 1 required to continue)."
+                    )}
+                    files={brief.wardrobeReferenceFiles ?? []}
+                    dropzoneLabel={t(
+                      "拖入或选择服装参考图（JPG / PNG / WebP）",
+                      "Drop or browse wardrobe reference images"
+                    )}
+                    successMessage={t(
+                      "服装参考图已添加",
+                      "Wardrobe reference image added"
+                    )}
+                    error={errors?.wardrobeReference}
+                    onUploadActivity={onUploadActivity}
+                    onChange={(nextOrUpdater) =>
+                      updateBrief((prevBrief) => ({
+                        wardrobeReferenceFiles:
+                          typeof nextOrUpdater === "function"
+                            ? nextOrUpdater(prevBrief.wardrobeReferenceFiles ?? [])
+                            : nextOrUpdater,
+                      }))
+                    }
+                  />
+                </motion.div>
+              )}
+              {brief.environment === "my_own_reference" && (
+                <motion.div
+                  key="my-own-reference-uploader"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={v6SpringTransition}
+                  className="overflow-hidden"
+                >
+                  <V6ReferenceUploadField
+                    projectId={projectId}
+                    label={t("上传场景参考图", "Upload scene reference images")}
+                    description={t(
+                      "请至少上传 1 张（最多 4 张）期望的背景/空间参考图，完成后方可继续下一步。",
+                      "Upload 1–4 reference images of your preferred setting (at least 1 required to continue)."
+                    )}
+                    files={brief.environmentReferenceFiles}
+                    dropzoneLabel={t(
+                      "拖入或选择场景参考图（JPG / PNG / WebP）",
+                      "Drop or browse scene reference images"
+                    )}
+                    successMessage={t(
+                      "场景参考图已添加",
+                      "Scene reference image added"
+                    )}
+                    error={errors?.environmentReference}
+                    onUploadActivity={onUploadActivity}
+                    onChange={(nextOrUpdater) =>
+                      updateBrief((prevBrief) => ({
+                        environmentReferenceFiles:
+                          typeof nextOrUpdater === "function"
+                            ? nextOrUpdater(prevBrief.environmentReferenceFiles)
+                            : nextOrUpdater,
+                      }))
+                    }
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Row 2: Appearance & Performance (2 columns) */}
+            <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel>{t("形象风格", "Appearance")}</FieldLabel>
+                <RadioGroup
+                  value={brief.appearance}
+                  onValueChange={(v) =>
+                    updateBrief({
+                      appearance: v as ProjectCreativeBrief["appearance"],
+                    })
+                  }
+                  className="flex flex-col gap-2"
+                >
+                  {CREATIVE_BRIEF_APPEARANCE_OPTIONS.map((opt) => {
+                    const id = `v6-brief-appearance-${opt.value}`
+                    const selected = brief.appearance === opt.value
+                    return (
+                      <label
+                        key={opt.value}
+                        htmlFor={id}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
+                          selected
+                            ? "font-medium text-foreground"
+                            : "text-foreground/80"
+                        )}
+                      >
+                        <RadioGroupItem id={id} value={opt.value} />
+                        <span>{zh ? opt.zh : opt.en}</span>
+                      </label>
+                    )
+                  })}
+                </RadioGroup>
+              </Field>
+
+              <Field>
+                <FieldLabel>{t("表演风格", "Performance")}</FieldLabel>
+                <RadioGroup
+                  value={brief.performance}
+                  onValueChange={(v) =>
+                    updateBrief({
+                      performance: v as ProjectCreativeBrief["performance"],
+                    })
+                  }
+                  className="flex flex-col gap-2"
+                >
+                  {CREATIVE_BRIEF_PERFORMANCE_OPTIONS.map((opt) => {
+                    const id = `v6-brief-performance-${opt.value}`
+                    const selected = brief.performance === opt.value
+                    return (
+                      <label
+                        key={opt.value}
+                        htmlFor={id}
+                        className={cn(
+                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
+                          selected
+                            ? "font-medium text-foreground"
+                            : "text-foreground/80"
+                        )}
+                      >
+                        <RadioGroupItem id={id} value={opt.value} />
+                        <span>{zh ? opt.zh : opt.en}</span>
+                      </label>
+                    )
+                  })}
+                </RadioGroup>
+              </Field>
+            </div>
+
+            <Separator />
+
+            {/* 5. Special requests */}
+            <Field>
+              <FieldLabel htmlFor="v6-content-notes">
+                {t("其他定制要求（选填）", "Special requests (Optional)")}
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupTextarea
+                  id="v6-content-notes"
+                  rows={2}
+                  value={contentSpec.additionalNotes}
+                  onChange={(e) =>
+                    onContentSpecChange((prevSpec) => ({
+                      ...prevSpec,
+                      additionalNotes: e.target.value,
+                    }))
+                  }
+                  placeholder={t(
+                    "例如：保留自然面部特征，打光柔和显气色，整体专业得体，或补充关键词读音等说明…",
+                    "Keep my natural facial features. Make the lighting flattering and the overall look professional."
+                  )}
+                />
+                {contentSpec.additionalNotes.length > 0 && (
+                  <InputGroupAddon
+                    align="block-end"
+                    className="justify-between border-t border-border/50 py-1"
+                  >
+                    <InputGroupText className="font-mono text-[0.6875rem]">
+                      {contentSpec.additionalNotes.length} {t("字", "chars")}
+                    </InputGroupText>
+                    <InputGroupButton
+                      onClick={() =>
+                        onContentSpecChange((prevSpec) => ({
+                          ...prevSpec,
+                          additionalNotes: "",
+                        }))
+                      }
+                    >
+                      <X aria-hidden="true" />
+                      {t("清空", "Clear")}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+            </Field>
+          </FieldGroup>
+        </CardContent>
+      </Card>
     </div>
   )
 }
@@ -1653,9 +1962,11 @@ export function V6AvatarAppearanceFields({
   onUploadActivity,
   uploadPhoto,
   requireAllViews = true,
+  hideAppearancePreferences = false,
 }: {
   materials: ProjectRawMaterials
   requireAllViews?: boolean
+  hideAppearancePreferences?: boolean
   onChange: (update: (previous: ProjectRawMaterials) => ProjectRawMaterials) => void
   onUploadActivity: (change: number) => void
   uploadPhoto: (file: File, onProgress: (percent: number) => void) => Promise<UploadedFileRecord>
@@ -1692,49 +2003,51 @@ export function V6AvatarAppearanceFields({
         ))}
       </div>
 
-      <Card size="sm">
-        <CardContent>
-          <Field>
-            <FieldLabel htmlFor="v6-appearance-pref">
-              {t("外观与造型偏好（选填）", "Appearance preferences (Optional)")}
-            </FieldLabel>
-            <InputGroup>
-              <InputGroupTextarea
-                id="v6-appearance-pref"
-                rows={2}
-                value={materials.appearancePreferences || ""}
-                onChange={(e) => {
-                  const appearancePreferences = e.target.value
-                  onChange((previous) => ({ ...previous, appearancePreferences }))
-                }}
-                placeholder={t(
-                  "例如：深色西装外套、自然妆容、温暖室内背景…",
-                  "e.g. Navy blazer, natural look, bright modern office lighting…"
-                )}
-              />
-              {(materials.appearancePreferences || "").length > 0 && (
-                <InputGroupAddon
-                  align="block-end"
-                  className="justify-between border-t border-border/50 py-1"
-                >
-                  <InputGroupText className="font-mono text-[0.6875rem]">
-                    {(materials.appearancePreferences || "").length}{" "}
-                    {t("字", "chars")}
-                  </InputGroupText>
-                  <InputGroupButton
-                    onClick={() =>
-                      onChange((previous) => ({ ...previous, appearancePreferences: "" }))
-                    }
+      {!hideAppearancePreferences && (
+        <Card size="sm">
+          <CardContent>
+            <Field>
+              <FieldLabel htmlFor="v6-appearance-pref">
+                {t("外观与造型偏好（选填）", "Appearance preferences (Optional)")}
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupTextarea
+                  id="v6-appearance-pref"
+                  rows={2}
+                  value={materials.appearancePreferences || ""}
+                  onChange={(e) => {
+                    const appearancePreferences = e.target.value
+                    onChange((previous) => ({ ...previous, appearancePreferences }))
+                  }}
+                  placeholder={t(
+                    "例如：深色西装外套、自然妆容、温暖室内背景…",
+                    "e.g. Navy blazer, natural look, bright modern office lighting…"
+                  )}
+                />
+                {(materials.appearancePreferences || "").length > 0 && (
+                  <InputGroupAddon
+                    align="block-end"
+                    className="justify-between border-t border-border/50 py-1"
                   >
-                    <X aria-hidden="true" />
-                    {t("清空", "Clear")}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              )}
-            </InputGroup>
-          </Field>
-        </CardContent>
-      </Card>
+                    <InputGroupText className="font-mono text-[0.6875rem]">
+                      {(materials.appearancePreferences || "").length}{" "}
+                      {t("字", "chars")}
+                    </InputGroupText>
+                    <InputGroupButton
+                      onClick={() =>
+                        onChange((previous) => ({ ...previous, appearancePreferences: "" }))
+                      }
+                    >
+                      <X aria-hidden="true" />
+                      {t("清空", "Clear")}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+            </Field>
+          </CardContent>
+        </Card>
+      )}
     </>
   )
 }
@@ -2204,12 +2517,12 @@ export function StepVoice({
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("录制或上传您的声音样本。", "Let's capture your voice.")}
+          {t("录制或上传声音样本", "Capture your voice")}
         </h1>
         <p className="text-sm text-muted-foreground">
           {t(
-            "我们将使用这段声音样本克隆还原您自然真实的音色与语调。",
-            "We'll use your voice sample to help your digital avatar sound like you."
+            "15 秒内 · 用于克隆您的自然音色",
+            "Up to 15s · Used to clone your natural voice"
           )}
         </p>
       </div>
@@ -2252,8 +2565,8 @@ export function StepVoice({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
               {t(
-                "仅用于声音采集参考，不会作为正式视频口播台词使用；无需录制三种语言。",
-                "Voice sample reference only — never used as your video script."
+                "仅作声音采集参考，不会作为正式视频台词（任选 1 种语言即可）",
+                "Voice reference only — never used as your video script."
               )}
             </span>
             <Button
@@ -2578,14 +2891,14 @@ export function StepVoice({
                   className="text-xs font-medium"
                 >
                   {t(
-                    "将本次新形象与声音设为默认供后续复用（18 选 3 确认后替换原数字人）",
-                    "Save as my default avatar for future videos (replaces current after confirmation)"
+                    "设为默认数字人形象与声音",
+                    "Save as default avatar & voice"
                   )}
                 </FieldLabel>
                 <FieldDescription className="text-xs">
                   {t(
-                    "若仅本次视频临时更换造型或出镜人，取消勾选即可保留原有默认数字人。",
-                    "Uncheck if this is a one-off look and you want to keep your existing default avatar."
+                    "18 选 3 确认后将替换原有默认数字人；临时更换造型可取消勾选。",
+                    "Replaces current default after confirmation. Uncheck for a one-off look."
                   )}
                 </FieldDescription>
               </FieldContent>
@@ -3282,6 +3595,76 @@ function V6ReferenceUploadField({
   )
 }
 
+type WizardSavedPlannerProfile = {
+  roleLabel?: string
+  description?: string
+  servicesText?: string
+  audiencesText?: string
+  goals?: string[]
+  tone?: string
+  market?: string
+  brandNotes?: string
+}
+
+function splitPlannerTags(raw?: string): string[] {
+  if (!raw) return []
+  return raw
+    .split(/[,，、\n;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function readSavedPlannerProfile(accountKey: string): WizardSavedPlannerProfile {
+  try {
+    const safe = accountKey.replace(/[^a-zA-Z0-9_-]/g, "_") || "demo"
+    const raw = localStorage.getItem(`nextgen_planner_profile_v1_${safe}`)
+    if (!raw) return {}
+    return (JSON.parse(raw) as WizardSavedPlannerProfile) || {}
+  } catch {
+    return {}
+  }
+}
+
+function buildFallbackWizardScript(
+  direction: string,
+  title: string,
+  language: "zh-CN" | "en" | "es",
+  about?: ProjectAboutSnapshot
+): string {
+  const topic = direction.trim() || title.trim()
+  const roleHint = (about?.industryOther || about?.industry || "").trim()
+  if (language === "en") {
+    return [
+      `When people ask about ${topic || "getting started"}, most skip the step that changes the outcome.`,
+      roleHint
+        ? `In ${roleHint} work, clarity upfront saves time and prevents costly back-and-forth later.`
+        : `Getting the core priorities right upfront saves time and avoids costly rework later.`,
+      topic
+        ? `Here is the key point to focus on: ${topic}.`
+        : `Focus on one clear decision at a time before committing your resources.`,
+      `If you want a practical checklist for your own situation, reach out and let's walk through it together.`,
+    ].join(" ")
+  }
+  if (language === "es") {
+    return [
+      `Cuando se trata de ${topic || "tomar una mejor decisión"}, muchos pasan por alto el punto clave desde el inicio.`,
+      `Tener claridad sobre tus prioridades ahorra tiempo y evita errores costosos después.`,
+      `Empieza por definir el objetivo principal${topic ? `: ${topic}` : ""} y da el siguiente paso con un plan concreto.`,
+      `Si quieres revisar cómo aplicarlo a tu caso, escríbenos y lo vemos juntos.`,
+    ].join(" ")
+  }
+  return [
+    `很多人聊到「${topic || "这个核心问题"}」时，最容易忽略的其实是第一步该怎么判断。`,
+    roleHint
+      ? `在实际服务客户的过程中，先把关键边界理清，往往能少走很多弯路。`
+      : `真正拉开差距的，往往不是做得有多复杂，而是有没有把重点说透。`,
+    topic
+      ? `围绕你提到的方向，可以重点展开：${topic}，用 1 个具体场景帮观众建立直观信任。`
+      : `建议先点明常见误区，再给出可直接落地的判断标准。`,
+    `如果你也想把这部分内容落到实际场景里，欢迎留言或私信预约进一步沟通。`,
+  ].join("\n\n")
+}
+
 // ============================================================================
 // Step 5 — Your Video (Content, Language & Specs)
 // ============================================================================
@@ -3291,6 +3674,7 @@ export function StepVideoContent({
   videoStyle,
   entitlementSummary,
   industry,
+  about,
   title,
   contentSpec,
   onTitleChange,
@@ -3298,13 +3682,13 @@ export function StepVideoContent({
   onUploadActivity,
   onEditStyle,
   error,
-  errors,
 }: {
   projectId: string
   entitlementType: "presenter" | "cinematic" | "trial"
   videoStyle: "presenter" | "cinematic"
   entitlementSummary: EntitlementSummaryMap
   industry: string
+  about?: ProjectAboutSnapshot
   title: string
   contentSpec: ProjectContentSpec
   onTitleChange: (nextTitle: string) => void
@@ -3316,31 +3700,28 @@ export function StepVideoContent({
   onUploadActivity?: (change: number) => void
   onEditStyle: () => void
   error?: string
-  errors?: Record<string, string>
 }) {
   const { t, zh } = usePortal()
+  const { authUser, data, isLiveSupabase } = useDemo()
+  const prefersReducedMotion = useReducedMotion()
+  const flowAnimation = prefersReducedMotion ? null : "blurIn"
   const [dateOpen, setDateOpen] = useState(false)
+  const [generatingScript, setGeneratingScript] = useState(false)
+  const [streamRunId, setStreamRunId] = useState(0)
+  const [customAiLang, setCustomAiLang] = useState<PlannerLang | null>(null)
+  const [streamingPreview, setStreamingPreview] = useState<{
+    title: string
+    angle: string
+    scriptPreview: string
+  } | null>(null)
+  const [aiFallbackNotice, setAiFallbackNotice] = useState<string | null>(null)
 
-  const brief = normalizeCreativeBrief(contentSpec.creativeBrief)
-
-  function updateBrief(
-    patch:
-      | Partial<ProjectCreativeBrief>
-      | ((prev: ProjectCreativeBrief) => Partial<ProjectCreativeBrief>)
-  ) {
-    onChange((prevSpec) => {
-      const prevBrief = normalizeCreativeBrief(prevSpec.creativeBrief)
-      const resolvedPatch =
-        typeof patch === "function" ? patch(prevBrief) : patch
-      return {
-        ...prevSpec,
-        creativeBrief: {
-          ...prevBrief,
-          ...resolvedPatch,
-        },
-      }
-    })
-  }
+  const aiScriptLang: PlannerLang =
+    contentSpec.spokenLanguage === "zh-CN" ||
+    contentSpec.spokenLanguage === "en" ||
+    contentSpec.spokenLanguage === "es"
+      ? contentSpec.spokenLanguage
+      : (customAiLang ?? (zh ? "zh-CN" : "en"))
 
   const parsedTargetDate = useMemo(() => {
     const raw = contentSpec.targetPublishDate
@@ -3351,8 +3732,6 @@ export function StepVideoContent({
   }, [contentSpec.targetPublishDate])
 
   const matchingPool = entitlementSummary[entitlementType]
-  const profScriptCredits = entitlementSummary.script_professional.available
-  const creativeScriptCredits = entitlementSummary.script_creative.available
 
   const estimatedSeconds = useMemo(() => {
     const text = contentSpec.scriptText.trim()
@@ -3373,6 +3752,189 @@ export function StepVideoContent({
     const matched = V6_ACADEMY_PRESETS.filter((tp) => tp.industryId === industry)
     return matched.length >= 2 ? matched : V6_ACADEMY_PRESETS.slice(0, 4)
   }, [industry])
+
+  async function handleGenerateAiScript() {
+    const direction = contentSpec.ideaBrief.trim()
+    const cleanTitle = title.trim()
+    if (!direction && !cleanTitle) {
+      toast.error(
+        t(
+          "请先输入创作方向或核心要点，再点击生成。",
+          "Please enter your topic direction or key points first."
+        )
+      )
+      return
+    }
+
+    const nextRunId = streamRunId + 1
+    setStreamRunId(nextRunId)
+    setGeneratingScript(true)
+    setStreamingPreview({ title: "", angle: "", scriptPreview: "" })
+    setAiFallbackNotice(null)
+
+    const accountKey = authUser?.id || data.account.email || "demo"
+    const savedProfile = readSavedPlannerProfile(accountKey)
+    const plannerLang = aiScriptLang
+
+    const langHint =
+      contentSpec.spokenLanguage === "other" &&
+      contentSpec.spokenLanguageOther?.trim()
+        ? `Target spoken language: ${contentSpec.spokenLanguageOther.trim()}`
+        : contentSpec.spokenLanguage === "fr"
+          ? "Target spoken language: Français"
+          : ""
+
+    const focusNote = [
+      cleanTitle ? `Video title: ${cleanTitle}` : "",
+      direction ? `Topic & key points: ${direction}` : "",
+      langHint,
+    ]
+      .filter(Boolean)
+      .join("\n")
+
+    const roleFallback =
+      about?.industryOther?.trim() || about?.industry?.trim() || ""
+
+    try {
+      const session = isLiveSupabase
+        ? await getSupabaseClient()?.auth.getSession()
+        : null
+      const token = session?.data.session?.access_token
+      const res = await fetch("/api/content-planner", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          action: "generate_plan",
+          stream: true,
+          count: 1,
+          language: plannerLang,
+          focusNote,
+          profile: {
+            roleLabel: savedProfile.roleLabel?.trim() || roleFallback,
+            description:
+              savedProfile.description?.trim() ||
+              about?.businessSummary?.trim() ||
+              "",
+            services: splitPlannerTags(savedProfile.servicesText),
+            audiences: splitPlannerTags(savedProfile.audiencesText),
+            goals: savedProfile.goals?.length
+              ? savedProfile.goals
+              : ["trust", "educate"],
+            tone: savedProfile.tone || "conversational",
+            market: savedProfile.market || "",
+            brandNotes: savedProfile.brandNotes || "",
+          },
+        }),
+      })
+
+      const contentType = res.headers.get("content-type") || ""
+      if (res.ok && contentType.includes("text/event-stream")) {
+        let streamProducedScript = false
+        let streamError: string | null = null
+
+        await consumeSseStream(res, (event, eventData) => {
+          if (event === "preview") {
+            setStreamingPreview({
+              title: typeof eventData.title === "string" ? eventData.title : "",
+              angle: typeof eventData.angle === "string" ? eventData.angle : "",
+              scriptPreview:
+                typeof eventData.scriptPreview === "string"
+                  ? eventData.scriptPreview
+                  : "",
+            })
+            return
+          }
+
+          if (
+            event === "item" &&
+            eventData.item &&
+            typeof eventData.item === "object"
+          ) {
+            const raw = eventData.item as {
+              title?: string
+              scriptText?: string
+            }
+            const generatedScript = raw.scriptText?.trim()
+            if (generatedScript) {
+              streamProducedScript = true
+              onChange((prev) => ({
+                ...prev,
+                scriptOption: "supplied",
+                scriptText: generatedScript,
+              }))
+              if (!cleanTitle && raw.title?.trim()) {
+                onTitleChange(raw.title.trim())
+              }
+            }
+            return
+          }
+
+          if (event === "error") {
+            streamError =
+              typeof eventData.message === "string"
+                ? eventData.message
+                : "stream_error"
+          }
+        })
+
+        if (streamProducedScript) {
+          toast.success(
+            t("AI 已生成口播稿。", "AI script generated.")
+          )
+          return
+        }
+        if (streamError) {
+          throw new Error(streamError)
+        }
+      } else {
+        const payload = (await res.json().catch(() => ({}))) as {
+          items?: Array<{ title?: string; scriptText?: string }>
+        }
+        const generated = payload.items?.[0]
+        const generatedScript = generated?.scriptText?.trim()
+        if (res.ok && generatedScript) {
+          onChange((prev) => ({
+            ...prev,
+            scriptOption: "supplied",
+            scriptText: generatedScript,
+          }))
+          if (!cleanTitle && generated?.title?.trim()) {
+            onTitleChange(generated.title.trim())
+          }
+          toast.success(
+            t("AI 已生成口播稿。", "AI script generated.")
+          )
+          return
+        }
+      }
+    } catch {
+      // Fallback handled cleanly below
+    } finally {
+      setGeneratingScript(false)
+      setStreamingPreview(null)
+    }
+
+    const fallbackScript = buildFallbackWizardScript(
+      direction,
+      cleanTitle,
+      plannerLang,
+      about
+    )
+    onChange((prev) => ({
+      ...prev,
+      scriptOption: "supplied",
+      scriptText: fallbackScript,
+    }))
+    setAiFallbackNotice(
+      t(
+        "当前处于演示回退模式，已根据您的方向生成示例稿；配置 AI 密钥后将实时流式生成。",
+        "Preview fallback active: generated a sample script. Connect an AI key for live streaming."
+      )
+    )
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -3404,7 +3966,7 @@ export function StepVideoContent({
 
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("这条视频您想讲述什么内容？", "What would you like to create?")}
+          {t("填写视频内容与规格", "Content & video specs")}
         </h1>
       </div>
 
@@ -3463,8 +4025,8 @@ export function StepVideoContent({
                 id: "help_write" as const,
                 titleZh: "我有想法，帮我写稿",
                 titleEn: "Help me write it",
-                descZh: "提供要点，团队定制撰写并由您确认台词。",
-                descEn: "Share talking points for studio scriptwriting.",
+                descZh: "输入主题或方向，AI 生成可编辑口播稿。",
+                descEn: "Enter your direction for an editable AI script.",
               },
               {
                 id: "find_topic" as const,
@@ -3487,12 +4049,7 @@ export function StepVideoContent({
                   onChange({
                     ...contentSpec,
                     entryMode: mode.id,
-                    scriptOption:
-                      mode.id === "own_script"
-                        ? "supplied"
-                        : contentSpec.scriptOption === "supplied"
-                          ? "professional"
-                          : contentSpec.scriptOption,
+                    scriptOption: "supplied",
                   })
                 }
                 className={cn(
@@ -3621,28 +4178,21 @@ export function StepVideoContent({
 
             {contentSpec.entryMode === "help_write" && (
               <>
-                <Field
-                  data-invalid={
-                    Boolean(error && !contentSpec.ideaBrief.trim()) || undefined
-                  }
-                >
+                <Field>
                   <FieldLabel htmlFor="v6-idea-brief">
-                    {t("主题、核心要点与行动号召", "Topic, key points & CTA")} *
+                    {t("创作方向与核心要点", "Topic direction & key points")}
                   </FieldLabel>
                   <InputGroup>
                     <InputGroupTextarea
                       id="v6-idea-brief"
-                      rows={4}
-                      aria-invalid={Boolean(
-                        error && !contentSpec.ideaBrief.trim()
-                      )}
+                      rows={3}
                       value={contentSpec.ideaBrief}
                       onChange={(e) =>
                         onChange({ ...contentSpec, ideaBrief: e.target.value })
                       }
                       placeholder={t(
-                        "写下您想讲的主题、2–3 个核心观点以及希望观众采取的行动…",
-                        "Share your topic, 2–3 key points, and desired call-to-action…"
+                        "输入想讲的主题、核心观点或受众痛点，选择语种后点击生成…",
+                        "Enter your topic, talking points, or audience angle…"
                       )}
                     />
                     <InputGroupAddon
@@ -3657,6 +4207,8 @@ export function StepVideoContent({
                       </InputGroupText>
                       {contentSpec.ideaBrief.length > 0 && (
                         <InputGroupButton
+                          type="button"
+                          disabled={generatingScript}
                           onClick={() =>
                             onChange({ ...contentSpec, ideaBrief: "" })
                           }
@@ -3669,28 +4221,135 @@ export function StepVideoContent({
                   </InputGroup>
                 </Field>
 
-                <Field>
-                  <FieldLabel>{t("代写脚本档位", "Scriptwriting tier")}</FieldLabel>
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    value={contentSpec.scriptOption}
-                    onValueChange={(v) => {
-                      if (v === "professional" || v === "creative") {
-                        onChange({ ...contentSpec, scriptOption: v })
-                      }
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <PlannerLangToggle
+                    value={aiScriptLang}
+                    onChange={(nextLang) => {
+                      setCustomAiLang(nextLang)
+                      onChange((prev) => ({
+                        ...prev,
+                        spokenLanguage: nextLang,
+                      }))
                     }}
-                    className="w-full"
+                    label={t("口播语言", "Language")}
+                  />
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={generatingScript}
+                    onClick={() => void handleGenerateAiScript()}
                   >
-                    <ToggleGroupItem value="professional" className="flex-1">
-                      {t("专业代写", "Professional")} ·{" "}
-                      {profScriptCredits > 0 ? "$0 (Credit)" : "+$25"}
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="creative" className="flex-1">
-                      {t("深度原创", "Creative")} ·{" "}
-                      {creativeScriptCredits > 0 ? "$0 (Credit)" : "+$50"}
-                    </ToggleGroupItem>
-                  </ToggleGroup>
+                    {generatingScript ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : contentSpec.scriptText.trim() ? (
+                      <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                    ) : (
+                      <Compass data-icon="inline-start" aria-hidden="true" />
+                    )}
+                    {generatingScript
+                      ? t("生成中…", "Generating…")
+                      : contentSpec.scriptText.trim()
+                        ? t("重新生成", "Regenerate")
+                        : t("AI 生成口播稿", "Generate script")}
+                  </Button>
+                </div>
+
+                {aiFallbackNotice && (
+                  <Alert>
+                    <AlertDescription className="text-xs">
+                      {aiFallbackNotice}
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                <Field
+                  data-invalid={
+                    Boolean(error && !contentSpec.scriptText.trim()) ||
+                    undefined
+                  }
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <FieldLabel htmlFor="v6-help-script">
+                      {t("AI 生成口播稿", "Generated script")} *
+                    </FieldLabel>
+                    {generatingScript && (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Spinner className="size-3" />
+                        {t("正在实时撰写...", "Writing live...")}
+                      </span>
+                    )}
+                  </div>
+                  {generatingScript ? (
+                    <div className="flex flex-col gap-1.5">
+                      <StreamingScriptViewport
+                        streamKey={streamRunId}
+                        content={streamingPreview?.scriptPreview || ""}
+                        placeholder={t(
+                          "正在组织口播内容...",
+                          "Composing spoken script..."
+                        )}
+                        animation={flowAnimation}
+                        fadeTop
+                        className="min-h-[168px] max-h-[360px] rounded-lg border border-primary/35 bg-muted/25 px-3 py-2.5 text-sm leading-relaxed text-foreground"
+                      />
+                      <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                        {aiScriptLang === "zh-CN"
+                          ? `已撰写 ${(streamingPreview?.scriptPreview || "").replace(/\s+/g, "").length} 字`
+                          : `${(streamingPreview?.scriptPreview || "").split(/\s+/).filter(Boolean).length} words drafted`}
+                      </span>
+                    </div>
+                  ) : (
+                    <InputGroup>
+                      <InputGroupTextarea
+                        id="v6-help-script"
+                        rows={6}
+                        aria-invalid={Boolean(
+                          error && !contentSpec.scriptText.trim()
+                        )}
+                        value={contentSpec.scriptText}
+                        onChange={(e) =>
+                          onChange({
+                            ...contentSpec,
+                            scriptOption: "supplied",
+                            scriptText: e.target.value,
+                          })
+                        }
+                        placeholder={t(
+                          "生成后的口播稿将显示在这里…",
+                          "Your generated script will appear here…"
+                        )}
+                      />
+                      <InputGroupAddon
+                        align="block-end"
+                        className="justify-between border-t border-border/50 py-1.5"
+                      >
+                        <InputGroupText className="font-mono text-[0.6875rem]">
+                          {t(
+                            `${contentSpec.scriptText.length} 字`,
+                            `${contentSpec.scriptText.length} chars`
+                          )}
+                          {estimatedSeconds > 0
+                            ? t(
+                                ` · 约 ${estimatedSeconds} 秒`,
+                                ` · ~${estimatedSeconds}s`
+                              )
+                            : ""}
+                        </InputGroupText>
+                        {contentSpec.scriptText.length > 0 && (
+                          <InputGroupButton
+                            type="button"
+                            onClick={() =>
+                              onChange({ ...contentSpec, scriptText: "" })
+                            }
+                          >
+                            <X aria-hidden="true" />
+                            {t("清空", "Clear")}
+                          </InputGroupButton>
+                        )}
+                      </InputGroupAddon>
+                    </InputGroup>
+                  )}
                 </Field>
               </>
             )}
@@ -4039,291 +4698,6 @@ export function StepVideoContent({
           </FieldGroup>
         </CardContent>
       </Card>
-
-      {/* Personal Creative Brief */}
-      <Card>
-        <CardHeader className="border-b">
-          <div className="flex flex-col gap-0.5">
-            <p className="text-[0.6875rem] font-medium tracking-wider uppercase text-muted-foreground">
-              {t("个人创作简报", "YOUR PERSONAL CREATIVE BRIEF")}
-            </p>
-            <CardTitle className="text-base font-semibold text-foreground">
-              {t(
-                "告诉我们您希望呈现的形象与风格",
-                "Tell Us How You Want to Show Up."
-              )}
-            </CardTitle>
-            <CardDescription className="text-xs">
-              {t(
-                "您的构想，由我们的制作团队为您实现。",
-                "Your vision. Our creative team's execution."
-              )}
-            </CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup className="flex flex-col gap-4">
-            {/* Row 1: Wardrobe & Environment (2 columns) */}
-            <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel>{t("服装", "Wardrobe")}</FieldLabel>
-                <RadioGroup
-                  value={brief.wardrobe}
-                  onValueChange={(v) =>
-                    updateBrief({
-                      wardrobe: v as ProjectCreativeBrief["wardrobe"],
-                    })
-                  }
-                  className="flex flex-col gap-2"
-                >
-                  {CREATIVE_BRIEF_WARDROBE_OPTIONS.map((opt) => {
-                    const id = `v6-brief-wardrobe-${opt.value}`
-                    const selected = brief.wardrobe === opt.value
-                    return (
-                      <label
-                        key={opt.value}
-                        htmlFor={id}
-                        className={cn(
-                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
-                          selected
-                            ? "font-medium text-foreground"
-                            : "text-foreground/80"
-                        )}
-                      >
-                        <RadioGroupItem id={id} value={opt.value} />
-                        <span>{zh ? opt.zh : opt.en}</span>
-                      </label>
-                    )
-                  })}
-                </RadioGroup>
-              </Field>
-
-              <Field>
-                <FieldLabel>{t("场景", "Environment")}</FieldLabel>
-                <RadioGroup
-                  value={brief.environment}
-                  onValueChange={(v) =>
-                    updateBrief({
-                      environment: v as ProjectCreativeBrief["environment"],
-                    })
-                  }
-                  className="flex flex-col gap-2"
-                >
-                  {CREATIVE_BRIEF_ENVIRONMENT_OPTIONS.map((opt) => {
-                    const id = `v6-brief-env-${opt.value}`
-                    const selected = brief.environment === opt.value
-                    return (
-                      <label
-                        key={opt.value}
-                        htmlFor={id}
-                        className={cn(
-                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
-                          selected
-                            ? "font-medium text-foreground"
-                            : "text-foreground/80"
-                        )}
-                      >
-                        <RadioGroupItem id={id} value={opt.value} />
-                        <span>{zh ? opt.zh : opt.en}</span>
-                      </label>
-                    )
-                  })}
-                </RadioGroup>
-              </Field>
-            </div>
-
-            {/* Full-width conditional reference image uploaders */}
-            <AnimatePresence initial={false}>
-              {brief.wardrobe === "my_own_reference" && (
-                <motion.div
-                  key="my-own-wardrobe-reference-uploader"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={v6SpringTransition}
-                  className="overflow-hidden"
-                >
-                  <V6ReferenceUploadField
-                    projectId={projectId}
-                    label={t("上传服装参考图", "Upload wardrobe reference images")}
-                    description={t(
-                      "请至少上传 1 张（最多 4 张）期望的穿搭/服装参考图，完成后方可继续下一步。",
-                      "Upload 1–4 reference images of your preferred outfit (at least 1 required to continue)."
-                    )}
-                    files={brief.wardrobeReferenceFiles ?? []}
-                    dropzoneLabel={t(
-                      "拖入或选择服装参考图（JPG / PNG / WebP）",
-                      "Drop or browse wardrobe reference images"
-                    )}
-                    successMessage={t(
-                      "服装参考图已添加",
-                      "Wardrobe reference image added"
-                    )}
-                    error={errors?.wardrobeReference}
-                    onUploadActivity={onUploadActivity}
-                    onChange={(nextOrUpdater) =>
-                      updateBrief((prevBrief) => ({
-                        wardrobeReferenceFiles:
-                          typeof nextOrUpdater === "function"
-                            ? nextOrUpdater(prevBrief.wardrobeReferenceFiles ?? [])
-                            : nextOrUpdater,
-                      }))
-                    }
-                  />
-                </motion.div>
-              )}
-              {brief.environment === "my_own_reference" && (
-                <motion.div
-                  key="my-own-reference-uploader"
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={v6SpringTransition}
-                  className="overflow-hidden"
-                >
-                  <V6ReferenceUploadField
-                    projectId={projectId}
-                    label={t("上传场景参考图", "Upload scene reference images")}
-                    description={t(
-                      "请至少上传 1 张（最多 4 张）期望的背景/空间参考图，完成后方可继续下一步。",
-                      "Upload 1–4 reference images of your preferred setting (at least 1 required to continue)."
-                    )}
-                    files={brief.environmentReferenceFiles}
-                    dropzoneLabel={t(
-                      "拖入或选择场景参考图（JPG / PNG / WebP）",
-                      "Drop or browse scene reference images"
-                    )}
-                    successMessage={t(
-                      "场景参考图已添加",
-                      "Scene reference image added"
-                    )}
-                    error={errors?.environmentReference}
-                    onUploadActivity={onUploadActivity}
-                    onChange={(nextOrUpdater) =>
-                      updateBrief((prevBrief) => ({
-                        environmentReferenceFiles:
-                          typeof nextOrUpdater === "function"
-                            ? nextOrUpdater(prevBrief.environmentReferenceFiles)
-                            : nextOrUpdater,
-                      }))
-                    }
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Row 2: Appearance & Performance (2 columns) */}
-            <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
-              <Field>
-                <FieldLabel>{t("形象风格", "Appearance")}</FieldLabel>
-                <RadioGroup
-                  value={brief.appearance}
-                  onValueChange={(v) =>
-                    updateBrief({
-                      appearance: v as ProjectCreativeBrief["appearance"],
-                    })
-                  }
-                  className="flex flex-col gap-2"
-                >
-                  {CREATIVE_BRIEF_APPEARANCE_OPTIONS.map((opt) => {
-                    const id = `v6-brief-appearance-${opt.value}`
-                    const selected = brief.appearance === opt.value
-                    return (
-                      <label
-                        key={opt.value}
-                        htmlFor={id}
-                        className={cn(
-                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
-                          selected
-                            ? "font-medium text-foreground"
-                            : "text-foreground/80"
-                        )}
-                      >
-                        <RadioGroupItem id={id} value={opt.value} />
-                        <span>{zh ? opt.zh : opt.en}</span>
-                      </label>
-                    )
-                  })}
-                </RadioGroup>
-              </Field>
-
-              <Field>
-                <FieldLabel>{t("表演风格", "Performance")}</FieldLabel>
-                <RadioGroup
-                  value={brief.performance}
-                  onValueChange={(v) =>
-                    updateBrief({
-                      performance: v as ProjectCreativeBrief["performance"],
-                    })
-                  }
-                  className="flex flex-col gap-2"
-                >
-                  {CREATIVE_BRIEF_PERFORMANCE_OPTIONS.map((opt) => {
-                    const id = `v6-brief-performance-${opt.value}`
-                    const selected = brief.performance === opt.value
-                    return (
-                      <label
-                        key={opt.value}
-                        htmlFor={id}
-                        className={cn(
-                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
-                          selected
-                            ? "font-medium text-foreground"
-                            : "text-foreground/80"
-                        )}
-                      >
-                        <RadioGroupItem id={id} value={opt.value} />
-                        <span>{zh ? opt.zh : opt.en}</span>
-                      </label>
-                    )
-                  })}
-                </RadioGroup>
-              </Field>
-            </div>
-
-            <Separator />
-
-            {/* 5. Special requests */}
-            <Field>
-              <FieldLabel htmlFor="v6-content-notes">
-                {t("其他定制要求（选填）", "Special requests (Optional)")}
-              </FieldLabel>
-              <InputGroup>
-                <InputGroupTextarea
-                  id="v6-content-notes"
-                  rows={2}
-                  value={contentSpec.additionalNotes}
-                  onChange={(e) =>
-                    onChange({ ...contentSpec, additionalNotes: e.target.value })
-                  }
-                  placeholder={t(
-                    "例如：保留自然面部特征，打光柔和显气色，整体专业得体，或补充关键词读音等说明…",
-                    "Keep my natural facial features. Make the lighting flattering and the overall look professional."
-                  )}
-                />
-                {contentSpec.additionalNotes.length > 0 && (
-                  <InputGroupAddon
-                    align="block-end"
-                    className="justify-between border-t border-border/50 py-1"
-                  >
-                    <InputGroupText className="font-mono text-[0.6875rem]">
-                      {contentSpec.additionalNotes.length} {t("字", "chars")}
-                    </InputGroupText>
-                    <InputGroupButton
-                      onClick={() =>
-                        onChange({ ...contentSpec, additionalNotes: "" })
-                      }
-                    >
-                      <X aria-hidden="true" />
-                      {t("清空", "Clear")}
-                    </InputGroupButton>
-                  </InputGroupAddon>
-                )}
-              </InputGroup>
-            </Field>
-          </FieldGroup>
-        </CardContent>
-      </Card>
     </div>
   )
 }
@@ -4379,12 +4753,12 @@ export function StepBranding({
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("为视频加上您的专属品牌印记。", "Make it yours.")}
+          {t("品牌与片尾名片", "Branding & ending card")}
         </h1>
         <p className="text-sm text-muted-foreground">
           {t(
-            "结尾卡仅显示您主动填写并同意公开的信息，不会自动公开账号邮箱或私人电话。",
-            "Add the finishing touches. Only public details you enter here are shown."
+            "仅展示此处填写的公开信息，不暴露账号邮箱。",
+            "Only public details entered here are shown."
           )}
         </p>
       </div>
@@ -4403,14 +4777,8 @@ export function StepBranding({
                 />
                 <FieldContent>
                   <FieldLabel htmlFor="v6-ending-switch">
-                    {t("添加片尾名片（Ending Card）", "Add an ending card")}
+                    {t("添加片尾名片", "Add ending card")}
                   </FieldLabel>
-                  <FieldDescription className="text-xs">
-                    {t(
-                      "在视频结尾展示您的姓名、公司与公开联系方式。",
-                      "Show your name, role, and public contact details at the end."
-                    )}
-                  </FieldDescription>
                 </FieldContent>
               </Field>
               {branding.includeEndingCard &&
@@ -4772,7 +5140,13 @@ export function StepFinalReview({
   )
   const extraTimeFee = extraBlocks * 15
   const scriptFee = (() => {
-    if (project.contentSpec.entryMode === "own_script") return 0
+    if (
+      project.contentSpec.entryMode === "own_script" ||
+      project.contentSpec.entryMode === "help_write" ||
+      project.contentSpec.scriptOption === "supplied"
+    ) {
+      return 0
+    }
     if (project.contentSpec.scriptOption === "professional") {
       return entitlementSummary.script_professional.available > 0 ? 0 : 25
     }
@@ -4800,6 +5174,12 @@ export function StepFinalReview({
     half: project.rawMaterials.photos.filter((p) => p.category === "half").length,
   }
 
+  const missingBriefRefs = usesExistingAvatar
+    ? { wardrobe: false, environment: false }
+    : getMissingCreativeBriefReferences(project.contentSpec.creativeBrief)
+  const hasMissingBriefRefs =
+    missingBriefRefs.wardrobe || missingBriefRefs.environment
+
   const [consentsExpanded, setConsentsExpanded] = useState(false)
   const requiredConsentCount =
     Number(consents.likenessVoice) +
@@ -4824,7 +5204,7 @@ export function StepFinalReview({
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("准备好开始制作这条视频了吗？", "Ready to create your video?")}
+          {t("确认提交制作", "Review & submit")}
         </h1>
       </div>
 
@@ -4866,6 +5246,41 @@ export function StepFinalReview({
                     `Front (${photoCounts.front}) · Side (${photoCounts.side}) · Half-body (${photoCounts.half}) · Voice: ${project.rawMaterials.voice?.name || "—"}`
                   )}
             </ItemDescription>
+            {!usesExistingAvatar && project.contentSpec.creativeBrief && (() => {
+              const brief = project.contentSpec.creativeBrief
+              const labels = getCreativeBriefLabels(brief, zh)
+              const wardrobeRefCount =
+                brief.wardrobe === "my_own_reference"
+                  ? (brief.wardrobeReferenceFiles?.length ?? 0)
+                  : 0
+              const envRefCount =
+                brief.environment === "my_own_reference"
+                  ? brief.environmentReferenceFiles.length
+                  : 0
+              return (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {labels.wardrobe}
+                  {wardrobeRefCount > 0 ? (
+                    ` (${t(`${wardrobeRefCount} 张参考图`, `${wardrobeRefCount} ref`)})`
+                  ) : missingBriefRefs.wardrobe ? (
+                    <span className="text-destructive/85">
+                      {" "}
+                      ({t("未上传参考图", "missing ref")})
+                    </span>
+                  ) : null}{" "}
+                  · {labels.environment}
+                  {envRefCount > 0 ? (
+                    ` (${t(`${envRefCount} 张参考图`, `${envRefCount} ref`)})`
+                  ) : missingBriefRefs.environment ? (
+                    <span className="text-destructive/85">
+                      {" "}
+                      ({t("未上传参考图", "missing ref")})
+                    </span>
+                  ) : null}{" "}
+                  · {labels.appearance} · {labels.performance}
+                </p>
+              )
+            })()}
             {!usesExistingAvatar && hasExistingActiveAvatar && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {project.rawMaterials.saveAsDefaultAvatar !== false
@@ -4885,88 +5300,44 @@ export function StepFinalReview({
               <Button
                 type="button"
                 size="xs"
-                variant="ghost"
+                variant={hasMissingBriefRefs ? "outline" : "ghost"}
+                aria-invalid={
+                  Boolean(briefError && hasMissingBriefRefs) || undefined
+                }
                 onClick={() => onJumpToStep("photos")}
               >
-                {t("修改", "Edit")}
+                {hasMissingBriefRefs
+                  ? t("去上传", "Upload")
+                  : t("修改", "Edit")}
               </Button>
             </ItemActions>
           )}
         </Item>
 
-        {(() => {
-          const missingBriefRefs = getMissingCreativeBriefReferences(
-            project.contentSpec.creativeBrief
-          )
-          const hasMissingBriefRefs =
-            missingBriefRefs.wardrobe || missingBriefRefs.environment
-          return (
-            <Item variant="outline" className="bg-card">
-              <ItemContent>
-                <ItemTitle>{t("3. 视频内容与规格", "3. Video Content & Specs")}</ItemTitle>
-                <ItemDescription>
-                  {project.title} · {project.contentSpec.aspectRatio} ·{" "}
-                  {project.contentSpec.durationSeconds}s ·{" "}
-                  {formatSpokenLanguageLabel(
-                    project.contentSpec.spokenLanguage,
-                    project.contentSpec.spokenLanguageOther,
-                    zh
-                  )}
-                </ItemDescription>
-                {project.contentSpec.creativeBrief && (() => {
-                  const brief = project.contentSpec.creativeBrief
-                  const labels = getCreativeBriefLabels(brief, zh)
-                  const wardrobeRefCount =
-                    brief.wardrobe === "my_own_reference"
-                      ? (brief.wardrobeReferenceFiles?.length ?? 0)
-                      : 0
-                  const envRefCount =
-                    brief.environment === "my_own_reference"
-                      ? brief.environmentReferenceFiles.length
-                      : 0
-                  return (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {labels.wardrobe}
-                      {wardrobeRefCount > 0 ? (
-                        ` (${t(`${wardrobeRefCount} 张参考图`, `${wardrobeRefCount} ref`)})`
-                      ) : missingBriefRefs.wardrobe ? (
-                        <span className="text-destructive/85">
-                          {" "}
-                          ({t("未上传参考图", "missing ref")})
-                        </span>
-                      ) : null}{" "}
-                      · {labels.environment}
-                      {envRefCount > 0 ? (
-                        ` (${t(`${envRefCount} 张参考图`, `${envRefCount} ref`)})`
-                      ) : missingBriefRefs.environment ? (
-                        <span className="text-destructive/85">
-                          {" "}
-                          ({t("未上传参考图", "missing ref")})
-                        </span>
-                      ) : null}{" "}
-                      · {labels.appearance} · {labels.performance}
-                    </p>
-                  )
-                })()}
-              </ItemContent>
-              <ItemActions>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={hasMissingBriefRefs ? "outline" : "ghost"}
-                  aria-invalid={
-                    Boolean(briefError && hasMissingBriefRefs) || undefined
-                  }
-                  onClick={() => onJumpToStep("content")}
-                >
-                  {hasMissingBriefRefs
-                    ? t("去上传", "Upload")
-                    : t("修改", "Edit")}
-                </Button>
-              </ItemActions>
-            </Item>
-          )
-        })()}
+        <Item variant="outline" className="bg-card">
+          <ItemContent>
+            <ItemTitle>{t("3. 视频内容与规格", "3. Video Content & Specs")}</ItemTitle>
+            <ItemDescription>
+              {project.title} · {project.contentSpec.aspectRatio} ·{" "}
+              {project.contentSpec.durationSeconds}s ·{" "}
+              {formatSpokenLanguageLabel(
+                project.contentSpec.spokenLanguage,
+                project.contentSpec.spokenLanguageOther,
+                zh
+              )}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => onJumpToStep("content")}
+            >
+              {t("修改", "Edit")}
+            </Button>
+          </ItemActions>
+        </Item>
 
         <Item variant="outline" className="bg-card">
           <ItemContent>
@@ -4998,7 +5369,7 @@ export function StepFinalReview({
       {/* Balance & Cost Table */}
       <Card size="sm">
         <CardHeader className="border-b">
-          <CardTitle>{t("权益扣减与费用明细", "Balance & Cost Summary")}</CardTitle>
+          <CardTitle>{t("额度与费用明细", "Credits & Cost Summary")}</CardTitle>
           <CardAction>
             <Button
               type="button"
@@ -5006,42 +5377,42 @@ export function StepFinalReview({
               variant="ghost"
               onClick={() => onJumpToStep("style")}
             >
-              {t("更换类型", "Change style")}
+              {t("更换风格", "Change style")}
             </Button>
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-col divide-y text-sm">
           <div className="flex items-center justify-between py-2.5">
             <span className="text-muted-foreground">
-              {t("视频类型", "Video type")}
+              {t("视频风格", "Video style")}
             </span>
             <span className="font-medium">
               {project.entitlementType === "trial"
-                ? t("尝鲜体验（AI 标准版）", "Trial (AI Presenter)")
+                ? t("尝鲜体验（AI 标准口播）", "Trial (AI Presenter)")
                 : project.videoStyle === "cinematic"
-                  ? t("AI 电影版口播", "AI Cinematic")
-                  : t("AI 标准版口播", "AI Presenter")}
+                  ? t("AI 电影口播", "AI Cinematic")
+                  : t("AI 标准口播", "AI Presenter")}
             </span>
           </div>
           <div className="flex items-center justify-between py-2.5">
             <span className="text-muted-foreground">
-              {t("本次消耗套餐额度", "Included in your package")}
+              {t("本次消耗额度", "Credits used")}
             </span>
             <span className="font-medium">
               {project.entitlementType === "trial"
-                ? t("1 条尝鲜体验额度", "1 Trial video credit")
+                ? t("1 条尝鲜额度", "1 Trial credit")
                 : project.videoStyle === "cinematic"
-                  ? t("1 条 AI 电影版额度", "1 AI Cinematic video")
-                  : t("1 条 AI 标准版额度", "1 AI Presenter video")}
+                  ? t("1 条 AI 电影口播", "1 AI Cinematic credit")
+                  : t("1 条 AI 标准口播", "1 AI Presenter credit")}
             </span>
           </div>
           <div className="flex items-center justify-between py-2.5">
             <span className="text-muted-foreground">
-              {t("提交后剩余额度", "Remaining after submission")}
+              {t("提交后剩余", "Remaining after")}
             </span>
             <span className="font-mono text-xs font-medium tabular-nums">
-              {t("标准版", "AI Presenter")} {Math.max(0, presenterAfter)} /{" "}
-              {t("电影版", "AI Cinematic")} {Math.max(0, cinematicAfter)}
+              {t("标准口播", "AI Presenter")} {Math.max(0, presenterAfter)} /{" "}
+              {t("电影口播", "AI Cinematic")} {Math.max(0, cinematicAfter)}
               {entitlementSummary.trial.granted > 0
                 ? ` / ${t("体验", "Trial")} ${Math.max(0, trialAfter)}`
                 : ""}

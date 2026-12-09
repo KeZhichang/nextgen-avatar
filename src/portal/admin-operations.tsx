@@ -89,7 +89,6 @@ import { Separator } from "@/components/ui/separator"
 import {
   Sheet,
   SheetContent,
-  SheetDescription,
   SheetFooter,
   SheetHeader,
   SheetTitle,
@@ -114,7 +113,7 @@ import {
   type CustomQuoteRecord,
   type Plan,
 } from "./demo"
-import { ActionLink } from "./layout"
+import { ActionLink, DataPagination } from "./layout"
 
 type PlanDraft = {
   id: string | null
@@ -1047,12 +1046,6 @@ export function PricingCatalogView() {
                   </Badge>
                 )}
               </div>
-              <SheetDescription>
-                {t(
-                  "保存后立即同步到官网首页价格卡片与客户结算页。",
-                  "Changes sync immediately to the website pricing section and checkout."
-                )}
-              </SheetDescription>
             </SheetHeader>
 
             <ScrollArea className="min-h-0 flex-1 bg-muted/20">
@@ -1112,7 +1105,7 @@ export function PricingCatalogView() {
                 <FieldGroup className="gap-4">
                   <Field>
                     <FieldLabel htmlFor="edit-plan-code">
-                      {t("套餐编码 ID（对应官网跳转路径）", "Package code (checkout slug)")}
+                      {t("套餐编码", "Package slug")}
                     </FieldLabel>
                     <div className="flex items-center gap-2">
                       <InputGroup className="flex-1">
@@ -1322,8 +1315,8 @@ export function PricingCatalogView() {
                       </span>
                       <span className="text-xs text-muted-foreground">
                         {t(
-                          "关闭后仅隐藏新客购买入口，不影响历史订单。",
-                          "Hiding stops new purchases without affecting existing orders."
+                          "关闭后仅对新客隐藏",
+                          "Hides from new purchases only"
                         )}
                       </span>
                     </div>
@@ -1398,12 +1391,6 @@ export function PricingCatalogView() {
                   </Badge>
                 )}
               </div>
-              <SheetDescription>
-                {t(
-                  "配置中英文名称与加项金额，保存后即时生效。",
-                  "Configure bilingual names and USD price for checkout add-ons."
-                )}
-              </SheetDescription>
             </SheetHeader>
 
             <ScrollArea className="min-h-0 flex-1 bg-muted/20">
@@ -1590,11 +1577,20 @@ export function CustomQuotesView() {
     data.customQuotes[0]?.id ?? "QUOTE-9021"
   )
   const [copiedKey, setCopiedKey] = useState("")
+  const [quotePage, setQuotePage] = useState(1)
+  const [quotePageSize, setQuotePageSize] = useState(10)
 
   const countNum = Math.max(1, Math.floor(Number(quoteCount) || 10))
   const amountNum = Math.max(1, Number(quoteAmount) || 1250)
   const unitPrice = amountNum / countNum
   const displayProject = quoteProject.trim() || quoteEmail.trim() || quoteRef
+
+  const quoteTotalPages = Math.max(1, Math.ceil(data.customQuotes.length / quotePageSize))
+  const safeQuotePage = Math.min(Math.max(1, quotePage), quoteTotalPages)
+  const pagedQuotes = data.customQuotes.slice(
+    (safeQuotePage - 1) * quotePageSize,
+    safeQuotePage * quotePageSize
+  )
 
   function buildPath(item: {
     id: string
@@ -1694,8 +1690,8 @@ export function CustomQuotesView() {
             </CardTitle>
             <CardDescription className="text-xs">
               {t(
-                "对应官网 Cinematic Custom 定制需求，生成独立美元付款链接与报价单，付款后自动建单入账。",
-                "Issue a dedicated USD Stripe payment link for Cinematic Custom or enterprise briefs; paid quotes auto-create orders."
+                "生成独立美元付款链接，支付后自动建单。",
+                "Issue a USD payment link; paid quotes auto-create orders."
               )}
             </CardDescription>
           </CardHeader>
@@ -2009,7 +2005,8 @@ export function CustomQuotesView() {
         </CardHeader>
         <CardContent className="p-0">
           {data.customQuotes.length > 0 ? (
-            <Table className="min-w-[720px]">
+            <>
+              <Table className="min-w-[720px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="px-5">
@@ -2025,7 +2022,7 @@ export function CustomQuotesView() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.customQuotes.map((item) => {
+                {pagedQuotes.map((item) => {
                   const rowPath = buildPath(item)
                   const rowUrl = new URL(rowPath, window.location.origin).href
                   return (
@@ -2081,6 +2078,17 @@ export function CustomQuotesView() {
                 })}
               </TableBody>
             </Table>
+            <DataPagination
+              page={safeQuotePage}
+              pageSize={quotePageSize}
+              total={data.customQuotes.length}
+              onPageChange={setQuotePage}
+              onPageSizeChange={(nextSize) => {
+                setQuotePageSize(nextSize)
+                setQuotePage(1)
+              }}
+            />
+            </>
           ) : (
             <Empty className="py-10">
               <EmptyHeader>
@@ -2088,14 +2096,8 @@ export function CustomQuotesView() {
                   <Receipt aria-hidden="true" />
                 </EmptyMedia>
                 <EmptyTitle>
-                  {t("暂无定制报价记录", "No custom quotes yet")}
+                  {t("暂无报价记录", "No custom quotes yet")}
                 </EmptyTitle>
-                <EmptyDescription>
-                  {t(
-                    "在上方表单生成报价链接后会自动归档在此列表。",
-                    "Generated payment links will be tracked here."
-                  )}
-                </EmptyDescription>
               </EmptyHeader>
             </Empty>
           )}

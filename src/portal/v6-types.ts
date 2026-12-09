@@ -46,6 +46,7 @@ export type VideoProjectStatus =
   | "awaiting_identity"
   | "awaiting_script"
   | "in_production"
+  | "pending_approval"
   | "ready_to_download"
   | "revision_in_progress"
   | "cancelled"
@@ -464,6 +465,40 @@ export type ProjectDeliveryVersion = {
   uploadedBy: string
   createdAt: string
   isRevision: boolean
+  approvalStatus?: "pending" | "approved" | "rejected"
+  reviewedBy?: string | null
+  reviewedAt?: string | null
+  reviewNote?: string | null
+}
+
+export function isDeliveryApproved(delivery: ProjectDeliveryVersion): boolean {
+  return (
+    delivery.approvalStatus !== "pending" &&
+    delivery.approvalStatus !== "rejected"
+  )
+}
+
+export function getApprovedDeliveries(
+  deliveries: ProjectDeliveryVersion[]
+): ProjectDeliveryVersion[] {
+  return deliveries.filter(isDeliveryApproved)
+}
+
+export function getPendingDelivery(
+  deliveries: ProjectDeliveryVersion[]
+): ProjectDeliveryVersion | undefined {
+  for (let i = deliveries.length - 1; i >= 0; i -= 1) {
+    if (deliveries[i]?.approvalStatus === "pending") {
+      return deliveries[i]
+    }
+  }
+  return undefined
+}
+
+export function getNextDeliveryVersionCode(
+  deliveries: ProjectDeliveryVersion[]
+): string {
+  return `v${getApprovedDeliveries(deliveries).length + 1}.0`
 }
 
 export type VideoProject = {
@@ -616,6 +651,11 @@ export const V6_STATUS_META: Record<
     owner: "client",
   },
   in_production: { zh: "正式制作中", en: "In production", owner: "studio" },
+  pending_approval: {
+    zh: "待审批交付",
+    en: "Pending approval",
+    owner: "studio",
+  },
   ready_to_download: {
     zh: "已交付 · 可下载",
     en: "Ready to download",

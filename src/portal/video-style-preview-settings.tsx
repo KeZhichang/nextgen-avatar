@@ -314,8 +314,8 @@ export function VideoStylePreviewSettings() {
         <CardTitle>{t("视频风格演示", "Video style previews")}</CardTitle>
         <CardDescription>
           {t(
-            "选择文件后可立即预览。保存后，客户在选择视频风格时会看到新视频。",
-            "Preview your selected files here. Save to show the new videos in the customer style picker."
+            "上传 MP4 / WebM（≤50 MB），保存后同步至客户选片页。",
+            "Upload MP4/WebM (≤50 MB). Save to update the client style picker."
           )}
         </CardDescription>
       </CardHeader>

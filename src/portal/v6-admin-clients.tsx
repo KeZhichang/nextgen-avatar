@@ -500,6 +500,8 @@ export function V6AdminClientsDirectory() {
   const [query, setQuery] = useState("")
   const [page, setPage] = useState(1)
   const pageSize = 8
+  const [ledgerPage, setLedgerPage] = useState(1)
+  const [ledgerPageSize, setLedgerPageSize] = useState(10)
   const [selectedClientId, setSelectedClientId] = useState<string>("")
   const [lightbox, setLightbox] = useState<{
     fileId: string
@@ -690,7 +692,10 @@ export function V6AdminClientsDirectory() {
                     <button
                       key={client.id}
                       type="button"
-                      onClick={() => setSelectedClientId(client.id)}
+                      onClick={() => {
+                        setSelectedClientId(client.id)
+                        setLedgerPage(1)
+                      }}
                       className={cn(
                         "relative flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors duration-200",
                         !isSelected && "hover:bg-muted/50"
@@ -894,7 +899,11 @@ export function V6AdminClientsDirectory() {
                                 <span className="truncate">
                                   {project.title || t("未命名草稿", "Untitled draft")}
                                 </span>
-                                <V6ProjectStatusBadge status={project.status} zh={zh} />
+                                <V6ProjectStatusBadge
+                                  status={project.status}
+                                  zh={zh}
+                                  audience="studio"
+                                />
                               </ItemTitle>
                               <ItemDescription className="font-mono text-xs tabular-nums">
                                 {project.id} ·{" "}
@@ -1196,58 +1205,82 @@ export function V6AdminClientsDirectory() {
                     <h3 className="text-sm font-semibold text-foreground">
                       {t("近期权益变动流水", "Recent Entitlement Ledger")}
                     </h3>
-                    {activeClientData.clientLedger.length > 0 ? (
-                      <div className="overflow-x-auto rounded-xl border border-border">
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>{t("时间", "Time")}</TableHead>
-                              <TableHead>{t("权益类型", "Type")}</TableHead>
-                              <TableHead>{t("操作", "Activity")}</TableHead>
-                              <TableHead>{t("说明", "Note")}</TableHead>
-                              <TableHead className="text-right">
-                                {t("变动", "Delta")}
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {activeClientData.clientLedger.slice(0, 12).map((entry) => (
-                              <TableRow key={entry.id}>
-                                <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                                  {formatDateTime(entry.createdAt, zh)}
-                                </TableCell>
-                                <TableCell className="text-xs">
-                                  {zh
-                                    ? ENTITLEMENT_LABELS[entry.entitlementType].zh
-                                    : ENTITLEMENT_LABELS[entry.entitlementType].en}
-                                </TableCell>
-                                <TableCell className="text-xs text-muted-foreground">
-                                  {LEDGER_EVENT_LABELS[entry.eventType]?.[zh ? "zh" : "en"] ?? "—"}
-                                </TableCell>
-                                <TableCell className="max-w-[26rem] min-w-36 whitespace-normal wrap-anywhere text-xs text-muted-foreground">
-                                  {entry.note || "—"}
-                                  {entry.sourceOrderId && <div className="mt-1 font-mono">{entry.sourceOrderId}</div>}
-                                </TableCell>
-                                <TableCell
-                                  className={cn(
-                                    "text-right font-mono text-xs font-semibold tabular-nums",
-                                    entry.delta > 0
-                                      ? "text-emerald-700"
-                                      : entry.delta < 0
-                                        ? "text-amber-700"
-                                        : "text-muted-foreground"
-                                  )}
-                                >
-                                  {entry.delta > 0
-                                    ? `+${entry.delta}`
-                                    : String(entry.delta)}
-                                </TableCell>
+                    {activeClientData.clientLedger.length > 0 ? (() => {
+                      const ledgerTotalPages = Math.max(
+                        1,
+                        Math.ceil(activeClientData.clientLedger.length / ledgerPageSize)
+                      )
+                      const safeLedgerPage = Math.min(
+                        Math.max(1, ledgerPage),
+                        ledgerTotalPages
+                      )
+                      const pagedLedger = activeClientData.clientLedger.slice(
+                        (safeLedgerPage - 1) * ledgerPageSize,
+                        safeLedgerPage * ledgerPageSize
+                      )
+                      return (
+                        <div className="overflow-x-auto rounded-xl border border-border">
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead>{t("时间", "Time")}</TableHead>
+                                <TableHead>{t("权益类型", "Type")}</TableHead>
+                                <TableHead>{t("操作", "Activity")}</TableHead>
+                                <TableHead>{t("说明", "Note")}</TableHead>
+                                <TableHead className="text-right">
+                                  {t("变动", "Delta")}
+                                </TableHead>
                               </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
-                    ) : (
+                            </TableHeader>
+                            <TableBody>
+                              {pagedLedger.map((entry) => (
+                                <TableRow key={entry.id}>
+                                  <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                                    {formatDateTime(entry.createdAt, zh)}
+                                  </TableCell>
+                                  <TableCell className="text-xs">
+                                    {zh
+                                      ? ENTITLEMENT_LABELS[entry.entitlementType].zh
+                                      : ENTITLEMENT_LABELS[entry.entitlementType].en}
+                                  </TableCell>
+                                  <TableCell className="text-xs text-muted-foreground">
+                                    {LEDGER_EVENT_LABELS[entry.eventType]?.[zh ? "zh" : "en"] ?? "—"}
+                                  </TableCell>
+                                  <TableCell className="max-w-[26rem] min-w-36 whitespace-normal wrap-anywhere text-xs text-muted-foreground">
+                                    {entry.note || "—"}
+                                    {entry.sourceOrderId && <div className="mt-1 font-mono">{entry.sourceOrderId}</div>}
+                                  </TableCell>
+                                  <TableCell
+                                    className={cn(
+                                      "text-right font-mono text-xs font-semibold tabular-nums",
+                                      entry.delta > 0
+                                        ? "text-emerald-700"
+                                        : entry.delta < 0
+                                          ? "text-amber-700"
+                                          : "text-muted-foreground"
+                                    )}
+                                  >
+                                    {entry.delta > 0
+                                      ? `+${entry.delta}`
+                                      : String(entry.delta)}
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                          <DataPagination
+                            page={safeLedgerPage}
+                            pageSize={ledgerPageSize}
+                            total={activeClientData.clientLedger.length}
+                            onPageChange={setLedgerPage}
+                            onPageSizeChange={(nextSize) => {
+                              setLedgerPageSize(nextSize)
+                              setLedgerPage(1)
+                            }}
+                          />
+                        </div>
+                      )
+                    })() : (
                       <p className="rounded-xl border border-dashed px-4 py-5 text-center text-xs text-muted-foreground">
                         {t("暂无权益流水", "No ledger entries yet")}
                       </p>

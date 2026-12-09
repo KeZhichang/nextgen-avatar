@@ -66,10 +66,10 @@ export const allPermissions: PermissionMeta[] = [
   {
     key: "production:deliver_final",
     group: "production",
-    zh: "交付正式无水印成片",
-    en: "Deliver final watermark-free video",
-    descZh: "客户审核通过后发布正式成片并完结订单",
-    descEn: "Publish final delivery after client approval and close the order",
+    zh: "审批并交付正式无水印成片",
+    en: "Approve & deliver final video",
+    descZh: "审批制作人员提交的成片并统一发布给客户",
+    descEn: "Approve studio-submitted videos and publish final deliveries to clients",
   },
   {
     key: "settings:pricing",
@@ -125,7 +125,6 @@ export const defaultTeamRoles: TeamRoleConfig[] = [
       "orders:view_all",
       "orders:assign",
       "production:work",
-      "production:deliver_final",
       "settings:clients",
     ],
   },

@@ -47,7 +47,6 @@ import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
-  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -229,7 +228,11 @@ function TeamConsoleShell() {
               </span>
             </span>
             <span className="hidden shrink-0 sm:inline-flex">
-              <V6ProjectStatusBadge status={studioTarget.status} zh={zh} />
+              <V6ProjectStatusBadge
+                status={studioTarget.status}
+                zh={zh}
+                audience="studio"
+              />
             </span>
           </div>
         ) : (
@@ -605,12 +608,6 @@ export function AdminLoginPage() {
             <CardTitle className="text-lg font-semibold tracking-tight">
               <h1>{t("工作人员登录", "Studio Console sign in")}</h1>
             </CardTitle>
-            <CardDescription className="text-xs">
-              {t(
-                "仅限内部管理员与制作成员使用工作邮箱登录",
-                "Internal administrators and production staff only"
-              )}
-            </CardDescription>
           </CardHeader>
 
           <CardContent className="flex flex-col gap-5">
@@ -803,7 +800,7 @@ export function AdminLoginPage() {
           <CardFooter className="flex-col gap-2 border-t bg-muted/25 py-3 text-center text-xs text-muted-foreground">
             <span>
               {t(
-                "内部账号由管理员统一分配，不支持公开注册。",
+                "内部账号由管理员分配，不开放公开注册。",
                 "Accounts are provisioned by administrators."
               )}
             </span>
@@ -1069,8 +1066,8 @@ export function AdminPermissionsPage() {
                     </AlertDialogTitle>
                     <AlertDialogDescription>
                       {t(
-                        "将把「制作主管」与「制作师」的所有权限开关还原为系统默认配置，且立即生效。",
-                        "This restores Producer and Lead permissions to their system defaults immediately."
+                        "将恢复「制作主管」与「制作人员」的默认权限配置。",
+                        "Restores Producer and Lead permissions to system defaults."
                       )}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
@@ -1100,8 +1097,8 @@ export function AdminPermissionsPage() {
                     </DialogTitle>
                     <DialogDescription>
                       {t(
-                        "创建后可使用该工作邮箱从后台登录页进入系统。",
-                        "Members sign in via the studio console login page."
+                        "创建后可使用该工作邮箱登录后台。",
+                        "Members sign in via the console login page."
                       )}
                     </DialogDescription>
                   </DialogHeader>

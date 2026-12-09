@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import {
+  AlertCircle,
+  Check,
   CheckCircle2,
   Cpu,
   Globe,
@@ -13,13 +15,22 @@ import { toast } from "sonner"
 
 import { getSupabaseClient } from "@/lib/supabase"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -52,7 +63,8 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
-import { useDemo, usePortal } from "./demo"
+import { useDemo, usePortal, useTeamAuth } from "./demo"
+import { DataPagination } from "./layout"
 import {
   DEFAULT_PLANNER_PACING,
   composeSkillPrompt,
@@ -287,14 +299,74 @@ function formatModelPrice(model: OpenCodeCatalogModel): string {
   return ""
 }
 
+type PacingInputMap = Record<keyof PlannerPacingConfig, string>
+
+function toPacingInputs(pacing: PlannerPacingConfig): PacingInputMap {
+  return {
+    defaultDurationSec: String(pacing.defaultDurationSec),
+    enWpmMin: String(pacing.enWpmMin),
+    enWpmMax: String(pacing.enWpmMax),
+    zhCpmMin: String(pacing.zhCpmMin),
+    zhCpmMax: String(pacing.zhCpmMax),
+  }
+}
+
+function serializeSettingsSnapshot(
+  config: PlannerAiSettingsState,
+  skill: PlannerSkillConfig
+): string {
+  return JSON.stringify({
+    config: {
+      provider: config.provider,
+      baseUrl: config.baseUrl,
+      defaultModel: config.defaultModel,
+      fastModel: config.fastModel,
+      enabled: config.enabled,
+      allowWebsiteFetch: config.allowWebsiteFetch,
+      pacing: config.pacing,
+    },
+    skill: {
+      enabled: skill.enabled,
+      applyToRewrite: skill.applyToRewrite,
+      name: skill.name,
+      sourceType: skill.sourceType,
+      files: skill.files,
+      activePrompt: skill.activePrompt,
+    },
+  })
+}
+
+function formatSavedTime(iso: string | null | undefined, zh: boolean): string {
+  if (!iso) return ""
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return ""
+  const d = new Date(ts)
+  const mm = String(d.getMonth() + 1).padStart(2, "0")
+  const dd = String(d.getDate()).padStart(2, "0")
+  const hh = String(d.getHours()).padStart(2, "0")
+  const mi = String(d.getMinutes()).padStart(2, "0")
+  return zh ? `${mm}月${dd}日 ${hh}:${mi}` : `${mm}/${dd} ${hh}:${mi}`
+}
+
 export function AdminAiSettingsView() {
   const { t, zh } = usePortal()
   const { isLiveSupabase } = useDemo()
+  const { member } = useTeamAuth()
+
+  const isReadOnly =
+    isLiveSupabase && Boolean(member && member.roleId !== "admin")
 
   const [config, setConfig] = useState<PlannerAiSettingsState>(readLocalConfig)
+  const [pacingInputs, setPacingInputs] = useState<PacingInputMap>(() =>
+    toPacingInputs(readLocalConfig().pacing)
+  )
   const [skill, setSkill] = useState<PlannerSkillConfig>(readLocalSkill)
+  const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
+    serializeSettingsSnapshot(readLocalConfig(), readLocalSkill())
+  )
   const [defaultSkillPrompt, setDefaultSkillPrompt] = useState("")
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const dirtyRef = useRef(false)
   const [keyAvailability, setKeyAvailability] = useState<
     Record<PlannerAiProviderId, boolean>
   >({
@@ -306,8 +378,14 @@ export function AdminAiSettingsView() {
     custom: false,
   })
   const [recentUsage, setRecentUsage] = useState<UsageLogRow[]>([])
+  const [usagePage, setUsagePage] = useState(1)
+  const [usagePageSize, setUsagePageSize] = useState(10)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [justSaved, setJustSaved] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveWarning, setSaveWarning] = useState<string | null>(null)
+  const [refreshConfirmOpen, setRefreshConfirmOpen] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{
     ok: boolean
@@ -318,8 +396,26 @@ export function AdminAiSettingsView() {
   const [modelQuery, setModelQuery] = useState("")
   const [modelsError, setModelsError] = useState<string | null>(null)
 
-  async function fetchConfig() {
+  const currentSnapshot = serializeSettingsSnapshot(config, skill)
+  const hasPacingInputDiff =
+    JSON.stringify(pacingInputs) !==
+    JSON.stringify(toPacingInputs(config.pacing))
+  const isDirty = currentSnapshot !== savedSnapshot || hasPacingInputDiff
+
+  useEffect(() => {
+    dirtyRef.current = isDirty
+  }, [isDirty])
+
+  useEffect(() => {
+    if (!justSaved) return
+    const timer = window.setTimeout(() => setJustSaved(false), 2500)
+    return () => window.clearTimeout(timer)
+  }, [justSaved])
+
+  async function performFetchConfig() {
     setLoading(true)
+    setSaveError(null)
+    setSaveWarning(null)
     try {
       const token = isLiveSupabase ? await getAccessToken() : null
       const res = await fetch("/api/content-planner", {
@@ -330,7 +426,12 @@ export function AdminAiSettingsView() {
         },
         body: JSON.stringify({ action: "get_config" }),
       })
-      if (!res.ok) return
+      if (!res.ok) {
+        const errMsg = t("刷新配置失败，请检查网络连接。", "Failed to refresh settings.")
+        setSaveError(errMsg)
+        toast.error(errMsg)
+        return
+      }
       const payload = (await res.json()) as {
         config?: PlannerAiSettingsState
         skill?: PlannerSkillConfig
@@ -338,27 +439,39 @@ export function AdminAiSettingsView() {
         keyAvailability?: Record<PlannerAiProviderId, boolean>
         recentUsage?: UsageLogRow[]
       }
+      const nextConfig: PlannerAiSettingsState = payload.config
+        ? {
+            ...DEFAULT_STATE,
+            ...payload.config,
+            pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
+          }
+        : config
+      const nextSkill: PlannerSkillConfig = payload.skill
+        ? {
+            ...DEFAULT_SKILL_STATE,
+            ...payload.skill,
+            files: Array.isArray(payload.skill.files) ? payload.skill.files : [],
+          }
+        : skill
       if (payload.config) {
-        setConfig({
-          ...DEFAULT_STATE,
-          ...payload.config,
-          pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
-        })
+        setConfig(nextConfig)
+        setPacingInputs(toPacingInputs(nextConfig.pacing))
       }
       if (payload.skill) {
-        setSkill({
-          ...DEFAULT_SKILL_STATE,
-          ...payload.skill,
-          files: Array.isArray(payload.skill.files) ? payload.skill.files : [],
-        })
+        setSkill(nextSkill)
       }
+      setSavedSnapshot(serializeSettingsSnapshot(nextConfig, nextSkill))
+      setJustSaved(false)
       if (typeof payload.defaultSkillPrompt === "string") {
         setDefaultSkillPrompt(payload.defaultSkillPrompt)
       }
       if (payload.keyAvailability) setKeyAvailability(payload.keyAvailability)
       if (Array.isArray(payload.recentUsage)) setRecentUsage(payload.recentUsage)
+      toast.success(t("已同步最新配置", "Synced latest settings"))
     } catch {
-      // Keep local fallback state
+      const errMsg = t("网络异常，无法读取服务端配置。", "Network error fetching settings.")
+      setSaveError(errMsg)
+      toast.error(errMsg)
     } finally {
       setLoading(false)
     }
@@ -386,25 +499,47 @@ export function AdminAiSettingsView() {
           recentUsage?: UsageLogRow[]
         }
         if (cancelled) return
-        if (payload.config) {
-          setConfig({
-            ...DEFAULT_STATE,
-            ...payload.config,
-            pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
-          })
-        }
-        if (payload.skill) {
-          setSkill({
-            ...DEFAULT_SKILL_STATE,
-            ...payload.skill,
-            files: Array.isArray(payload.skill.files) ? payload.skill.files : [],
-          })
-        }
         if (typeof payload.defaultSkillPrompt === "string") {
           setDefaultSkillPrompt(payload.defaultSkillPrompt)
         }
         if (payload.keyAvailability) setKeyAvailability(payload.keyAvailability)
         if (Array.isArray(payload.recentUsage)) setRecentUsage(payload.recentUsage)
+
+        // Never overwrite unsaved edits if the user started typing before initial fetch settled
+        if (dirtyRef.current) return
+
+        const nextConfig = payload.config
+          ? {
+              ...DEFAULT_STATE,
+              ...payload.config,
+              pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
+            }
+          : null
+        const nextSkill = payload.skill
+          ? {
+              ...DEFAULT_SKILL_STATE,
+              ...payload.skill,
+              files: Array.isArray(payload.skill.files)
+                ? payload.skill.files
+                : [],
+            }
+          : null
+
+        if (nextConfig) {
+          setConfig(nextConfig)
+          setPacingInputs(toPacingInputs(nextConfig.pacing))
+        }
+        if (nextSkill) {
+          setSkill(nextSkill)
+        }
+        if (nextConfig || nextSkill) {
+          setSavedSnapshot(
+            serializeSettingsSnapshot(
+              nextConfig ?? DEFAULT_STATE,
+              nextSkill ?? DEFAULT_SKILL_STATE
+            )
+          )
+        }
       } catch {
         // Keep local fallback state
       }
@@ -481,22 +616,175 @@ export function AdminAiSettingsView() {
     }
   }
 
+  function focusFieldById(id: string) {
+    const el = document.getElementById(id)
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" })
+      el.focus()
+    }
+  }
+
+  function reportValidationError(message: string, fieldId?: string) {
+    setSaveError(message)
+    toast.error(message)
+    if (fieldId) focusFieldById(fieldId)
+  }
+
+  function parsePacingField(
+    raw: string,
+    label: string,
+    min: number,
+    max: number,
+    fieldId: string
+  ): number | null {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      reportValidationError(
+        t(`请填写${label}（范围 ${min}–${max}）`, `${label} is required (${min}–${max})`),
+        fieldId
+      )
+      return null
+    }
+    const parsed = Math.round(Number(trimmed))
+    if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+      reportValidationError(
+        t(
+          `${label}需在 ${min}–${max} 之间`,
+          `${label} must be between ${min} and ${max}`
+        ),
+        fieldId
+      )
+      return null
+    }
+    return parsed
+  }
+
   async function handleSave(e: FormEvent) {
     e.preventDefault()
+    setSaveError(null)
+    setSaveWarning(null)
+    setJustSaved(false)
+
+    if (isReadOnly) {
+      reportValidationError(
+        t(
+          "当前账号角色仅可查看配置，修改并保存需要管理员权限。",
+          "Only administrators can modify and save AI & Skill settings."
+        )
+      )
+      return
+    }
     if (!config.baseUrl.trim().startsWith("https://")) {
-      toast.error(
-        t("Base URL 必须以 https:// 开头", "Base URL must start with https://")
+      reportValidationError(
+        t("Base URL 必须以 https:// 开头", "Base URL must start with https://"),
+        "ai-base-url"
       )
       return
     }
     if (!config.defaultModel.trim()) {
-      toast.error(t("请填写默认模型 ID", "Default model ID is required"))
+      reportValidationError(
+        t("请填写主力选题与口播模型 ID", "Primary model ID is required"),
+        "ai-default-model"
+      )
       return
+    }
+
+    const defaultDurationSec = parsePacingField(
+      pacingInputs.defaultDurationSec,
+      t("默认时长", "Default duration"),
+      15,
+      120,
+      "pacing-duration"
+    )
+    if (defaultDurationSec === null) return
+
+    const enWpmMin = parsePacingField(
+      pacingInputs.enWpmMin,
+      t("英文最低语速", "English min WPM"),
+      100,
+      260,
+      "pacing-en-min"
+    )
+    if (enWpmMin === null) return
+
+    const enWpmMax = parsePacingField(
+      pacingInputs.enWpmMax,
+      t("英文最高语速", "English max WPM"),
+      110,
+      280,
+      "pacing-en-max"
+    )
+    if (enWpmMax === null) return
+
+    if (enWpmMin > enWpmMax) {
+      reportValidationError(
+        t(
+          "英文最低语速不能大于最高语速",
+          "English minimum WPM cannot exceed maximum WPM"
+        ),
+        "pacing-en-min"
+      )
+      return
+    }
+
+    const zhCpmMin = parsePacingField(
+      pacingInputs.zhCpmMin,
+      t("中文最低语速", "Chinese min CPM"),
+      150,
+      420,
+      "pacing-zh-min"
+    )
+    if (zhCpmMin === null) return
+
+    const zhCpmMax = parsePacingField(
+      pacingInputs.zhCpmMax,
+      t("中文最高语速", "Chinese max CPM"),
+      160,
+      460,
+      "pacing-zh-max"
+    )
+    if (zhCpmMax === null) return
+
+    if (zhCpmMin > zhCpmMax) {
+      reportValidationError(
+        t(
+          "中文最低语速不能大于最高语速",
+          "Chinese minimum CPM cannot exceed maximum CPM"
+        ),
+        "pacing-zh-min"
+      )
+      return
+    }
+
+    if (skill.enabled && !skill.activePrompt.trim()) {
+      reportValidationError(
+        t(
+          "已启用 Skill 约束时规则内容不能为空；如需停用请关闭右上角「启用 Skill」开关。",
+          "Skill prompt cannot be empty while Skill is enabled. Disable the Skill switch to turn it off."
+        ),
+        "planner-skill-prompt"
+      )
+      return
+    }
+
+    const nextPacing: PlannerPacingConfig = {
+      defaultDurationSec,
+      enWpmMin,
+      enWpmMax,
+      zhCpmMin,
+      zhCpmMax,
+    }
+    const nextConfigPayload: PlannerAiSettingsState = {
+      ...config,
+      baseUrl: config.baseUrl.trim(),
+      defaultModel: config.defaultModel.trim(),
+      fastModel: (config.fastModel || config.defaultModel).trim(),
+      pacing: nextPacing,
     }
 
     setSaving(true)
     try {
-      localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(config))
+      localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(nextConfigPayload))
       localStorage.setItem(LOCAL_SKILL_KEY, JSON.stringify(skill))
       const token = isLiveSupabase ? await getAccessToken() : null
       const res = await fetch("/api/content-planner", {
@@ -507,7 +795,7 @@ export function AdminAiSettingsView() {
         },
         body: JSON.stringify({
           action: "save_config",
-          ...config,
+          ...nextConfigPayload,
           skill,
         }),
       })
@@ -519,35 +807,52 @@ export function AdminAiSettingsView() {
         message?: string
       }
       if (!res.ok) {
-        toast.error(data.message || t("保存失败", "Failed to save"))
+        const msg =
+          res.status === 403
+            ? t(
+                "权限不足：仅管理员账号可以保存 AI 与 Skill 配置。",
+                "Permission denied: only administrators can save settings."
+              )
+            : data.message || t("保存失败，请检查配置后重试", "Failed to save settings")
+        setSaveError(msg)
+        toast.error(msg)
         return
       }
-      if (data.config) {
-        setConfig({
-          ...DEFAULT_STATE,
-          ...data.config,
-          pacing: { ...DEFAULT_PLANNER_PACING, ...data.config.pacing },
-        })
-      }
-      if (data.skill) {
-        setSkill({
-          ...DEFAULT_SKILL_STATE,
-          ...data.skill,
-          files: Array.isArray(data.skill.files) ? data.skill.files : [],
-        })
-      }
+
+      const savedConfig: PlannerAiSettingsState = data.config
+        ? {
+            ...DEFAULT_STATE,
+            ...data.config,
+            pacing: { ...DEFAULT_PLANNER_PACING, ...data.config.pacing },
+          }
+        : nextConfigPayload
+      const savedSkill: PlannerSkillConfig = data.skill
+        ? {
+            ...DEFAULT_SKILL_STATE,
+            ...data.skill,
+            files: Array.isArray(data.skill.files) ? data.skill.files : [],
+          }
+        : skill
+
+      setConfig(savedConfig)
+      setPacingInputs(toPacingInputs(savedConfig.pacing))
+      setSkill(savedSkill)
+      setSavedSnapshot(serializeSettingsSnapshot(savedConfig, savedSkill))
+      setJustSaved(true)
       if (data.keyAvailability) setKeyAvailability(data.keyAvailability)
-      toast.success(t("AI 模型与约束配置已保存", "AI & Skill settings saved"))
+      toast.success(t("AI 模型与 Skill 配置已保存", "AI & Skill settings saved"))
       if (data.skillStorageWarning) {
-        toast.warning(
-          t(
-            "模型路由已保存，但数据库尚未执行 Skill 迁移脚本，当前约束仅在服务内存中生效。",
-            "Model settings saved, but the Skill DB migration is not yet applied."
-          )
+        const warnMsg = t(
+          "模型路由已保存，但数据库尚未执行 Skill 迁移脚本，当前约束仅在服务内存中生效。",
+          "Model settings saved, but the Skill DB migration is not yet applied."
         )
+        setSaveWarning(warnMsg)
+        toast.warning(warnMsg)
       }
     } catch {
-      toast.error(t("保存失败，请检查网络", "Save failed. Check connection."))
+      const msg = t("保存失败，请检查网络连接", "Save failed. Check connection.")
+      setSaveError(msg)
+      toast.error(msg)
     } finally {
       setSaving(false)
     }
@@ -625,6 +930,9 @@ export function AdminAiSettingsView() {
   }
 
   function updatePacingField(key: keyof PlannerPacingConfig, raw: string) {
+    setSaveError(null)
+    setPacingInputs((prev) => ({ ...prev, [key]: raw }))
+    if (!raw.trim()) return
     const parsed = Number(raw)
     if (!Number.isFinite(parsed)) return
     setConfig((prev) => ({
@@ -697,18 +1005,22 @@ export function AdminAiSettingsView() {
 
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={(e) => void handleSave(e)}>
+      <form onSubmit={(e) => void handleSave(e)} noValidate>
         <Card>
           <CardHeader>
-            <CardTitle className="text-base font-semibold">
-              {t("AI 内容策划模型配置", "AI Content Planner Model Routing")}
-            </CardTitle>
-            <CardDescription>
-              {t(
-                "控制客户「AI 内容策划」页面的模型供应商、默认写稿模型与轻量改稿模型。",
-                "Configure provider, primary script model, and fast utility model for the client Content Planner."
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle className="text-base font-semibold">
+                {t("AI 内容策划模型配置", "AI Content Planner Model Routing")}
+              </CardTitle>
+              {isDirty && (
+                <Badge
+                  variant="outline"
+                  className="border-amber-300 bg-amber-50 text-xs text-amber-900"
+                >
+                  {t("有未保存更改", "Unsaved changes")}
+                </Badge>
               )}
-            </CardDescription>
+            </div>
             <CardAction>
               <Badge variant={currentKeyReady ? "secondary" : "outline"} className="font-mono text-xs">
                 {currentKeyReady
@@ -719,6 +1031,20 @@ export function AdminAiSettingsView() {
           </CardHeader>
 
           <CardContent className="flex flex-col gap-6">
+            {isReadOnly && (
+              <Alert>
+                <AlertCircle aria-hidden="true" />
+                <AlertTitle>
+                  {t("当前为只读预览", "Read-only access")}
+                </AlertTitle>
+                <AlertDescription>
+                  {t(
+                    "您当前登录的团队角色没有修改权限，仅管理员账号可以编辑并保存 AI 模型与 Skill 配置。",
+                    "Your current team role can inspect settings, but administrator access is required to save changes."
+                  )}
+                </AlertDescription>
+              </Alert>
+            )}
             <FieldGroup className="grid gap-5 md:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="ai-provider">
@@ -747,12 +1073,6 @@ export function AdminAiSettingsView() {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <FieldDescription>
-                  {t(
-                    `对应服务端环境变量：${preset.envVar}（或通用 PLANNER_AI_API_KEY）`,
-                    `Server env var: ${preset.envVar} (or fallback PLANNER_AI_API_KEY)`
-                  )}
-                </FieldDescription>
               </Field>
 
               <Field>
@@ -819,12 +1139,12 @@ export function AdminAiSettingsView() {
                 <FieldDescription>
                   {config.provider === "opencode"
                     ? t(
-                        "后端按模型自动路由 OpenCode 协议（Chat Completions / Responses / Anthropic Messages / Gemini），兼容填写模型 ID 或 opencode/<id>。",
-                        "Server auto-routes OpenCode protocols (Chat Completions / Responses / Anthropic Messages / Gemini); both <id> and opencode/<id> work."
+                        "自动路由协议，兼容 <id> 或 opencode/<id>。",
+                        "Auto-routes protocols; accepts <id> or opencode/<id>."
                       )
                     : t(
-                        "后端将请求 {Base URL}/chat/completions。",
-                        "Server posts to {Base URL}/chat/completions."
+                        "请求 {Base URL}/chat/completions。",
+                        "Posts to {Base URL}/chat/completions."
                       )}
                 </FieldDescription>
               </Field>
@@ -872,7 +1192,7 @@ export function AdminAiSettingsView() {
 
               <Field>
                 <FieldLabel htmlFor="ai-fast-model">
-                  {t("轻量快速模型（官网提取 / 一键改稿）", "Fast model (extraction & quick edits)")}
+                  {t("轻量快速模型", "Fast model")}
                 </FieldLabel>
                 <Input
                   id="ai-fast-model"
@@ -909,12 +1229,6 @@ export function AdminAiSettingsView() {
                     ))}
                   </div>
                 )}
-                <FieldDescription>
-                  {t(
-                    "建议使用 Flash / Mini 级小模型以降低延迟与单次费用。",
-                    "Flash / Mini models are recommended for fast, low-cost extraction and edits."
-                  )}
-                </FieldDescription>
               </Field>
             </FieldGroup>
 
@@ -1060,10 +1374,7 @@ export function AdminAiSettingsView() {
                   {t("启用 AI 内容策划", "Enable AI Content Planner")}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {t(
-                    "关闭后客户无法发起新的 AI 生成任务，已保存草稿不受影响。",
-                    "Pauses new AI generation requests while preserving saved plans."
-                  )}
+                  {t("关闭后暂停客户新生成", "Pauses new client generations")}
                 </span>
               </div>
               <Switch
@@ -1106,7 +1417,8 @@ export function AdminAiSettingsView() {
                     type="number"
                     min={15}
                     max={120}
-                    value={config.pacing.defaultDurationSec}
+                    disabled={isReadOnly}
+                    value={pacingInputs.defaultDurationSec}
                     onChange={(e) =>
                       updatePacingField("defaultDurationSec", e.target.value)
                     }
@@ -1124,7 +1436,8 @@ export function AdminAiSettingsView() {
                       type="number"
                       min={100}
                       max={260}
-                      value={config.pacing.enWpmMin}
+                      disabled={isReadOnly}
+                      value={pacingInputs.enWpmMin}
                       onChange={(e) => updatePacingField("enWpmMin", e.target.value)}
                       className="font-mono text-sm tabular-nums"
                       aria-label={t("英文最低语速", "English min WPM")}
@@ -1135,7 +1448,8 @@ export function AdminAiSettingsView() {
                       type="number"
                       min={110}
                       max={280}
-                      value={config.pacing.enWpmMax}
+                      disabled={isReadOnly}
+                      value={pacingInputs.enWpmMax}
                       onChange={(e) => updatePacingField("enWpmMax", e.target.value)}
                       className="font-mono text-sm tabular-nums"
                       aria-label={t("英文最高语速", "English max WPM")}
@@ -1153,7 +1467,8 @@ export function AdminAiSettingsView() {
                       type="number"
                       min={150}
                       max={420}
-                      value={config.pacing.zhCpmMin}
+                      disabled={isReadOnly}
+                      value={pacingInputs.zhCpmMin}
                       onChange={(e) => updatePacingField("zhCpmMin", e.target.value)}
                       className="font-mono text-sm tabular-nums"
                       aria-label={t("中文最低语速", "Chinese min CPM")}
@@ -1164,7 +1479,8 @@ export function AdminAiSettingsView() {
                       type="number"
                       min={160}
                       max={460}
-                      value={config.pacing.zhCpmMax}
+                      disabled={isReadOnly}
+                      value={pacingInputs.zhCpmMax}
                       onChange={(e) => updatePacingField("zhCpmMax", e.target.value)}
                       className="font-mono text-sm tabular-nums"
                       aria-label={t("中文最高语速", "Chinese max CPM")}
@@ -1174,9 +1490,21 @@ export function AdminAiSettingsView() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  {skill.name} · ~{formatTokenEstimate(estimateTextTokens(skill.activePrompt))} tokens
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                    {skill.name} · ~{formatTokenEstimate(estimateTextTokens(skill.activePrompt))} tokens
+                  </span>
+                  <Badge variant="outline" className="text-[11px]">
+                    {skill.sourceType === "builtin"
+                      ? t("内置默认", "Built-in")
+                      : t("已自定义", "Customized")}
+                  </Badge>
+                  {!skill.enabled && (
+                    <Badge variant="secondary" className="text-[11px]">
+                      {t("当前已停用", "Disabled")}
+                    </Badge>
+                  )}
+                </div>
                 <div className="flex items-center gap-2">
                   <input
                     ref={fileInputRef}
@@ -1189,6 +1517,7 @@ export function AdminAiSettingsView() {
                     type="button"
                     size="xs"
                     variant="outline"
+                    disabled={isReadOnly}
                     onClick={() => fileInputRef.current?.click()}
                   >
                     <Upload data-icon="inline-start" aria-hidden="true" />
@@ -1198,6 +1527,7 @@ export function AdminAiSettingsView() {
                     type="button"
                     size="xs"
                     variant="ghost"
+                    disabled={isReadOnly}
                     onClick={handleResetDefaultSkill}
                   >
                     <RotateCcw data-icon="inline-start" aria-hidden="true" />
@@ -1207,39 +1537,64 @@ export function AdminAiSettingsView() {
               </div>
 
               {skill.files.length > 1 && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-muted/20 px-3 py-2">
-                  {skill.files.map((item) => (
-                    <label
-                      key={item.path}
-                      className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
-                    >
-                      <Checkbox
-                        checked={item.selected}
-                        onCheckedChange={(checked) =>
-                          handleToggleSkillFile(item.path, Boolean(checked))
-                        }
-                      />
-                      <span className="font-mono">{item.path}</span>
-                      <span className="font-mono text-muted-foreground tabular-nums">
-                        ~{formatTokenEstimate(item.estimatedTokens)}
-                      </span>
-                    </label>
-                  ))}
+                <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    {skill.files.map((item) => (
+                      <label
+                        key={item.path}
+                        className="flex cursor-pointer items-center gap-2 text-xs text-foreground"
+                      >
+                        <Checkbox
+                          disabled={isReadOnly}
+                          checked={item.selected}
+                          onCheckedChange={(checked) =>
+                            handleToggleSkillFile(item.path, Boolean(checked))
+                          }
+                        />
+                        <span className="font-mono">{item.path}</span>
+                        <span className="font-mono text-muted-foreground tabular-nums">
+                          ~{formatTokenEstimate(item.estimatedTokens)}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">
+                    {t(
+                      "勾选或取消文件会按所选文件重新拼接下方规则文本。",
+                      "Toggling files rebuilds the rule text below."
+                    )}
+                  </span>
                 </div>
               )}
 
-              <Textarea
-                value={skill.activePrompt}
-                onChange={(e) =>
-                  setSkill((prev) => ({ ...prev, activePrompt: e.target.value }))
-                }
-                rows={8}
-                placeholder={t(
-                  "上传 .md / .txt / .zip 或直接编辑内容约束规则...",
-                  "Upload .md / .txt / .zip or edit content constraints..."
-                )}
-                className="min-h-[160px] max-h-[300px] font-mono text-xs leading-relaxed"
-              />
+              <Field>
+                <FieldLabel htmlFor="planner-skill-prompt">
+                  {t("Skill 规则（可直接编辑）", "Skill rules (editable)")}
+                </FieldLabel>
+                <Textarea
+                  id="planner-skill-prompt"
+                  disabled={isReadOnly}
+                  value={skill.activePrompt}
+                  onChange={(e) => {
+                    const nextPrompt = e.target.value
+                    setSaveError(null)
+                    setSkill((prev) => ({
+                      ...prev,
+                      sourceType:
+                        prev.sourceType === "builtin"
+                          ? "markdown"
+                          : prev.sourceType,
+                      activePrompt: nextPrompt,
+                    }))
+                  }}
+                  rows={8}
+                  placeholder={t(
+                    "上传 .md / .txt / .zip 或直接在此编辑…",
+                    "Upload .md / .txt / .zip or edit directly…"
+                  )}
+                  className="min-h-[160px] max-h-[320px] font-mono text-xs leading-relaxed"
+                />
+              </Field>
 
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-muted-foreground">
@@ -1276,22 +1631,54 @@ export function AdminAiSettingsView() {
                 <AlertDescription>{testResult.message}</AlertDescription>
               </Alert>
             )}
+
+            {saveError && (
+              <Alert variant="destructive">
+                <AlertCircle aria-hidden="true" />
+                <AlertTitle>{t("未能保存配置", "Save blocked")}</AlertTitle>
+                <AlertDescription>{saveError}</AlertDescription>
+              </Alert>
+            )}
+
+            {saveWarning && (
+              <Alert>
+                <AlertCircle aria-hidden="true" />
+                <AlertTitle>{t("保存提醒", "Storage notice")}</AlertTitle>
+                <AlertDescription>{saveWarning}</AlertDescription>
+              </Alert>
+            )}
           </CardContent>
 
-          <CardFooter className="justify-between gap-3 border-t pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={testing || loading}
-              onClick={() => void handleTestConnection()}
-            >
-              {testing ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <Cpu data-icon="inline-start" aria-hidden="true" />
-              )}
-              {t("测试模型连通性", "Test connection")}
-            </Button>
+          <CardFooter className="sticky bottom-0 z-10 flex-wrap justify-between gap-3 rounded-b-xl border-t bg-card/95 pt-4 backdrop-blur-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={testing || loading}
+                onClick={() => void handleTestConnection()}
+              >
+                {testing ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <Cpu data-icon="inline-start" aria-hidden="true" />
+                )}
+                {t("测试模型连通性", "Test connection")}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {isDirty ? (
+                  <span className="font-medium text-amber-800">
+                    {t("有未保存修改", "Unsaved changes")}
+                  </span>
+                ) : config.updatedAt ? (
+                  t(
+                    `已同步 · 上次保存：${formatSavedTime(config.updatedAt, zh)}${config.updatedBy ? ` (${config.updatedBy})` : ""}`,
+                    `Synced · Last saved ${formatSavedTime(config.updatedAt, zh)}${config.updatedBy ? ` by ${config.updatedBy}` : ""}`
+                  )
+                ) : (
+                  t("当前配置已同步", "Settings up to date")
+                )}
+              </span>
+            </div>
 
             <div className="flex items-center gap-2">
               {isLiveSupabase && (
@@ -1300,73 +1687,131 @@ export function AdminAiSettingsView() {
                   variant="ghost"
                   size="sm"
                   disabled={loading}
-                  onClick={() => void fetchConfig()}
+                  onClick={() => {
+                    if (isDirty) {
+                      setRefreshConfirmOpen(true)
+                      return
+                    }
+                    void performFetchConfig()
+                  }}
                 >
                   <RefreshCw data-icon="inline-start" aria-hidden="true" />
                   {t("刷新", "Refresh")}
                 </Button>
               )}
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" disabled={saving || isReadOnly}>
                 {saving ? (
                   <Spinner data-icon="inline-start" />
+                ) : justSaved && !isDirty ? (
+                  <Check data-icon="inline-start" aria-hidden="true" />
                 ) : (
                   <Save data-icon="inline-start" aria-hidden="true" />
                 )}
-                {t("保存配置", "Save settings")}
+                {justSaved && !isDirty
+                  ? t("已保存", "Saved")
+                  : isDirty
+                    ? t("保存配置 *", "Save settings *")
+                    : t("保存配置", "Save settings")}
               </Button>
             </div>
           </CardFooter>
         </Card>
       </form>
 
+      <AlertDialog open={refreshConfirmOpen} onOpenChange={setRefreshConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("放弃未保存的更改并刷新？", "Discard unsaved changes and refresh?")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {t(
+                "当前表单中还有尚未保存的模型或 Skill 修改。刷新将从服务端重新读取配置并覆盖当前未保存内容。",
+                "You have unsaved edits to the model or Skill settings. Refreshing will overwrite them with the saved server values."
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("继续编辑", "Keep editing")}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                setRefreshConfirmOpen(false)
+                void performFetchConfig()
+              }}
+            >
+              {t("确认刷新并丢弃", "Discard & Refresh")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* Recent Usage Logs (Live Supabase) */}
-      {recentUsage.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base font-semibold">
-              <SlidersHorizontal className="size-4" aria-hidden="true" />
-              {t("最近 AI 调用记录", "Recent AI usage logs")}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t("动作", "Action")}</TableHead>
-                  <TableHead>{t("供应商 / 模型", "Provider / Model")}</TableHead>
-                  <TableHead>{t("Token 消耗", "Tokens (in / out)")}</TableHead>
-                  <TableHead>{t("耗时", "Latency")}</TableHead>
-                  <TableHead>{t("状态", "Status")}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {recentUsage.map((log) => (
-                  <TableRow key={log.id}>
-                    <TableCell className="font-mono text-xs">{log.action}</TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {log.provider} / {log.model}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs tabular-nums">
-                      {log.input_tokens} / {log.output_tokens}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs tabular-nums">
-                      {log.latency_ms}ms
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={log.status === "ok" ? "secondary" : "destructive"}
-                        className="text-xs"
-                      >
-                        {log.status}
-                      </Badge>
-                    </TableCell>
+      {recentUsage.length > 0 && (() => {
+        const usageTotalPages = Math.max(1, Math.ceil(recentUsage.length / usagePageSize))
+        const safeUsagePage = Math.min(Math.max(1, usagePage), usageTotalPages)
+        const pagedUsage = recentUsage.slice(
+          (safeUsagePage - 1) * usagePageSize,
+          safeUsagePage * usagePageSize
+        )
+        return (
+          <Card className="gap-0 overflow-hidden py-0 shadow-xs">
+            <CardHeader className="border-b px-6 py-4">
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <SlidersHorizontal className="size-4" aria-hidden="true" />
+                {t("最近 AI 调用记录", "Recent AI usage logs")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="px-6">{t("动作", "Action")}</TableHead>
+                    <TableHead>{t("供应商 / 模型", "Provider / Model")}</TableHead>
+                    <TableHead>{t("Token 消耗", "Tokens (in / out)")}</TableHead>
+                    <TableHead>{t("耗时", "Latency")}</TableHead>
+                    <TableHead className="px-6">{t("状态", "Status")}</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
+                </TableHeader>
+                <TableBody>
+                  {pagedUsage.map((log) => (
+                    <TableRow key={log.id}>
+                      <TableCell className="px-6 font-mono text-xs">{log.action}</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {log.provider} / {log.model}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums">
+                        {log.input_tokens} / {log.output_tokens}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums">
+                        {log.latency_ms}ms
+                      </TableCell>
+                      <TableCell className="px-6">
+                        <Badge
+                          variant={log.status === "ok" ? "secondary" : "destructive"}
+                          className="text-xs"
+                        >
+                          {log.status}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              <DataPagination
+                page={safeUsagePage}
+                pageSize={usagePageSize}
+                total={recentUsage.length}
+                onPageChange={setUsagePage}
+                onPageSizeChange={(nextSize) => {
+                  setUsagePageSize(nextSize)
+                  setUsagePage(1)
+                }}
+              />
+            </CardContent>
+          </Card>
+        )
+      })()}
     </div>
   )
 }

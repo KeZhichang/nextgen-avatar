@@ -70,9 +70,7 @@ import {
 } from "@/components/ui/input-group"
 import {
   Item,
-  ItemActions,
   ItemContent,
-  ItemDescription,
   ItemGroup,
   ItemMedia,
   ItemTitle,
@@ -112,6 +110,7 @@ import {
 import { useV6Studio } from "./v6-store"
 import {
   formatSpokenLanguageLabel,
+  getApprovedDeliveries,
   getCreativeBriefLabels,
   V6_IDENTITY_CONFIRM_REMINDER,
   V6_STATUS_META,
@@ -136,6 +135,7 @@ const V6_BADGE_TONE: Record<VideoProjectStatus, string> = {
   awaiting_identity: "border-amber-300 bg-amber-50 text-amber-900",
   awaiting_script: "border-amber-300 bg-amber-50 text-amber-900",
   in_production: "border-foreground/15 bg-foreground/8 text-foreground",
+  pending_approval: "border-amber-300 bg-amber-50 text-amber-900",
   ready_to_download: "border-emerald-200 bg-emerald-50 text-emerald-700",
   revision_in_progress: "border-amber-200 bg-amber-50/75 text-amber-800",
   cancelled: "border-border bg-muted/40 text-muted-foreground line-through",
@@ -144,18 +144,24 @@ const V6_BADGE_TONE: Record<VideoProjectStatus, string> = {
 export function V6ProjectStatusBadge({
   status,
   zh,
+  audience = "client",
 }: {
   status: VideoProjectStatus
   zh: boolean
+  audience?: "client" | "studio"
 }) {
-  const meta = V6_STATUS_META[status]
+  const displayStatus: VideoProjectStatus =
+    audience === "client" && status === "pending_approval"
+      ? "in_production"
+      : status
+  const meta = V6_STATUS_META[displayStatus]
   return (
     <Badge
       variant="outline"
-      className={cn("gap-1.5 text-xs font-medium", V6_BADGE_TONE[status])}
+      className={cn("gap-1.5 text-xs font-medium", V6_BADGE_TONE[displayStatus])}
     >
       <AppMorphIcon
-        icon={v6ProjectStatusMorphIcons[status]}
+        icon={v6ProjectStatusMorphIcons[displayStatus]}
         spring={statusMorphSpring}
         size={13}
         strokeWidth={2}
@@ -301,7 +307,9 @@ function defaultNoteStageForStatus(
   }
   if (status === "revision_in_progress") return "revision"
   if (status === "ready_to_download") return "delivery"
-  if (status === "in_production") return "production"
+  if (status === "in_production" || status === "pending_approval") {
+    return "production"
+  }
   return "brief"
 }
 
@@ -342,6 +350,7 @@ function V6StatusTimeline({ project }: { project: VideoProject }) {
       case "awaiting_script":
         return project.usesExistingAvatar ? "submitted" : "awaiting_identity"
       case "in_production":
+      case "pending_approval":
       case "revision_in_progress":
         return "in_production"
       case "ready_to_download":
@@ -360,40 +369,18 @@ function V6StatusTimeline({ project }: { project: VideoProject }) {
     <Card size="sm">
       <CardHeader className="border-b">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-col gap-0.5">
-            <CardTitle>
-              {project.status === "in_production"
-                ? t("正在为您制作这条视频。", "We're creating your video.")
-                : project.status === "ready_to_download"
-                  ? t("您的视频已制作完成。", "Your video is ready.")
-                  : project.status === "awaiting_identity"
-                    ? t("请挑选并确认您的专属数字人形象。", "Choose your digital identity.")
-                    : project.status === "revision_in_progress"
-                      ? t("团队正在根据您的意见制作修改版。", "Revision in progress.")
-                      : t("制作进度", "Production timeline")}
-            </CardTitle>
-            <CardDescription className="text-xs">
-              {project.status === "in_production"
-                ? t(
-                    "您的数字人形象已确认，制作团队正在按需求完成最终成片。",
-                    "Your avatar is confirmed. Our production team is bringing your video to life."
-                  )
-                : project.status === "ready_to_download"
-                  ? t(
-                      "支持随时在线观看与下载原文件；如需微调，可直接在下方提交修改意见。",
-                      "Made for you. Watch online, download the original file, or request a revision below."
-                    )
-                  : project.usesExistingAvatar
-                    ? t(
-                        "已复用您账户内已确认的数字人资产，无需重新挑选人物。",
-                        "Using your confirmed digital avatar — identity selection skipped."
-                      )
-                    : t(
-                        "每个关键环节完成后都会同步站内与邮件通知，您无需停留在此页面等待。",
-                        "We'll notify you by email and in-portal as each milestone completes."
-                      )}
-            </CardDescription>
-          </div>
+          <CardTitle>
+            {project.status === "in_production" ||
+            project.status === "pending_approval"
+              ? t("正在制作视频", "Creating your video")
+              : project.status === "ready_to_download"
+                ? t("成片已交付", "Video ready")
+                : project.status === "awaiting_identity"
+                  ? t("待确认数字人形象", "Choose your avatar")
+                  : project.status === "revision_in_progress"
+                    ? t("修改制作中", "Revision in progress")
+                    : t("制作进度", "Timeline")}
+          </CardTitle>
           {project.estimatedDeliveryDate && (
             <Badge
               variant="outline"
@@ -580,12 +567,12 @@ function V6IdentitySelectionCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-0.5">
               <CardTitle className="text-base">
-                {t("挑选您的专属数字人形象（三组各六选一）", "Choose your digital identity.")}
+                {t("挑选数字人形象", "Choose your avatar")}
               </CardTitle>
               <CardDescription className="text-xs">
                 {t(
-                  "请在正脸特写、侧脸、半身三个视角中各选出 1 张最满意的形象；切换标签页不会丢失已选内容。",
-                  "Choose one image from each category to complete your reusable avatar."
+                  "正脸、侧脸、半身各选 1 张",
+                  "Pick 1 photo for each of the 3 views"
                 )}
               </CardDescription>
             </div>
@@ -769,14 +756,14 @@ function V6IdentitySelectionCard({
               <div className="flex items-center justify-between border-t pt-3">
                 <span className="text-xs text-muted-foreground">
                   {t(
-                    "对当前这一组都不满意？可仅申请重做本组，不影响其他已选视角。",
-                    "Not happy with this view? Request new options for this category only."
+                    "仅重做本组，保留其他已选视角",
+                    "Redoes this view only"
                   )}
                 </span>
                 <CollapsibleTrigger asChild>
                   <Button type="button" size="xs" variant="ghost">
                     <RefreshCw data-icon="inline-start" aria-hidden="true" />
-                    {t("申请本组换图", "Request New Options")}
+                    {t("重做本组", "Redo view")}
                     <ChevronDown
                       data-icon="inline-end"
                       aria-hidden="true"
@@ -830,14 +817,8 @@ function V6IdentitySelectionCard({
       <Card>
         <CardHeader className="border-b">
           <CardTitle className="text-sm">
-            {t("三视角汇总与最终确认", "Selected Identity Summary")}
+            {t("确认已选形象", "Confirm selection")}
           </CardTitle>
-          <CardDescription className="text-xs">
-            {t(
-              "三组均选择完成后，点击下方按钮锁定您的专属数字人并启动视频制作。",
-              "Once all three views are selected, confirm to lock your avatar and start production."
-            )}
-          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4 pt-4">
           <div className="grid grid-cols-3 gap-3">
@@ -888,7 +869,7 @@ function V6IdentitySelectionCard({
           <Alert>
             <UserCheck aria-hidden="true" />
             <AlertTitle>
-              {t("数字人形象确认提醒", "Before you confirm")}
+              {t("锁定提示", "Important")}
             </AlertTitle>
             <AlertDescription className="text-xs leading-relaxed">
               {t(
@@ -929,13 +910,10 @@ function V6IdentitySelectionCard({
         <CardFooter className="justify-between gap-3 border-t bg-muted/20">
           <span className="text-xs text-muted-foreground">
             {allSelected
-              ? t(
-                  "3 组视角已全部就绪，可随时确认开始制作。",
-                  "All 3 views selected and ready to confirm."
-                )
+              ? t("已选齐 3 组，可锁定形象", "Ready to confirm")
               : t(
-                  `还需完成 ${3 - selectedCount} 组选择后才可确认。`,
-                  `Select ${3 - selectedCount} more view(s) to continue.`
+                  `还差 ${3 - selectedCount} 组未选`,
+                  `${3 - selectedCount} view(s) left`
                 )}
           </span>
           <Button
@@ -1196,8 +1174,8 @@ function V6ActionItemsCard({
                 <FileUploadDropzone className="flex-row items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-3 py-2">
                   <span className="text-xs text-muted-foreground">
                     {t(
-                      "拖入或选择需要补充的照片、音频或文档",
-                      "Drop or browse files to attach"
+                      "拖入或选择照片、音频、文档",
+                      "Drop or browse files"
                     )}
                   </span>
                   <FileUploadTrigger asChild>
@@ -1269,7 +1247,7 @@ function V6ActionItemsCard({
                   onClick={() => setScriptEditOpen((v) => !v)}
                 >
                   <PenLine data-icon="inline-start" aria-hidden="true" />
-                  {t("提出修改意见", "Request script edit")}
+                  {t("修改台词", "Request edits")}
                 </Button>
                 <Button
                   type="button"
@@ -1282,7 +1260,7 @@ function V6ActionItemsCard({
                   ) : (
                     <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
                   )}
-                  {t("确认台词并继续", "Approve script")}
+                  {t("确认台词", "Approve script")}
                 </Button>
               </div>
               <Collapsible open={scriptEditOpen} onOpenChange={setScriptEditOpen}>
@@ -1324,14 +1302,8 @@ function V6ActionItemsCard({
         <Card className="border-amber-200/80">
           <CardHeader className="border-b bg-amber-50/40">
             <CardTitle className="text-sm">
-              {t("请确认最终口播台词", "Review your script")}
+              {t("确认口播台词", "Approve script")}
             </CardTitle>
-            <CardDescription className="text-xs">
-              {t(
-                "确认台词无误后，团队将立即启动正式视频制作。",
-                "Approve your final script to move directly into video production."
-              )}
-            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 pt-4">
             <div className="rounded-xl border bg-muted/25 p-3.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
@@ -1369,21 +1341,16 @@ function V6DeliverySection({
   project: VideoProject
   onCreateAnother: () => void
 }) {
-  const { t, zh } = usePortal()
+  const { t } = usePortal()
   const { requestRevision } = useV6Studio()
 
-  const sortedDeliveries = useMemo(
+  const latestVersion: ProjectDeliveryVersion | undefined = useMemo(
     () =>
-      [...project.deliveries].sort(
+      [...getApprovedDeliveries(project.deliveries)].sort(
         (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
-      ),
+      )[0],
     [project.deliveries]
   )
-  const [selectedId, setSelectedId] = useState<string>(
-    sortedDeliveries[0]?.id ?? ""
-  )
-  const activeVersion: ProjectDeliveryVersion | undefined =
-    sortedDeliveries.find((d) => d.id === selectedId) ?? sortedDeliveries[0]
 
   const [resolvedVideo, setResolvedVideo] = useState<{
     fileId: string
@@ -1395,7 +1362,7 @@ function V6DeliverySection({
   const [submittingRev, setSubmittingRev] = useState(false)
 
   useEffect(() => {
-    const fid = activeVersion?.fileId
+    const fid = latestVersion?.fileId
     if (!fid || isDirectUrl(fid)) return
     let active = true
     let revoke: (() => void) | undefined
@@ -1413,13 +1380,13 @@ function V6DeliverySection({
       active = false
       revoke?.()
     }
-  }, [activeVersion?.fileId])
+  }, [latestVersion?.fileId])
 
-  if (!activeVersion) return null
+  if (!latestVersion) return null
 
-  const videoSrc = isDirectUrl(activeVersion.fileId)
-    ? activeVersion.fileId
-    : resolvedVideo?.fileId === activeVersion.fileId
+  const videoSrc = isDirectUrl(latestVersion.fileId)
+    ? latestVersion.fileId
+    : resolvedVideo?.fileId === latestVersion.fileId
       ? resolvedVideo.url
       : sampleVideo
 
@@ -1468,8 +1435,8 @@ function V6DeliverySection({
     <Card className="overflow-hidden pt-0">
       <div className="bg-brand-navy">
         <MediaPlayer
-          key={activeVersion.id}
-          label={activeVersion.fileName}
+          key={latestVersion.id}
+          label={latestVersion.fileName}
           className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
         >
           <MediaPlayerVideo
@@ -1498,18 +1465,15 @@ function V6DeliverySection({
           <div className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <CardTitle className="text-base">
-                {activeVersion.fileName}
+                {latestVersion.fileName}
               </CardTitle>
               <Badge variant="secondary" className="font-mono text-[0.6875rem]">
-                {activeVersion.versionCode}
-              </Badge>
-              <Badge variant="outline" className="font-mono text-[0.6875rem]">
-                {activeVersion.resolution} · {activeVersion.aspectRatio}
+                {latestVersion.versionCode}
               </Badge>
             </div>
-            {activeVersion.notes && (
+            {latestVersion.notes && (
               <CardDescription className="text-xs">
-                {activeVersion.notes}
+                {latestVersion.notes}
               </CardDescription>
             )}
           </div>
@@ -1517,10 +1481,10 @@ function V6DeliverySection({
             <Button
               type="button"
               size="sm"
-              onClick={() => void handleDownload(activeVersion)}
+              onClick={() => void handleDownload(latestVersion)}
             >
               <Download data-icon="inline-start" aria-hidden="true" />
-              {t("下载视频原文件", "Download Video")}
+              {t("下载成片", "Download video")}
             </Button>
             <Button
               type="button"
@@ -1541,7 +1505,7 @@ function V6DeliverySection({
             <div className="flex flex-col gap-3 rounded-xl border bg-muted/20 p-3.5 mx-1 mb-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">
-                  {t("提交结构化修改意见（不重复扣额度）", "Request a revision (no extra credit used)")}
+                  {t("申请修改（免费）", "Request revision (free)")}
                 </span>
                 <Button
                   type="button"
@@ -1605,77 +1569,15 @@ function V6DeliverySection({
           </CollapsibleContent>
         </Collapsible>
 
-        {sortedDeliveries.length > 1 && (
-          <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">
-              {t("交付版本记录（最新置顶）", "Delivery versions (latest first)")}
-            </span>
-            <ItemGroup>
-              {sortedDeliveries.map((ver, idx) => {
-                const isSelected = ver.id === activeVersion.id
-                return (
-                  <Item
-                    key={ver.id}
-                    variant={isSelected ? "muted" : "outline"}
-                    size="sm"
-                    className="cursor-pointer"
-                    onClick={() => setSelectedId(ver.id)}
-                  >
-                    <ItemContent>
-                      <ItemTitle className="text-xs">
-                        <span className="font-mono">{ver.versionCode}</span>
-                        <span className="truncate font-normal text-foreground">
-                          {ver.fileName}
-                        </span>
-                        {idx === 0 && (
-                          <Badge variant="secondary" className="text-[0.625rem]">
-                            {t("最新", "Latest")}
-                          </Badge>
-                        )}
-                      </ItemTitle>
-                      <ItemDescription className="text-[0.6875rem]">
-                        {formatDateTime(ver.createdAt, zh)} · {ver.resolution} ·{" "}
-                        {ver.aspectRatio}
-                      </ItemDescription>
-                    </ItemContent>
-                    <ItemActions>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void handleDownload(ver)
-                        }}
-                      >
-                        <Download data-icon="inline-start" aria-hidden="true" />
-                        {t("下载", "Download")}
-                      </Button>
-                    </ItemActions>
-                  </Item>
-                )
-              })}
-            </ItemGroup>
-          </div>
-        )}
-
-        <Separator />
+        {revisionOpen && <Separator />}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-sm font-medium text-foreground">
-              {t("准备制作下一条视频了吗？", "Ready for your next video?")}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {t(
-                "直接复用已确认的数字人形象与品牌名片，无需重复建档。",
-                "Reuse your confirmed avatar and brand profile automatically."
-              )}
-            </span>
-          </div>
+          <span className="text-sm font-medium text-foreground">
+            {t("再做一条视频？", "Ready for your next video?")}
+          </span>
           <Button type="button" size="sm" variant="outline" onClick={onCreateAnother}>
             <Plus data-icon="inline-start" aria-hidden="true" />
-            {t("再做一条视频", "Create Another Video")}
+            {t("新建视频", "New video")}
           </Button>
         </div>
       </CardContent>
@@ -1940,17 +1842,9 @@ function V6ProjectNotesCard({
     <Card>
       <CardHeader className="border-b">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-col gap-0.5">
-            <CardTitle className="text-sm">
-              {t("项目留言（Note）", "Project Notes")}
-            </CardTitle>
-            <CardDescription className="text-xs">
-              {t(
-                "所有补充说明与修改备注按阶段归档保存，制作团队会同步查看处理。",
-                "Structured notes archived by project stage for our production team."
-              )}
-            </CardDescription>
-          </div>
+          <CardTitle className="text-sm">
+            {t("项目留言", "Project Notes")}
+          </CardTitle>
           <Badge variant="secondary" className="font-mono text-[0.6875rem]">
             {projectNotes.length}
           </Badge>
@@ -2007,8 +1901,8 @@ function V6ProjectNotesCard({
         ) : (
           <p className="rounded-lg border border-dashed bg-muted/20 px-4 py-5 text-center text-xs text-muted-foreground">
             {t(
-              "暂无项目留言；如有发音说明、补充要求或修改备注，可随时在下方记录。",
-              "No notes yet. Add pronunciation tips, extra context, or revision notes below."
+              "暂无留言，可在下方补充说明或修改意见。",
+              "No notes yet. Add instructions or feedback below."
             )}
           </p>
         )}
@@ -2019,8 +1913,8 @@ function V6ProjectNotesCard({
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder={t(
-              "写下与当前阶段相关的说明或备注，保存后制作团队即可查看…",
-              "Leave a structured note for the production team…"
+              "输入补充说明或修改备注…",
+              "Add a note for the production team…"
             )}
           />
           <InputGroupAddon
@@ -2029,7 +1923,7 @@ function V6ProjectNotesCard({
           >
             <InputGroupText className="text-[0.6875rem]">
               {t(
-                `当前归档阶段：${NOTE_STAGE_LABEL[defaultNoteStageForStatus(project.status)].zh}`,
+                `阶段：${NOTE_STAGE_LABEL[defaultNoteStageForStatus(project.status)].zh}`,
                 `Stage: ${NOTE_STAGE_LABEL[defaultNoteStageForStatus(project.status)].en}`
               )}
             </InputGroupText>
@@ -2038,7 +1932,7 @@ function V6ProjectNotesCard({
               onClick={() => void handleAddNote()}
             >
               {saving ? <Spinner /> : <Send aria-hidden="true" />}
-              {t("保存留言", "Save Note")}
+              {t("发送留言", "Send note")}
             </InputGroupButton>
           </InputGroupAddon>
         </InputGroup>
@@ -2107,8 +2001,8 @@ export function V6ProjectDetailPanel({
   const styleLabel = project.isTrial
     ? t("尝鲜体验 · AI 标准口播", "Trial · AI Presenter")
     : project.videoStyle === "cinematic"
-      ? "AI Cinematic"
-      : "AI Presenter"
+      ? t("AI 电影口播", "AI Cinematic")
+      : t("AI 标准口播", "AI Presenter")
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -2160,14 +2054,8 @@ export function V6ProjectDetailPanel({
             <Card size="sm">
               <CardHeader className="border-b">
                 <CardTitle className="text-sm">
-                  {t("已确认的数字人形象（三视角）", "Confirmed Digital Identity")}
+                  {t("已确认数字人形象", "Confirmed Avatar")}
                 </CardTitle>
-                <CardDescription className="text-xs">
-                  {t(
-                    "本次视频将使用以下三视角已锁定形象制作，并已保存至您的账户供后续复用。",
-                    "Locked 3-view avatar used for this video and saved for future projects."
-                  )}
-                </CardDescription>
               </CardHeader>
               <CardContent className="pt-4">
                 <div className="grid grid-cols-3 gap-3">
@@ -2199,7 +2087,7 @@ export function V6ProjectDetailPanel({
             </Card>
           )}
 
-          {project.deliveries.length > 0 && (
+          {getApprovedDeliveries(project.deliveries).length > 0 && (
             <V6DeliverySection
               project={project}
               onCreateAnother={onCreateAnother}
@@ -2207,20 +2095,20 @@ export function V6ProjectDetailPanel({
           )}
 
           {!showIdentitySelection &&
-            project.deliveries.length === 0 &&
+            getApprovedDeliveries(project.deliveries).length === 0 &&
             project.status === "preparing_avatar" && (
               <Alert>
                 <Film aria-hidden="true" />
                 <AlertTitle>
                   {t(
-                    "制作团队正在为您准备三类数字人候选图",
-                    "Preparing your 3-view digital identity options"
+                    "正在准备数字人候选图",
+                    "Preparing avatar options"
                   )}
                 </AlertTitle>
                 <AlertDescription className="text-xs leading-relaxed">
                   {t(
-                    "团队正根据您的三视角照片准备正脸特写、侧脸与半身各 6 张候选图。全部就绪后将第一时间发站内和邮件通知您挑选。",
-                    "Our team is preparing 6 options each for front close-up, side profile, and half-body. We'll notify you as soon as they're ready."
+                    "团队正在准备三视角候选图，完成后将通知您挑选。",
+                    "We'll notify you once your 3-view options are ready."
                   )}
                 </AlertDescription>
               </Alert>

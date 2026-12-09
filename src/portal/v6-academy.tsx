@@ -75,6 +75,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { usePortal } from "./demo"
+import { DataPagination } from "./layout"
 import {
   AppMorphIcon,
   statusMorphSpring,
@@ -476,6 +477,8 @@ export function V6ContentAcademyPage() {
   const [searchQuery, setSearchQuery] = useState("")
   const [goalFilter, setGoalFilter] = useState<string>("all")
   const [formatFilter, setFormatFilter] = useState<string>("all")
+  const [topicPage, setTopicPage] = useState(1)
+  const [topicPageSize, setTopicPageSize] = useState(9)
   const [guidanceOpen, setGuidanceOpen] = useState(true)
   const [activeTopic, setActiveTopic] = useState<{
     profession: AcademyProfession
@@ -647,17 +650,9 @@ export function V6ContentAcademyPage() {
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:gap-6 sm:px-8 sm:py-6">
       {/* Clean Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("短视频学院", "Content Academy")}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "按您的行业推荐口播选题，挑选即可直接开始制作。",
-              "Curated spoken scripts tailored to your profession—pick one to start creating."
-            )}
-          </p>
-        </div>
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("短视频学院", "Content Academy")}
+        </h2>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <ScriptLanguagePill
@@ -672,7 +667,7 @@ export function V6ContentAcademyPage() {
             }}
           >
             <Plus data-icon="inline-start" aria-hidden="true" />
-            {t("开始新视频", "Start a New Video")}
+            {t("新建视频", "New video")}
           </Button>
         </div>
       </div>
@@ -731,6 +726,7 @@ export function V6ContentAcademyPage() {
                     setUserPickedProfessionId(null)
                     setGoalFilter("all")
                     setFormatFilter("all")
+                    setTopicPage(1)
                   }}
                 >
                   <SelectTrigger className="w-auto min-w-[140px] bg-card">
@@ -760,6 +756,7 @@ export function V6ContentAcademyPage() {
                     setUserPickedProfessionId(v)
                     setGoalFilter("all")
                     setFormatFilter("all")
+                    setTopicPage(1)
                   }}
                 >
                   <SelectTrigger className="w-auto min-w-[160px] bg-card">
@@ -926,13 +923,22 @@ export function V6ContentAcademyPage() {
                       </InputGroupAddon>
                       <InputGroupInput
                         value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
+                        onChange={(e) => {
+                          setSearchQuery(e.target.value)
+                          setTopicPage(1)
+                        }}
                         placeholder={t("搜索选题...", "Search topics...")}
                         aria-label={t("搜索选题", "Search topics")}
                       />
                     </InputGroup>
 
-                    <Select value={goalFilter} onValueChange={setGoalFilter}>
+                    <Select
+                      value={goalFilter}
+                      onValueChange={(v) => {
+                        setGoalFilter(v)
+                        setTopicPage(1)
+                      }}
+                    >
                       <SelectTrigger className="w-auto min-w-[132px] bg-card">
                         <SelectValue
                           placeholder={t("全部目标", "All goals")}
@@ -959,7 +965,10 @@ export function V6ContentAcademyPage() {
                     <ToggleGroup
                       type="single"
                       value={formatFilter}
-                      onValueChange={(v) => setFormatFilter(v || "all")}
+                      onValueChange={(v) => {
+                        setFormatFilter(v || "all")
+                        setTopicPage(1)
+                      }}
                       variant="outline"
                       size="sm"
                     >
@@ -992,8 +1001,8 @@ export function V6ContentAcademyPage() {
                       </EmptyTitle>
                       <EmptyDescription>
                         {t(
-                          "清空搜索词或切换筛选即可查看全部选题。",
-                          "Clear your search or filters to view all topics."
+                          "清空搜索或重置筛选以查看全部选题。",
+                          "Clear search or filters to view all topics."
                         )}
                       </EmptyDescription>
                     </EmptyHeader>
@@ -1005,85 +1014,114 @@ export function V6ContentAcademyPage() {
                           setSearchQuery("")
                           setGoalFilter("all")
                           setFormatFilter("all")
+                          setTopicPage(1)
                         }}
                       >
                         {t("重置筛选", "Reset filters")}
                       </Button>
                     </EmptyContent>
                   </Empty>
-                ) : (
-                  <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-                    {filteredTopics.map((topic) => {
-                      const entry = topic.content[scriptLang]
-                      const goalLabel =
-                        materials.goalLabels[topic.goal]?.[scriptLang] ??
-                        topic.goal
-                      const estSec = estimateSpeakingSeconds(
-                        entry.script,
-                        scriptLang
-                      )
-                      return (
-                        <Card
-                          key={topic.id}
-                          className="flex flex-col transition-shadow hover:shadow-sm"
-                        >
-                          <CardHeader className="gap-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <Badge
-                                variant="secondary"
-                                className="text-[0.6875rem] font-normal"
-                              >
-                                {goalLabel}
-                              </Badge>
-                              <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
-                                <Clock className="size-3" aria-hidden="true" />
-                                ~{estSec}s
-                              </span>
-                            </div>
-                            <CardTitle className="text-sm font-semibold leading-snug text-foreground">
-                              {entry.title}
-                            </CardTitle>
-                            <CardDescription className="line-clamp-2 text-xs">
-                              {entry.angle}
-                            </CardDescription>
-                          </CardHeader>
-
-                          <CardFooter className="mt-auto justify-between gap-2 pt-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                setActiveTopic({
-                                  profession: currentProfession,
-                                  topic,
-                                })
-                              }
+                ) : (() => {
+                  const topicTotalPages = Math.max(
+                    1,
+                    Math.ceil(filteredTopics.length / topicPageSize)
+                  )
+                  const safeTopicPage = Math.min(
+                    Math.max(1, topicPage),
+                    topicTotalPages
+                  )
+                  const pagedTopics = filteredTopics.slice(
+                    (safeTopicPage - 1) * topicPageSize,
+                    safeTopicPage * topicPageSize
+                  )
+                  return (
+                    <div className="flex flex-col gap-4">
+                      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {pagedTopics.map((topic) => {
+                          const entry = topic.content[scriptLang]
+                          const goalLabel =
+                            materials.goalLabels[topic.goal]?.[scriptLang] ??
+                            topic.goal
+                          const estSec = estimateSpeakingSeconds(
+                            entry.script,
+                            scriptLang
+                          )
+                          return (
+                            <Card
+                              key={topic.id}
+                              className="flex flex-col transition-shadow hover:shadow-sm"
                             >
-                              <FileText
-                                data-icon="inline-start"
-                                aria-hidden="true"
-                              />
-                              {t("阅读口播稿", "Read script")}
-                            </Button>
+                              <CardHeader className="gap-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <Badge
+                                    variant="secondary"
+                                    className="text-[0.6875rem] font-normal"
+                                  >
+                                    {goalLabel}
+                                  </Badge>
+                                  <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
+                                    <Clock className="size-3" aria-hidden="true" />
+                                    ~{estSec}s
+                                  </span>
+                                </div>
+                                <CardTitle className="text-sm font-semibold leading-snug text-foreground">
+                                  {entry.title}
+                                </CardTitle>
+                                <CardDescription className="line-clamp-2 text-xs">
+                                  {entry.angle}
+                                </CardDescription>
+                              </CardHeader>
 
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => handleUseTopicForVideo(topic)}
-                            >
-                              {t("用于制作", "Use script")}
-                              <ArrowRight
-                                data-icon="inline-end"
-                                aria-hidden="true"
-                              />
-                            </Button>
-                          </CardFooter>
-                        </Card>
-                      )
-                    })}
-                  </div>
-                )}
+                              <CardFooter className="mt-auto justify-between gap-2 pt-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setActiveTopic({
+                                      profession: currentProfession,
+                                      topic,
+                                    })
+                                  }
+                                >
+                                  <FileText
+                                    data-icon="inline-start"
+                                    aria-hidden="true"
+                                  />
+                                  {t("阅读口播稿", "Read script")}
+                                </Button>
+
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  onClick={() => handleUseTopicForVideo(topic)}
+                                >
+                                  {t("用于制作", "Use script")}
+                                  <ArrowRight
+                                    data-icon="inline-end"
+                                    aria-hidden="true"
+                                  />
+                                </Button>
+                              </CardFooter>
+                            </Card>
+                          )
+                        })}
+                      </div>
+                      <DataPagination
+                        page={safeTopicPage}
+                        pageSize={topicPageSize}
+                        total={filteredTopics.length}
+                        onPageChange={setTopicPage}
+                        pageSizeOptions={[9, 18, 36]}
+                        onPageSizeChange={(nextSize) => {
+                          setTopicPageSize(nextSize)
+                          setTopicPage(1)
+                        }}
+                        className="rounded-xl border bg-card"
+                      />
+                    </div>
+                  )
+                })()}
               </>
             )}
           </TabsContent>

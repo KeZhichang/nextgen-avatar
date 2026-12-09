@@ -443,17 +443,21 @@ function V6CreateWizardBody({
     ? computeExtraRuntimeBlocks(draft.contentSpec.durationSeconds)
     : 0
   const extraTimeFee = extraBlocks * 15
-  const scriptFee = !draft || draft.contentSpec.entryMode === "own_script"
-    ? 0
-    : draft.contentSpec.scriptOption === "professional"
-      ? entitlementSummary.script_professional.available > 0
-        ? 0
-        : 25
-      : draft.contentSpec.scriptOption === "creative"
-        ? entitlementSummary.script_creative.available > 0
+  const scriptFee =
+    !draft ||
+    draft.contentSpec.entryMode === "own_script" ||
+    draft.contentSpec.entryMode === "help_write" ||
+    draft.contentSpec.scriptOption === "supplied"
+      ? 0
+      : draft.contentSpec.scriptOption === "professional"
+        ? entitlementSummary.script_professional.available > 0
           ? 0
-          : 50
-        : 0
+          : 25
+        : draft.contentSpec.scriptOption === "creative"
+          ? entitlementSummary.script_creative.available > 0
+            ? 0
+            : 50
+          : 0
   const dueTodayDollars = extraTimeFee + scriptFee
   const dueTodayCents = Math.round(dueTodayDollars * 100)
   const effectiveAddonPaidSessionId =
@@ -608,40 +612,6 @@ function V6CreateWizardBody({
           "Please upload at least 1 photo for each of Front-facing, Side profile, and Half-body."
         )
       }
-    }
-
-    if (stepId === "voice" && !draft.rawMaterials.voice) {
-      errs.voice = t(
-        "请先录制或上传一段不超过 15 秒的本人声音样本。",
-        "Please record or upload a voice sample (up to 15s) to continue."
-      )
-    }
-
-    if (stepId === "content") {
-      if (!draft.title.trim()) {
-        errs.content = t("请填写视频项目名称。", "Please enter a video title.")
-      } else if (
-        draft.contentSpec.entryMode === "own_script" &&
-        !draft.contentSpec.scriptText.trim()
-      ) {
-        errs.content = t("请粘贴口播台词原文。", "Please paste your script.")
-      } else if (
-        draft.contentSpec.entryMode !== "own_script" &&
-        !draft.contentSpec.ideaBrief.trim()
-      ) {
-        errs.content = t(
-          "请填写主题与要点，或选择一条预设选题。",
-          "Please share talking points or pick a preset topic."
-        )
-      } else if (
-        draft.contentSpec.spokenLanguage === "other" &&
-        !(draft.contentSpec.spokenLanguageOther || "").trim()
-      ) {
-        errs.content = t(
-          "请填写具体的口播语言。",
-          "Please specify the spoken language."
-        )
-      }
 
       const missingRefs = getMissingCreativeBriefReferences(
         draft.contentSpec.creativeBrief
@@ -660,6 +630,48 @@ function V6CreateWizardBody({
       }
     }
 
+    if (stepId === "voice" && !draft.rawMaterials.voice) {
+      errs.voice = t(
+        "请先录制或上传一段不超过 15 秒的本人声音样本。",
+        "Please record or upload a voice sample (up to 15s) to continue."
+      )
+    }
+
+    if (stepId === "content") {
+      if (!draft.title.trim()) {
+        errs.content = t("请填写视频项目名称。", "Please enter a video title.")
+      } else if (
+        draft.contentSpec.entryMode === "own_script" &&
+        !draft.contentSpec.scriptText.trim()
+      ) {
+        errs.content = t("请粘贴口播台词原文。", "Please paste your script.")
+      } else if (
+        draft.contentSpec.entryMode === "help_write" &&
+        !draft.contentSpec.scriptText.trim()
+      ) {
+        errs.content = t(
+          "请先点击「AI 生成口播稿」生成台词，或直接在下方输入口播稿。",
+          "Please generate a script with AI or enter your script below."
+        )
+      } else if (
+        draft.contentSpec.entryMode === "find_topic" &&
+        !draft.contentSpec.ideaBrief.trim()
+      ) {
+        errs.content = t(
+          "请填写主题与要点，或选择一条预设选题。",
+          "Please share talking points or pick a preset topic."
+        )
+      } else if (
+        draft.contentSpec.spokenLanguage === "other" &&
+        !(draft.contentSpec.spokenLanguageOther || "").trim()
+      ) {
+        errs.content = t(
+          "请填写具体的口播语言。",
+          "Please specify the spoken language."
+        )
+      }
+    }
+
     const publishDate = draft.contentSpec.targetPublishDate
     if (
       (stepId === "content" || stepId === "review") &&
@@ -673,24 +685,26 @@ function V6CreateWizardBody({
     }
 
     if (stepId === "review") {
-      const missingRefs = getMissingCreativeBriefReferences(
-        draft.contentSpec.creativeBrief
-      )
-      if (missingRefs.wardrobe && missingRefs.environment) {
-        errs.reviewBrief = t(
-          "已选择自定义服装与场景，请先返回「视频内容」上传参考图。",
-          "Custom wardrobe and scene selected — return to Your Video to upload reference images."
+      if (!usesExistingAvatar) {
+        const missingRefs = getMissingCreativeBriefReferences(
+          draft.contentSpec.creativeBrief
         )
-      } else if (missingRefs.wardrobe) {
-        errs.reviewBrief = t(
-          "已选择自定义参考服装，请先返回「视频内容」上传服装参考图。",
-          "Custom wardrobe selected — return to Your Video to upload wardrobe reference images."
-        )
-      } else if (missingRefs.environment) {
-        errs.reviewBrief = t(
-          "已选择自定义参考场景，请先返回「视频内容」上传场景参考图。",
-          "Custom scene selected — return to Your Video to upload scene reference images."
-        )
+        if (missingRefs.wardrobe && missingRefs.environment) {
+          errs.reviewBrief = t(
+            "已选择自定义服装与场景，请先返回「上传照片」上传参考图。",
+            "Custom wardrobe and scene selected — return to Your Photos to upload reference images."
+          )
+        } else if (missingRefs.wardrobe) {
+          errs.reviewBrief = t(
+            "已选择自定义参考服装，请先返回「上传照片」上传服装参考图。",
+            "Custom wardrobe selected — return to Your Photos to upload wardrobe reference images."
+          )
+        } else if (missingRefs.environment) {
+          errs.reviewBrief = t(
+            "已选择自定义参考场景，请先返回「上传照片」上传场景参考图。",
+            "Custom scene selected — return to Your Photos to upload scene reference images."
+          )
+        }
       }
       if (
         !consents.likenessVoice ||
@@ -706,8 +720,8 @@ function V6CreateWizardBody({
 
     setFieldErrors(errs)
     const firstError =
-      stepId === "content" &&
-      !errs.content &&
+      stepId === "photos" &&
+      !errs.photos &&
       errs.wardrobeReference &&
       errs.environmentReference
         ? t(
@@ -1181,6 +1195,7 @@ function V6CreateWizardBody({
           <StepAppearance
             projectId={draft.id}
             materials={draft.rawMaterials}
+            contentSpec={draft.contentSpec}
             onChange={(updateMaterials) => {
               setDraft((current) => current ? {
                 ...current,
@@ -1188,10 +1203,22 @@ function V6CreateWizardBody({
               } : current)
               setFieldErrors({})
             }}
+            onContentSpecChange={(nextOrUpdater) => {
+              setDraft((current) => {
+                if (!current) return current
+                const contentSpec =
+                  typeof nextOrUpdater === "function"
+                    ? nextOrUpdater(current.contentSpec)
+                    : nextOrUpdater
+                return { ...current, contentSpec }
+              })
+              setFieldErrors({})
+            }}
             onUploadActivity={(change) =>
               setPendingPhotoUploads((count) => Math.max(0, count + change))
             }
             error={fieldErrors.photos}
+            errors={fieldErrors}
           />
         )}
 
@@ -1212,6 +1239,7 @@ function V6CreateWizardBody({
             videoStyle={draft.videoStyle}
             entitlementSummary={entitlementSummary}
             industry={draft.aboutSnapshot.industry}
+            about={draft.aboutSnapshot}
             title={draft.title}
             contentSpec={draft.contentSpec}
             onTitleChange={(title) => patchDraft({ title })}
@@ -1231,7 +1259,6 @@ function V6CreateWizardBody({
             }
             onEditStyle={() => handleJumpToStep("style")}
             error={fieldErrors.content}
-            errors={fieldErrors}
           />
         )}
 

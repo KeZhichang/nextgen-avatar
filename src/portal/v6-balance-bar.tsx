@@ -58,7 +58,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { coverImage, sampleVideo, useDemo, usePortal } from "./demo"
 import { downloadOrderFile } from "./files"
-import { ActionLink, SmoothHeight } from "./layout"
+import { ActionLink, DataPagination, SmoothHeight } from "./layout"
 import {
   AppMorphIcon,
   statusMorphSpring,
@@ -68,7 +68,11 @@ import {
 import { V6CreateWizardDialog } from "./v6-create"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
-import type { EntitlementSummaryMap, VideoProject } from "./v6-types"
+import {
+  getApprovedDeliveries,
+  type EntitlementSummaryMap,
+  type VideoProject,
+} from "./v6-types"
 
 function presenterBalance({ presenter, trial }: EntitlementSummaryMap) {
   return {
@@ -95,6 +99,10 @@ export function V6DashboardHome() {
     actionItems,
   } = useV6Studio()
   const [filter, setFilter] = useState("all")
+  const [videoPage, setVideoPage] = useState(1)
+  const [videoPageSize, setVideoPageSize] = useState(10)
+  const [galleryPage, setGalleryPage] = useState(1)
+  const [galleryPageSize, setGalleryPageSize] = useState(6)
   const [searchParams, setSearchParams] = useSearchParams()
   const [modalState, setModalState] = useState<{
     open: boolean
@@ -184,8 +192,23 @@ export function V6DashboardHome() {
   )
   const deliveredTotal = deliveredV6.length
 
+  const videoTotalPages = Math.max(1, Math.ceil(shownProjects.length / videoPageSize))
+  const safeVideoPage = Math.min(Math.max(1, videoPage), videoTotalPages)
+  const pagedProjects = shownProjects.slice(
+    (safeVideoPage - 1) * videoPageSize,
+    safeVideoPage * videoPageSize
+  )
+
+  const galleryTotalPages = Math.max(1, Math.ceil(deliveredV6.length / galleryPageSize))
+  const safeGalleryPage = Math.min(Math.max(1, galleryPage), galleryTotalPages)
+  const pagedDelivered = deliveredV6.slice(
+    (safeGalleryPage - 1) * galleryPageSize,
+    safeGalleryPage * galleryPageSize
+  )
+
   async function handleDownloadProject(project: VideoProject) {
-    const latest = project.deliveries[project.deliveries.length - 1]
+    const approved = getApprovedDeliveries(project.deliveries)
+    const latest = approved[approved.length - 1]
     try {
       await downloadOrderFile(
         latest?.fileId,
@@ -217,17 +240,16 @@ export function V6DashboardHome() {
         </h2>
         <p className="text-[0.8125rem] text-muted-foreground">
           {[
-            t("您的下一条专属视频从这里开始", "Your next video starts here"),
-            t(`${inProgressCount} 条进行中`, `${inProgressCount} in progress`),
+            t(`进行中 ${inProgressCount}`, `${inProgressCount} in progress`),
             ...(pendingActionCount > 0
               ? [
                   t(
-                    `${pendingActionCount} 项待您确认`,
+                    `待确认 ${pendingActionCount}`,
                     `${pendingActionCount} action required`
                   ),
                 ]
               : []),
-            t(`${deliveredTotal} 条已交付成片`, `${deliveredTotal} delivered`),
+            t(`已交付 ${deliveredTotal}`, `${deliveredTotal} delivered`),
           ].join(" · ")}
         </p>
       </div>
@@ -235,17 +257,9 @@ export function V6DashboardHome() {
       {/* 2. Start a New Video Banner (clean architectural charcoal Card — zero decorative photos/doodles, single primary CTA) */}
       <Card className="bg-brand-navy py-0 text-brand-navy-foreground shadow-xs ring-1 ring-black/10">
         <CardContent className="flex flex-col justify-between gap-4 px-6 py-5 sm:flex-row sm:items-center sm:px-7 sm:py-6">
-          <div className="flex flex-col gap-1">
-            <h3 className="text-lg font-semibold tracking-tight text-white">
-              {t("开始新视频", "Start a New Video")}
-            </h3>
-            <p className="text-sm text-white/70">
-              {t(
-                "告诉我们您的想法与规格，其余制作交给我们。",
-                "Tell us your idea and specs. We handle digital identity, editing, and delivery."
-              )}
-            </p>
-          </div>
+          <h3 className="text-lg font-semibold tracking-tight text-white">
+            {t("开始新视频", "Start a New Video")}
+          </h3>
           <div className="flex flex-wrap items-center gap-2.5">
             <Button
               size="lg"
@@ -316,7 +330,7 @@ export function V6DashboardHome() {
                   strokeWidth={1.9}
                   className="size-3.5 shrink-0"
                 />
-                {t("AI 标准口播 · 可用额度", "AI Presenter · available")}
+                {t("AI 标准口播", "AI Presenter")}
               </CardDescription>
               <CardTitle className="font-mono text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
                 {presenter.available}
@@ -324,7 +338,7 @@ export function V6DashboardHome() {
               <CardAction>
                 <Button variant="outline" size="xs" asChild>
                   <Link to={href("checkout", { plan: "presenter-4" })}>
-                    {t("补购额度", "Buy more")}
+                    {t("购买额度", "Buy credits")}
                   </Link>
                 </Button>
               </CardAction>
@@ -332,11 +346,10 @@ export function V6DashboardHome() {
             <CardFooter className="flex-wrap justify-between gap-2 text-[0.8125rem] text-muted-foreground">
               <span>
                 {t(
-                  `已预留 ${presenter.reserved} · 已交付 ${presenter.used}`,
+                  `预留 ${presenter.reserved} · 已交付 ${presenter.used}`,
                   `Reserved ${presenter.reserved} · Used ${presenter.used}`
                 )}
               </span>
-              <span>{t("固定机位自然口播", "Single-angle presenter")}</span>
             </CardFooter>
           </Card>
 
@@ -354,7 +367,7 @@ export function V6DashboardHome() {
                   strokeWidth={1.9}
                   className="size-3.5 shrink-0"
                 />
-                {t("AI 电影口播 · 可用额度", "AI Cinematic · available")}
+                {t("AI 电影口播", "AI Cinematic")}
               </CardDescription>
               <CardTitle className="font-mono text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
                 {cinematicAvail}
@@ -362,7 +375,7 @@ export function V6DashboardHome() {
               <CardAction>
                 <Button variant="outline" size="xs" asChild>
                   <Link to={href("checkout", { plan: "cinematic-4" })}>
-                    {t("补购额度", "Buy more")}
+                    {t("购买额度", "Buy credits")}
                   </Link>
                 </Button>
               </CardAction>
@@ -370,11 +383,10 @@ export function V6DashboardHome() {
             <CardFooter className="flex-wrap justify-between gap-2 text-[0.8125rem] text-muted-foreground">
               <span>
                 {t(
-                  `已预留 ${entitlementSummary.cinematic.reserved} · 已交付 ${entitlementSummary.cinematic.used}`,
+                  `预留 ${entitlementSummary.cinematic.reserved} · 已交付 ${entitlementSummary.cinematic.used}`,
                   `Reserved ${entitlementSummary.cinematic.reserved} · Used ${entitlementSummary.cinematic.used}`
                 )}
               </span>
-              <span>{t("多场景电影运镜", "Multi-scene cinematic")}</span>
             </CardFooter>
           </Card>
 
@@ -417,7 +429,13 @@ export function V6DashboardHome() {
               <Link
                 to={href("video-review", { project: openV6Action.projectId })}
               >
-                {t("前往处理", "Review")}
+                {openV6Action.actionType === "identity_selection"
+                  ? t("去选形象", "Choose avatar")
+                  : openV6Action.actionType === "script_approval"
+                    ? t("去审台词", "Review script")
+                    : openV6Action.actionType === "missing_info"
+                      ? t("补充资料", "Add details")
+                      : t("去付款", "Pay now")}
                 <ArrowRight data-icon="inline-end" aria-hidden="true" />
               </Link>
             </Button>
@@ -439,7 +457,13 @@ export function V6DashboardHome() {
               {activeProjects.length}
             </Badge>
           </div>
-          <Tabs value={filter} onValueChange={setFilter}>
+          <Tabs
+            value={filter}
+            onValueChange={(nextFilter) => {
+              setFilter(nextFilter)
+              setVideoPage(1)
+            }}
+          >
             <TabsList>
               <TabsTrigger value="all" className="text-xs">
                 {t("全部", "All")}
@@ -460,10 +484,10 @@ export function V6DashboardHome() {
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[50%] px-6">
-                    {t("项目与规格", "Video / Project")}
+                    {t("视频", "Video")}
                   </TableHead>
                   <TableHead className="w-[26%]">
-                    {t("制作状态", "Status")}
+                    {t("状态", "Status")}
                   </TableHead>
                   <TableHead className="w-[24%] px-6 text-right">
                     {t("操作", "Action")}
@@ -472,15 +496,18 @@ export function V6DashboardHome() {
               </TableHeader>
               <TableBody>
                 <AnimatePresence initial={false}>
-                  {shownProjects.length > 0 ? (
-                    shownProjects.map((proj) => {
+                  {pagedProjects.length > 0 ? (
+                    pagedProjects.map((proj) => {
                       const styleLabel = proj.isTrial
                         ? t("尝鲜体验 · AI 标准口播", "Trial · AI Presenter")
                         : proj.videoStyle === "cinematic"
-                          ? "AI Cinematic"
-                          : "AI Presenter"
+                          ? t("AI 电影口播", "AI Cinematic")
+                          : t("AI 标准口播", "AI Presenter")
+                      const approvedDeliveries = getApprovedDeliveries(
+                        proj.deliveries
+                      )
                       const latestDelivery =
-                        proj.deliveries[proj.deliveries.length - 1]
+                        approvedDeliveries[approvedDeliveries.length - 1]
                       return (
                         <motion.tr
                           key={proj.id}
@@ -558,7 +585,7 @@ export function V6DashboardHome() {
                                     openWizardModal({ draftId: proj.id })
                                   }
                                 >
-                                  {t("继续填写", "Continue")}
+                                  {t("继续编辑", "Resume")}
                                 </Button>
                               ) : (
                                 <ActionLink
@@ -575,8 +602,12 @@ export function V6DashboardHome() {
                                   })}
                                 >
                                   {proj.status === "awaiting_identity"
-                                    ? t("去选图", "Review")
-                                    : t("查看进度", "View")}
+                                    ? t("去选形象", "Choose avatar")
+                                    : proj.status === "awaiting_script"
+                                      ? t("去审台词", "Review script")
+                                      : proj.status === "action_required_info"
+                                        ? t("补充资料", "Add details")
+                                        : t("查看进度", "View")}
                                 </ActionLink>
                               )}
                             </div>
@@ -607,8 +638,8 @@ export function V6DashboardHome() {
                             </EmptyTitle>
                             <EmptyDescription>
                               {t(
-                                "切换筛选条件，或点击上方「开始新视频」创建。",
-                                "Switch the filter or start a new video above."
+                                "切换上方筛选，或新建一条视频。",
+                                "Change the filter above or create a new video."
                               )}
                             </EmptyDescription>
                           </EmptyHeader>
@@ -618,7 +649,7 @@ export function V6DashboardHome() {
                                 data-icon="inline-start"
                                 aria-hidden="true"
                               />
-                              {t("开始新视频", "New Video")}
+                              {t("新建视频", "New video")}
                             </Button>
                           </EmptyContent>
                         </Empty>
@@ -628,6 +659,18 @@ export function V6DashboardHome() {
                 </AnimatePresence>
               </TableBody>
             </Table>
+            {shownProjects.length > 0 && (
+              <DataPagination
+                page={safeVideoPage}
+                pageSize={videoPageSize}
+                total={shownProjects.length}
+                onPageChange={setVideoPage}
+                onPageSizeChange={(nextSize) => {
+                  setVideoPageSize(nextSize)
+                  setVideoPage(1)
+                }}
+              />
+            )}
           </SmoothHeight>
         </CardContent>
       </Card>
@@ -651,16 +694,10 @@ export function V6DashboardHome() {
                 {deliveredTotal}
               </Badge>
             </div>
-            <span className="text-xs text-muted-foreground">
-              {t(
-                "无水印正式成片 · 随时播放与下载",
-                "Watermark-free masters · ready anytime"
-              )}
-            </span>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {deliveredV6.map((proj) => (
+            {pagedDelivered.map((proj) => (
               <Card
                 key={`del-v6-${proj.id}`}
                 className="group gap-0 overflow-hidden py-0 shadow-xs transition-shadow hover:shadow-md"
@@ -680,7 +717,7 @@ export function V6DashboardHome() {
                     variant="outline"
                     className="pointer-events-none absolute top-2.5 left-2.5 border-white/15 bg-brand-navy/75 font-mono text-[0.625rem] font-medium text-white backdrop-blur-xs"
                   >
-                    1080P · {proj.contentSpec.aspectRatio}
+                    {proj.contentSpec.aspectRatio}
                   </Badge>
                   <span
                     aria-hidden="true"
@@ -696,8 +733,8 @@ export function V6DashboardHome() {
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {proj.videoStyle === "cinematic"
-                        ? "AI Cinematic"
-                        : "AI Presenter"}{" "}
+                        ? t("AI 电影口播", "AI Cinematic")
+                        : t("AI 标准口播", "AI Presenter")}{" "}
                       · {proj.contentSpec.durationSeconds}s
                     </span>
                   </div>
@@ -713,6 +750,20 @@ export function V6DashboardHome() {
               </Card>
             ))}
           </div>
+          {deliveredV6.length > galleryPageSize && (
+            <DataPagination
+              page={safeGalleryPage}
+              pageSize={galleryPageSize}
+              total={deliveredV6.length}
+              onPageChange={setGalleryPage}
+              pageSizeOptions={[6, 12, 24]}
+              onPageSizeChange={(nextSize) => {
+                setGalleryPageSize(nextSize)
+                setGalleryPage(1)
+              }}
+              className="rounded-xl border bg-card"
+            />
+          )}
         </section>
       )}
 
@@ -773,17 +824,11 @@ export function V6BillingBalanceSummary() {
   return (
     <Card size="sm" className="shadow-xs">
       <CardHeader className="border-b">
-        <CardTitle>{t("当前可用权益余额", "Current Video Entitlements")}</CardTitle>
-        <CardDescription className="text-[0.8125rem]">
-          {t(
-            "按视频类型独立记账；未用额度按规则顺延，预留额度仅在首次交付后扣减。",
-            "Tracked separately per video type. Credits are reserved on submission and consumed on first delivery."
-          )}
-        </CardDescription>
+        <CardTitle>{t("视频额度", "Video Credits")}</CardTitle>
         <CardAction>
           <Button size="sm" variant="outline" asChild>
             <Link to={href("checkout")}>
-              {t("购买套餐 / 补购", "Buy more")}
+              {t("购买额度", "Buy credits")}
               <ArrowRight data-icon="inline-end" aria-hidden="true" />
             </Link>
           </Button>

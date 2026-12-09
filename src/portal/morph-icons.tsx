@@ -126,6 +126,7 @@ export const v6ProjectStatusMorphIcons: Record<VideoProjectStatus, IconInput> = 
   awaiting_identity: Eye,
   awaiting_script: FileText,
   in_production: Clapperboard,
+  pending_approval: ShieldCheck,
   ready_to_download: CircleCheck,
   revision_in_progress: PenLine,
   cancelled: X,
