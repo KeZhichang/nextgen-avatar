@@ -2153,8 +2153,8 @@ export function V6ProjectDetailPanel({
                 </AlertTitle>
                 <AlertDescription className="text-xs leading-relaxed">
                   {t(
-                    "团队正在准备三视角候选图，完成后将通知您挑选。",
-                    "We'll notify you once your 3-view options are ready."
+                    "团队正在准备定妆照候选图，完成后将通知您挑选。",
+                    "We'll notify you once your look photos are ready."
                   )}
                 </AlertDescription>
               </Alert>

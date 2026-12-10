@@ -153,6 +153,9 @@ function V6CreateWizardBody({
   const [draft, setDraft] = useState<VideoProject | null>(null)
   const [initializing, setInitializing] = useState(true)
   const [initializationFailed, setInitializationFailed] = useState(false)
+  const [revokedAuthorizationVideos, setRevokedAuthorizationVideos] = useState<Set<string>>(() => new Set())
+  const [revokedAuthorizationAvatars, setRevokedAuthorizationAvatars] = useState<Set<string>>(() => new Set())
+  const [canReuseAuthorizationVideo, setCanReuseAuthorizationVideo] = useState(true)
   const [pendingPhotoUploads, setPendingPhotoUploads] = useState(0)
   const [stepIndex, setStepIndex] = useState(0)
   const [maxReachedStepIndex, setMaxReachedStepIndex] = useState(0)
@@ -192,14 +195,16 @@ function V6CreateWizardBody({
   )
   const priorAuthorizationVideo = useMemo(
     () =>
-      projects.find(
+      (canReuseAuthorizationVideo ? projects : []).find(
         (p) =>
           p.id !== draft?.id &&
           p.status !== "draft" &&
           p.status !== "cancelled" &&
+          !revokedAuthorizationVideos.has(p.rawMaterials.authorizationVideo?.fileId || "") &&
+          !revokedAuthorizationAvatars.has(p.avatarProfileId || "") &&
           Boolean(p.rawMaterials.authorizationVideo?.fileId)
       )?.rawMaterials.authorizationVideo ?? null,
-    [projects, draft?.id]
+    [projects, draft?.id, revokedAuthorizationVideos, revokedAuthorizationAvatars, canReuseAuthorizationVideo]
   )
 
   useEffect(() => {
@@ -207,6 +212,27 @@ function V6CreateWizardBody({
     initOnceRef.current = true
 
     async function boot() {
+      const revokedVideos = new Set<string>()
+      const revokedAvatars = new Set<string>()
+      let canReuseAuthorization = true
+      if (isLiveSupabase && !authUser?.isDemo) {
+        const sb = getSupabaseClient()
+        const result = sb && authUser?.id
+          ? await sb.from("authorization_video_reviews").select("video_file_id,avatar_profile_id")
+              .eq("client_id", authUser.id).eq("decision", "revoked")
+          : null
+        if (!result || result.error) {
+          canReuseAuthorization = false
+        } else {
+          for (const item of result.data ?? []) {
+            revokedVideos.add(item.video_file_id)
+            if (item.avatar_profile_id) revokedAvatars.add(item.avatar_profile_id)
+          }
+        }
+      }
+      setRevokedAuthorizationVideos(revokedVideos)
+      setRevokedAuthorizationAvatars(revokedAvatars)
+      setCanReuseAuthorizationVideo(canReuseAuthorization)
       let loaded: VideoProject | undefined
       if (initialDraftId) {
         loaded = await loadProjectDraft(initialDraftId)
@@ -271,7 +297,7 @@ function V6CreateWizardBody({
         const defaultStyle: "presenter" | "cinematic" =
           defaultEntitlement === "cinematic" ? "cinematic" : "presenter"
 
-        const initialReuseDefault = Boolean(activeAvatar) && !forceNewAvatar
+        const initialReuseDefault = Boolean(activeAvatar) && !forceNewAvatar && canReuseAuthorization && !revokedAvatars.has(activeAvatar?.id || "")
 
         const priorProjects = [...projects]
           .filter((p) => p.status !== "draft")
@@ -296,6 +322,9 @@ function V6CreateWizardBody({
           priorProjects.find(
             (p) =>
               p.status !== "cancelled" &&
+              canReuseAuthorization &&
+              !revokedVideos.has(p.rawMaterials.authorizationVideo?.fileId || "") &&
+              !revokedAvatars.has(p.avatarProfileId || "") &&
               Boolean(p.rawMaterials.authorizationVideo?.fileId)
           )?.rawMaterials.authorizationVideo ?? null
 
@@ -396,6 +425,11 @@ function V6CreateWizardBody({
         onDraftCreated?.(loaded.id)
       }
 
+      if (loaded && (revokedVideos.has(loaded.rawMaterials.authorizationVideo?.fileId || "") || revokedAvatars.has(loaded.avatarProfileId || ""))) {
+        loaded = { ...loaded, avatarProfileId: null, usesExistingAvatar: false,
+          rawMaterials: { ...loaded.rawMaterials, authorizationVideo: null } }
+        toast.warning(zh ? "原授权已撤回，请重新录制授权并创建新形象。" : "The previous authorization was revoked. Record a new authorization and create a new avatar.")
+      }
       setDraft(loaded)
       const loadedSteps = ALL_STEP_DEFS.filter(
         (s) => !(loaded.usesExistingAvatar && s.firstTimeOnly)
@@ -432,6 +466,7 @@ function V6CreateWizardBody({
     data.account.name,
     data.account.company,
     authUser,
+    isLiveSupabase,
     zh,
     createProjectDraft,
     initializationFailed,

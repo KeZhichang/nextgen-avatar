@@ -494,7 +494,9 @@ export function ClientConsoleShell() {
                                   : "line-clamp-1 text-xs font-semibold text-foreground"
                               }
                             >
-                              {zh ? item.titleZh : item.titleEn}
+                              {item.eventType === "candidates_published"
+                                ? t("数字人定妆照已就绪", "Your look photos are ready")
+                                : zh ? item.titleZh : item.titleEn}
                             </span>
                             <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
                               {timeText && (
@@ -510,9 +512,11 @@ export function ClientConsoleShell() {
                               )}
                             </div>
                           </div>
-                          {(zh ? item.bodyZh : item.bodyEn) && (
+                          {(item.eventType === "candidates_published" || (zh ? item.bodyZh : item.bodyEn)) && (
                             <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                              {zh ? item.bodyZh : item.bodyEn}
+                              {item.eventType === "candidates_published"
+                                ? t("请挑选 1 张定妆照确认，视频将基于所选照片制作。", "Choose 1 look photo to confirm; your video will be based on that photo.")
+                                : zh ? item.bodyZh : item.bodyEn}
                             </span>
                           )}
                         </div>

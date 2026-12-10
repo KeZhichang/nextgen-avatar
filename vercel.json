@@ -3,6 +3,9 @@
   "functions": {
     "api/content-planner/index.ts": {
       "maxDuration": 60
+    },
+    "api/authorization-video-check.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [

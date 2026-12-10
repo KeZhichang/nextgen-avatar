@@ -20,6 +20,12 @@ export type ReviewAction = "approved" | "revision_requested"
 export interface Database {
   public: {
     Tables: {
+      authorization_video_reviews: {
+        Row: { id: string; project_id: string; client_id: string; avatar_profile_id: string | null; video_file_id: string; decision: "reviewed" | "revoked"; reason: string; acted_by: string; acted_at: string }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       video_style_previews: {
         Row: { video_style: "presenter" | "cinematic"; video_url: string; storage_path: string | null }
         Insert: { video_style: "presenter" | "cinematic"; video_url: string; storage_path?: string | null }
@@ -574,6 +580,10 @@ export interface Database {
       }
     }
     Functions: {
+      review_authorization_video: {
+        Args: { p_project_id: string; p_video_file_id: string; p_decision: string; p_reason?: string }
+        Returns: Database["public"]["Tables"]["authorization_video_reviews"]["Row"]
+      }
       get_client_video_credit_balances: {
         Args: { p_user_id: string }
         Returns: {

@@ -703,7 +703,7 @@ export function V6AvatarPreview() {
           {pendingIdentityProject && needsIdentity && (
             <Button size="sm" asChild>
               <Link to={href("video-review", { project: pendingIdentityProject.id })}>
-                {t("前往完成 18 选 3", "Choose Identity")}
+                {t("前往挑选定妆照", "Choose your look photo")}
                 <ArrowRight data-icon="inline-end" aria-hidden="true" />
               </Link>
             </Button>

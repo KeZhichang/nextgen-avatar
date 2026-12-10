@@ -297,6 +297,7 @@ async function getBearerUser(
 async function loadSettingsAndSkill(admin: SupabaseClient | null): Promise<{
   config: PlannerAiConfig
   skill: PlannerSkillConfig
+  storageError?: boolean
 }> {
   if (!admin) {
     return {
@@ -396,7 +397,7 @@ async function loadSettingsAndSkill(admin: SupabaseClient | null): Promise<{
     )
   }
 
-  return { config, skill }
+  return { config, skill, storageError: Boolean(settingsRes.error || skillRes.error) }
 }
 
 async function loadAiConfig(admin: SupabaseClient | null): Promise<PlannerAiConfig> {
@@ -468,11 +469,26 @@ export async function handleContentPlannerRequest(
   }
 
   const action = String(body.action || "")
+  const runtimeEnv = resolveRuntimeEnv(env)
+  // Only an explicitly configured local mock may use temporary settings.
+  const localMockSettings = runtimeEnv.isLocal && runtimeEnv.dataMode === "mock"
+  if (!admin && !localMockSettings && (action === "get_config" || action === "save_config")) {
+    return sendJson(res, 503, {
+      code: "settings_storage_unavailable",
+      message: "AI settings storage is unavailable. Check the server database configuration.",
+    })
+  }
   const user = await getBearerUser(req, admin)
   const keyAvailability = getProviderKeyAvailability(env)
 
   if (action === "get_config") {
-    const { config, skill } = await loadSettingsAndSkill(admin)
+    const { config, skill, storageError } = await loadSettingsAndSkill(admin)
+    if (storageError) {
+      return sendJson(res, 503, {
+        code: "settings_read_failed",
+        message: "Could not load AI settings. Check database connectivity and the planner settings migration.",
+      })
+    }
     const canManageAdmin = !admin || Boolean(user?.isAdmin)
     let recentUsage: unknown[] = []
     if (admin && user?.isAdmin) {
@@ -488,6 +504,7 @@ export async function handleContentPlannerRequest(
       keyAvailability,
       activeProviderConfigured: keyAvailability[config.provider],
       recentUsage,
+      ...(!admin ? { storageMode: "memory" } : {}),
       ...(canManageAdmin
         ? {
             skill,
@@ -536,6 +553,12 @@ export async function handleContentPlannerRequest(
     }
 
     const currentBundle = await loadSettingsAndSkill(admin)
+    if (currentBundle.storageError) {
+      return sendJson(res, 503, {
+        code: "settings_read_failed",
+        message: "Could not load AI settings. Check database connectivity and the planner settings migration.",
+      })
+    }
     const nextSkill: PlannerSkillConfig =
       body.skill && typeof body.skill === "object"
         ? sanitizeSkillConfig(
@@ -547,11 +570,6 @@ export async function handleContentPlannerRequest(
             currentBundle.skill
           )
         : currentBundle.skill
-
-    inMemoryConfig = { ...nextConfig, pacing: { ...nextConfig.pacing } }
-    inMemorySkill = { ...nextSkill, files: [...nextSkill.files] }
-
-    let skillStorageWarning: string | undefined
 
     if (admin) {
       const baseSettingsPayload = {
@@ -578,16 +596,12 @@ export async function handleContentPlannerRequest(
       })
 
       if (fullSettingsRes.error) {
-        const legacyRes = await admin
-          .from("planner_ai_settings")
-          .upsert(baseSettingsPayload)
-        if (legacyRes.error) {
-          return sendJson(res, 500, {
-            code: "db_save_failed",
-            message: legacyRes.error.message,
-          })
-        }
-        skillStorageWarning = fullSettingsRes.error.message
+        // Saving only the legacy columns would silently discard pacing and
+        // Skill switches. Require the full write to succeed instead.
+        return sendJson(res, 500, {
+          code: "settings_save_failed",
+          message: "AI settings could not be saved. Check database connectivity and the planner settings migration.",
+        })
       }
 
       if (body.skill && typeof body.skill === "object") {
@@ -601,9 +615,15 @@ export async function handleContentPlannerRequest(
           updated_at: nextSkill.updatedAt,
         })
         if (skillRes.error) {
-          skillStorageWarning = skillRes.error.message
+          return sendJson(res, 500, {
+            code: "skill_save_failed",
+            message: "AI model settings were saved, but the Skill could not be saved. Check the planner settings migration and retry.",
+          })
         }
       }
+    } else {
+      inMemoryConfig = { ...nextConfig, pacing: { ...nextConfig.pacing } }
+      inMemorySkill = { ...nextSkill, files: [...nextSkill.files] }
     }
 
     return sendJson(res, 200, {
@@ -611,7 +631,7 @@ export async function handleContentPlannerRequest(
       skill: nextSkill,
       keyAvailability,
       activeProviderConfigured: keyAvailability[nextConfig.provider],
-      ...(skillStorageWarning ? { skillStorageWarning } : {}),
+      ...(!admin ? { storageMode: "memory" } : {}),
     })
   }
 

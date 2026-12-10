@@ -157,18 +157,18 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
     },
     candidates_published: {
       subject: zh
-        ? `[NextGen Avatar] 三类数字人候选图已就绪，请挑选确认：${input.projectTitle}`
-        : `[NextGen Avatar] Your digital identity options are ready to pick: ${input.projectTitle}`,
+        ? `[NextGen Avatar] 数字人定妆照已就绪，请挑选确认：${input.projectTitle}`
+        : `[NextGen Avatar] Your look photos are ready to pick: ${input.projectTitle}`,
       badge: zh ? "待确认形象" : "CHOOSE IDENTITY",
       preheader: zh
-        ? `我们已为「${input.projectTitle}」生成正脸、侧脸与半身三类候选图，请挑选确认后进入正式制作。`
-        : `Your 3-view digital avatar options for "${input.projectTitle}" are ready for selection.`,
+        ? `我们已为「${input.projectTitle}」准备好定妆照候选图，请挑选确认后进入正式制作。`
+        : `Your look photos for "${input.projectTitle}" are ready for selection.`,
       heading: zh
-        ? "请确认您的数字人形象（18 选 3）"
-        : "Your digital identity candidates are ready",
+        ? "请确认您的数字人定妆照"
+        : "Your look photos are ready",
       lead: zh
-        ? "团队已为您生成正脸特写、侧脸与半身三类各 6 张候选图。请分别挑选 1 张最满意的形象并确认，确认后我们将锁定该形象并在 48 小时内完成视频交付。"
-        : "We prepared 6 options for each of your 3 views (Front, Side, and Half-body). Pick your favorite in each view and confirm to lock your avatar and start final production.",
+        ? "团队已为您准备好 6 张定妆照，请挑选 1 张确认。视频将完全基于您选择的照片制作。"
+        : "We prepared 6 look photos. Choose 1 to confirm; your video will be based on the selected photo.",
       cta: zh ? "立即挑选数字人形象" : "Choose your digital identity",
     },
     script_ready: {

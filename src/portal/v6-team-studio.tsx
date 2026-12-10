@@ -2281,7 +2281,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
               </Card>
             </TabsContent>
 
-            {/* Tab 2: 18-Candidate Manager */}
+            {/* Tab 2: Look Photo Candidates */}
             <TabsContent value="candidates" className="mt-4">
               <StudioCandidateManager
                 project={project}

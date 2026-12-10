@@ -4,6 +4,7 @@ import type { Plugin } from "vite"
 import { handleCatalogPricingRequest } from "../api/catalog/pricing.ts"
 import { handleContentPlannerRequest } from "../api/content-planner/index.ts"
 import { handleDraftStorageRequest } from "../api/storage/draft.ts"
+import { handleAuthorizationVideoCheck } from "../api/authorization-video-check.ts"
 
 export function publicApisPlugin(
   env: Record<string, string | undefined>
@@ -40,17 +41,27 @@ export function publicApisPlugin(
     })
   }
 
+  const mountAuthorizationVideoCheck = (req: IncomingMessage, res: ServerResponse) => {
+    void handleAuthorizationVideoCheck(req, res, mergedEnv).catch(() => {
+      res.statusCode = 500
+      res.setHeader("Content-Type", "application/json; charset=utf-8")
+      res.end(JSON.stringify({ passed: false, code: "speech_unavailable" }))
+    })
+  }
+
   return {
     name: "nextgen-public-apis",
     configureServer(server) {
       server.middlewares.use("/api/catalog/pricing", mountPricing)
       server.middlewares.use("/api/storage/draft", mountDraft)
       server.middlewares.use("/api/content-planner", mountPlanner)
+      server.middlewares.use("/api/authorization-video-check", mountAuthorizationVideoCheck)
     },
     configurePreviewServer(server) {
       server.middlewares.use("/api/catalog/pricing", mountPricing)
       server.middlewares.use("/api/storage/draft", mountDraft)
       server.middlewares.use("/api/content-planner", mountPlanner)
+      server.middlewares.use("/api/authorization-video-check", mountAuthorizationVideoCheck)
     },
   }
 }

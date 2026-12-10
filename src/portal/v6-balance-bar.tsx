@@ -421,10 +421,14 @@ export function V6DashboardHome() {
           </ItemMedia>
           <ItemContent>
             <ItemTitle>
-              <span>{zh ? openV6Action.titleZh : openV6Action.titleEn}</span>
+              <span>{openV6Action.actionType === "identity_selection"
+                ? t("挑选并确认定妆照", "Choose and confirm your look photo")
+                : zh ? openV6Action.titleZh : openV6Action.titleEn}</span>
             </ItemTitle>
             <ItemDescription className="text-[0.8125rem]">
-              {zh ? openV6Action.instructionsZh : openV6Action.instructionsEn}
+              {openV6Action.actionType === "identity_selection"
+                ? t("团队已准备好 6 张定妆照，请挑选 1 张确认，视频将基于所选照片制作。", "The team has prepared 6 look photos. Choose 1 to confirm; your video will be based on that photo.")
+                : zh ? openV6Action.instructionsZh : openV6Action.instructionsEn}
             </ItemDescription>
           </ItemContent>
           <ItemActions>

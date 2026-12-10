@@ -93,6 +93,7 @@ import { DataPagination, FadeTransition, OrderIdLabel } from "./layout"
 import { summarizeEntitlementBuckets } from "./v6-entitlements"
 import { V6ProjectStatusBadge } from "./v6-project-detail"
 import { useV6Studio } from "./v6-store"
+import { V6AuthorizationReview } from "./v6-authorization-review"
 import {
   LEDGER_EVENT_LABELS,
   VIDEO_CREDIT_TYPES,
@@ -486,13 +487,14 @@ function ClientCreditAdjustment({
 export function V6AdminClientsDirectory() {
   const { t, href, zh } = usePortal()
   const { data, isLiveSupabase, authUser } = useDemo()
-  const { can } = useTeamAuth()
+  const { can, member } = useTeamAuth()
   const {
     buckets,
     ledger,
     avatars,
     brandProfiles,
     projects,
+    consents,
   } = useV6Studio()
   const usingLiveData = isLiveSupabase && !authUser?.isDemo
   const prefersReducedMotion = useReducedMotion()
@@ -879,6 +881,10 @@ export function V6AdminClientsDirectory() {
                     <Layers aria-hidden="true" />
                     {t("额度管理", "Credits")}
                   </TabsTrigger>
+                  <TabsTrigger value="authorization">
+                    <UserCheck className="size-3.5" aria-hidden="true" />
+                    {t("授权资料", "Authorization")}
+                  </TabsTrigger>
                 </TabsList>
 
                 {/* Tab 1: V6 Projects & Billing */}
@@ -1191,6 +1197,12 @@ export function V6AdminClientsDirectory() {
                       </p>
                     )}
                   </section>
+                </TabsContent>
+
+                <TabsContent value="authorization">
+                  <V6AuthorizationReview key={activeClient.id} clientId={activeClient.id}
+                    projects={activeClientData.clientProjects} consents={consents.filter((c) => c.userId === activeClient.id)}
+                    live={usingLiveData} canReview={member?.active === true && member.roleId === "admin" && can("orders:view_all") && (!usingLiveData || member.userId === authUser?.id)} />
                 </TabsContent>
 
                 {/* Tab 3: Credits & adjustment history */}

@@ -348,6 +348,17 @@ function formatSavedTime(iso: string | null | undefined, zh: boolean): string {
   return zh ? `${mm}月${dd}日 ${hh}:${mi}` : `${mm}/${dd} ${hh}:${mi}`
 }
 
+function settingsLoadErrorMessage(code: string | undefined, zh: boolean): string {
+  if (code === "settings_storage_unavailable") {
+    return zh
+      ? "服务端未读取到当前环境的 Supabase service-role 密钥，请检查配置并重启服务。页面显示的可能是本地缓存。"
+      : "The server could not read a Supabase service-role key for this environment. Check the configuration and restart the server. Displayed values may be cached."
+  }
+  return zh
+    ? "无法读取服务端配置，请检查数据库连接和迁移状态。页面显示的可能是本地缓存。"
+    : "Could not load server settings. Check database connectivity and migrations; displayed values may be cached."
+}
+
 export function AdminAiSettingsView() {
   const { t, zh } = usePortal()
   const { isLiveSupabase } = useDemo()
@@ -383,8 +394,9 @@ export function AdminAiSettingsView() {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [saveWarning, setSaveWarning] = useState<string | null>(null)
+  const [storageMode, setStorageMode] = useState<"memory" | null>(null)
   const [refreshConfirmOpen, setRefreshConfirmOpen] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{
@@ -414,8 +426,8 @@ export function AdminAiSettingsView() {
 
   async function performFetchConfig() {
     setLoading(true)
+    setLoadError(null)
     setSaveError(null)
-    setSaveWarning(null)
     try {
       const token = isLiveSupabase ? await getAccessToken() : null
       const res = await fetch("/api/content-planner", {
@@ -427,8 +439,9 @@ export function AdminAiSettingsView() {
         body: JSON.stringify({ action: "get_config" }),
       })
       if (!res.ok) {
-        const errMsg = t("刷新配置失败，请检查网络连接。", "Failed to refresh settings.")
-        setSaveError(errMsg)
+        const data = (await res.json().catch(() => ({}))) as { code?: string }
+        const errMsg = settingsLoadErrorMessage(data.code, zh)
+        setLoadError(errMsg)
         toast.error(errMsg)
         return
       }
@@ -438,7 +451,9 @@ export function AdminAiSettingsView() {
         defaultSkillPrompt?: string
         keyAvailability?: Record<PlannerAiProviderId, boolean>
         recentUsage?: UsageLogRow[]
+        storageMode?: "memory"
       }
+      setStorageMode(payload.storageMode === "memory" ? "memory" : null)
       const nextConfig: PlannerAiSettingsState = payload.config
         ? {
             ...DEFAULT_STATE,
@@ -470,7 +485,7 @@ export function AdminAiSettingsView() {
       toast.success(t("已同步最新配置", "Synced latest settings"))
     } catch {
       const errMsg = t("网络异常，无法读取服务端配置。", "Network error fetching settings.")
-      setSaveError(errMsg)
+      setLoadError(errMsg)
       toast.error(errMsg)
     } finally {
       setLoading(false)
@@ -490,15 +505,23 @@ export function AdminAiSettingsView() {
           },
           body: JSON.stringify({ action: "get_config" }),
         })
-        if (!res.ok || cancelled) return
+        if (cancelled) return
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { code?: string }
+          if (!cancelled) setLoadError(settingsLoadErrorMessage(data.code, zh))
+          return
+        }
         const payload = (await res.json()) as {
           config?: PlannerAiSettingsState
           skill?: PlannerSkillConfig
           defaultSkillPrompt?: string
           keyAvailability?: Record<PlannerAiProviderId, boolean>
           recentUsage?: UsageLogRow[]
+          storageMode?: "memory"
         }
         if (cancelled) return
+        setLoadError(null)
+        setStorageMode(payload.storageMode === "memory" ? "memory" : null)
         if (typeof payload.defaultSkillPrompt === "string") {
           setDefaultSkillPrompt(payload.defaultSkillPrompt)
         }
@@ -541,13 +564,15 @@ export function AdminAiSettingsView() {
           )
         }
       } catch {
-        // Keep local fallback state
+        if (!cancelled) {
+          setLoadError(zh ? "无法读取服务端配置，页面显示的可能是本地缓存。" : "Could not load server settings; displayed values may be cached.")
+        }
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [isLiveSupabase])
+  }, [isLiveSupabase, zh])
 
   function handleProviderChange(nextProvider: PlannerAiProviderId) {
     const preset = PROVIDER_PRESETS[nextProvider]
@@ -662,7 +687,6 @@ export function AdminAiSettingsView() {
   async function handleSave(e: FormEvent) {
     e.preventDefault()
     setSaveError(null)
-    setSaveWarning(null)
     setJustSaved(false)
 
     if (isReadOnly) {
@@ -784,8 +808,6 @@ export function AdminAiSettingsView() {
 
     setSaving(true)
     try {
-      localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(nextConfigPayload))
-      localStorage.setItem(LOCAL_SKILL_KEY, JSON.stringify(skill))
       const token = isLiveSupabase ? await getAccessToken() : null
       const res = await fetch("/api/content-planner", {
         method: "POST",
@@ -803,7 +825,8 @@ export function AdminAiSettingsView() {
         config?: PlannerAiSettingsState
         skill?: PlannerSkillConfig
         keyAvailability?: Record<PlannerAiProviderId, boolean>
-        skillStorageWarning?: string
+        storageMode?: "memory"
+        code?: string
         message?: string
       }
       if (!res.ok) {
@@ -813,7 +836,13 @@ export function AdminAiSettingsView() {
                 "权限不足：仅管理员账号可以保存 AI 与 Skill 配置。",
                 "Permission denied: only administrators can save settings."
               )
-            : data.message || t("保存失败，请检查配置后重试", "Failed to save settings")
+            : data.code === "skill_save_failed"
+              ? t("模型参数已保存，但 Skill 保存失败。请检查数据库连接和迁移状态后重试。", "Model settings were saved, but the Skill failed to save. Check database connectivity and migrations, then retry.")
+              : data.code === "settings_storage_unavailable"
+                ? t("服务端未读取到当前环境的 Supabase service-role 密钥，请检查配置并重启服务。", "The server could not read a Supabase service-role key for this environment. Check the configuration and restart the server.")
+              : data.code === "settings_save_failed" || data.code === "settings_read_failed"
+                ? t("配置未完整保存，请检查数据库连接和迁移状态后重试。", "Settings were not fully saved. Check database connectivity and migrations, then retry.")
+                : data.message || t("保存失败，请检查配置后重试", "Failed to save settings")
         setSaveError(msg)
         toast.error(msg)
         return
@@ -834,20 +863,25 @@ export function AdminAiSettingsView() {
           }
         : skill
 
+      localStorage.setItem(LOCAL_CONFIG_KEY, JSON.stringify(savedConfig))
+      localStorage.setItem(LOCAL_SKILL_KEY, JSON.stringify(savedSkill))
+
       setConfig(savedConfig)
       setPacingInputs(toPacingInputs(savedConfig.pacing))
       setSkill(savedSkill)
       setSavedSnapshot(serializeSettingsSnapshot(savedConfig, savedSkill))
+      setLoadError(null)
       setJustSaved(true)
       if (data.keyAvailability) setKeyAvailability(data.keyAvailability)
-      toast.success(t("AI 模型与 Skill 配置已保存", "AI & Skill settings saved"))
-      if (data.skillStorageWarning) {
+      setStorageMode(data.storageMode === "memory" ? "memory" : null)
+      if (data.storageMode === "memory") {
         const warnMsg = t(
-          "模型路由已保存，但数据库尚未执行 Skill 迁移脚本，当前约束仅在服务内存中生效。",
-          "Model settings saved, but the Skill DB migration is not yet applied."
+          "当前为本地内存模式，配置不会保存到数据库，服务重启后会重置。",
+          "Local memory mode: settings are not saved to the database and reset when the server restarts."
         )
-        setSaveWarning(warnMsg)
         toast.warning(warnMsg)
+      } else {
+        toast.success(t("AI 模型与 Skill 配置已保存", "AI & Skill settings saved"))
       }
     } catch {
       const msg = t("保存失败，请检查网络连接", "Save failed. Check connection.")
@@ -1632,6 +1666,14 @@ export function AdminAiSettingsView() {
               </Alert>
             )}
 
+            {loadError && (
+              <Alert variant="destructive">
+                <AlertCircle aria-hidden="true" />
+                <AlertTitle>{t("未能读取配置", "Could not load settings")}</AlertTitle>
+                <AlertDescription>{loadError}</AlertDescription>
+              </Alert>
+            )}
+
             {saveError && (
               <Alert variant="destructive">
                 <AlertCircle aria-hidden="true" />
@@ -1640,11 +1682,11 @@ export function AdminAiSettingsView() {
               </Alert>
             )}
 
-            {saveWarning && (
+            {storageMode === "memory" && (
               <Alert>
                 <AlertCircle aria-hidden="true" />
-                <AlertTitle>{t("保存提醒", "Storage notice")}</AlertTitle>
-                <AlertDescription>{saveWarning}</AlertDescription>
+                <AlertTitle>{t("本地演示模式", "Local demo mode")}</AlertTitle>
+                <AlertDescription>{t("配置不会保存到数据库，服务重启后会重置。", "Settings are not saved to the database and reset when the server restarts.")}</AlertDescription>
               </Alert>
             )}
           </CardContent>

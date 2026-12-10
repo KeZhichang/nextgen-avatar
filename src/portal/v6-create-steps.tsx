@@ -208,6 +208,7 @@ export const VOICE_MAX_BYTES = 20 * 1024 * 1024
 export const VOICE_MAX_SECONDS = 15
 const AUTH_VIDEO_MAX_BYTES = 100 * 1024 * 1024
 const AUTH_VIDEO_MAX_SECONDS = 45
+const AUTH_VIDEO_MIN_SECONDS = 10
 
 export type WizardConsentState = {
   depictedMode: "self" | "someone_else"
@@ -269,16 +270,89 @@ function probeVideoDuration(file: Blob): Promise<number | null> {
     const url = URL.createObjectURL(file)
     const video = document.createElement("video")
     video.preload = "metadata"
+    const finish = (duration: number | null) => {
+      window.clearTimeout(timeout)
+      video.onloadedmetadata = null
+      video.onerror = null
+      URL.revokeObjectURL(url)
+      resolve(duration)
+    }
+    const timeout = window.setTimeout(() => finish(null), 10000)
     video.onloadedmetadata = () => {
       const dur = Number.isFinite(video.duration) ? video.duration : null
-      URL.revokeObjectURL(url)
-      resolve(dur)
+      finish(dur)
     }
     video.onerror = () => {
-      URL.revokeObjectURL(url)
-      resolve(null)
+      finish(null)
     }
     video.src = url
+  })
+}
+
+// Use mono PCM WAV. Downsample in the browser so the original video
+// stays out of the transcription request and the request stays below server limits.
+async function authorizationAudioAsWav(blob: Blob): Promise<Blob> {
+  const AudioCtx = window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AudioCtx) throw new Error("audio_decode_unsupported")
+  const context = new AudioCtx()
+  try {
+    const buffer = await context.decodeAudioData(await blob.arrayBuffer())
+    if (!Number.isFinite(buffer.duration) || buffer.duration < AUTH_VIDEO_MIN_SECONDS || buffer.duration > AUTH_VIDEO_MAX_SECONDS) {
+      throw new Error("audio_duration_invalid")
+    }
+    const sampleRate = 16000
+    const count = Math.ceil(buffer.duration * sampleRate)
+    const output = new ArrayBuffer(44 + count * 2)
+    const view = new DataView(output)
+    const writeString = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i))
+    }
+    writeString(0, "RIFF")
+    view.setUint32(4, 36 + count * 2, true)
+    writeString(8, "WAVE")
+    writeString(12, "fmt ")
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, sampleRate, true)
+    view.setUint32(28, sampleRate * 2, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    writeString(36, "data")
+    view.setUint32(40, count * 2, true)
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i))
+    if (!channels.length) throw new Error("audio_missing")
+    let peak = 0
+    for (let i = 0; i < count; i++) {
+      const source = i * buffer.sampleRate / sampleRate
+      const left = Math.min(buffer.length - 1, Math.floor(source))
+      const right = Math.min(buffer.length - 1, left + 1)
+      const fraction = source - left
+      let sample = 0
+      for (const channel of channels) sample += channel[left] * (1 - fraction) + channel[right] * fraction
+      sample = Math.max(-1, Math.min(1, sample / channels.length))
+      peak = Math.max(peak, Math.abs(sample))
+      view.setInt16(44 + i * 2, sample < 0 ? sample * 32768 : sample * 32767, true)
+    }
+    if (peak < 0.003) throw new Error("audio_missing")
+    return new Blob([output], { type: "audio/wav" })
+  } finally {
+    await context.close().catch(() => undefined)
+  }
+}
+
+function blobAsBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error("audio_read_failed"))
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : ""
+      const comma = result.indexOf(",")
+      if (comma < 0) reject(new Error("audio_read_failed"))
+      else resolve(result.slice(comma + 1))
+    }
+    reader.readAsDataURL(blob)
   })
 }
 
@@ -433,6 +507,9 @@ export function AuthorizationVideoSection({
   const [elapsedSec, setElapsedSec] = useState(0)
   const [cameraError, setCameraError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [videoCheckError, setVideoCheckError] = useState<string | null>(null)
+  const [videoCheckStage, setVideoCheckStage] = useState<"checking" | "uploading" | null>(null)
+  const [videoUploadKey, setVideoUploadKey] = useState(0)
   const [localVideo, setLocalVideo] = useState<{
     fileId: string
     url: string
@@ -515,11 +592,43 @@ export function AuthorizationVideoSection({
     durationSec?: number
   ) {
     setUploading(true)
+    setVideoCheckError(null)
+    setVideoCheckStage("checking")
     onUploadActivity?.(1)
     try {
       const probed =
         durationSec ?? (await probeVideoDuration(blob).catch(() => null))
-      const resolvedDur = probed ? Math.max(1, Math.round(probed)) : undefined
+      if (probed === null || !Number.isFinite(probed) || probed <= 0) {
+        throw new Error("video_duration_unavailable")
+      }
+      if (probed < AUTH_VIDEO_MIN_SECONDS) throw new Error("video_too_short")
+      if (probed > AUTH_VIDEO_MAX_SECONDS) throw new Error("video_too_long")
+      const resolvedDur = Math.round(probed)
+      const wav = await authorizationAudioAsWav(blob).catch(() => { throw new Error("audio_decode_failed") })
+      const audioBase64 = await blobAsBase64(wav)
+      const session = await getSupabaseClient()?.auth.getSession()
+      const token = session?.data.session?.access_token
+      let response: Response
+      try {
+        response = await fetch("/api/authorization-video-check", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            audioBase64,
+            context: clientName?.trim() ? "third_party" : "self",
+          }),
+        })
+      } catch {
+        throw new Error("speech_service_unavailable")
+      }
+      const result = await response.json().catch(() => null) as { passed?: boolean; code?: string } | null
+      if (!response.ok || result?.passed !== true) {
+        throw new Error(result?.code === "authentication_required" ? "authentication_required" : result?.code === "speech_mismatch" ? "speech_not_matched" : "speech_service_unavailable")
+      }
+      setVideoCheckStage("uploading")
       const file = new File([blob], fileName, {
         type: blob.type || "video/webm",
       })
@@ -559,7 +668,28 @@ export function AuthorizationVideoSection({
       setLocalVideo({ fileId: savedRef.fileId, url: objectUrl })
       onChange(savedRef)
       toast.success(t("授权视频已保存", "Authorization video saved"))
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "video_check_failed"
+      const message = code === "video_too_short"
+        ? t(`授权视频至少需要 ${AUTH_VIDEO_MIN_SECONDS} 秒，请完整朗读后重试。`, `The authorization video must be at least ${AUTH_VIDEO_MIN_SECONDS} seconds. Please read the full statement and retry.`)
+        : code === "video_too_long"
+          ? t(`授权视频不能超过 ${AUTH_VIDEO_MAX_SECONDS} 秒，请重新录制或上传。`, `The authorization video must be no longer than ${AUTH_VIDEO_MAX_SECONDS} seconds. Please record or upload another video.`)
+          : code === "video_duration_unavailable"
+            ? t("无法读取视频时长，请尝试其他视频格式或重新录制。", "Could not read the video duration. Please try another format or record again.")
+            : code === "audio_decode_failed"
+              ? t("无法读取或处理视频声音，请检查麦克风并尝试其他视频格式或浏览器。", "Could not process the video's audio. Check your microphone and try another video format or browser.")
+              : code === "speech_not_matched"
+                ? t("未能识别完整授权声明，请在安静环境中清晰朗读并重试。", "The authorization statement could not be recognized. Please read it clearly in a quiet place and retry.")
+                : code === "authentication_required"
+                  ? t("当前授权链接暂不支持自动语音检查，请联系制作团队处理。", "Automatic speech checks are not yet available for this authorization link. Please contact the production team.")
+                : t("暂时无法完成语音检查，请稍后重试或联系支持。", "The speech check is temporarily unavailable. Please retry later or contact support.")
+      setVideoCheckError(message)
+      toast.error(message)
     } finally {
+      setVideoCheckStage(null)
+      // The shared FileUpload retains accepted files internally; reset it so
+      // a failed check can be retried, including with the same file.
+      setVideoUploadKey((key) => key + 1)
       onUploadActivity?.(-1)
       setUploading(false)
     }
@@ -657,7 +787,7 @@ export function AuthorizationVideoSection({
       setElapsedSec(0)
       timerRef.current = window.setInterval(() => {
         const secs = (Date.now() - startedAt) / 1000
-        if (secs >= AUTH_VIDEO_MAX_SECONDS) {
+        if (secs >= AUTH_VIDEO_MAX_SECONDS - 0.5) {
           setElapsedSec(AUTH_VIDEO_MAX_SECONDS)
           stopRecording(false)
         } else {
@@ -719,8 +849,8 @@ export function AuthorizationVideoSection({
             </CardTitle>
             <CardDescription className="text-xs">
               {t(
-                "仅需完成一次。请对着镜头用英文清晰朗读下方法律授权声明。",
-                "Recorded once per account. Read the statement below clearly on camera."
+                "仅需完成一次。请对着镜头用英文清晰朗读下方声明；提交前会使用语音识别服务检查录音内容。",
+                "Recorded once per account. Read the statement below clearly on camera. A speech recognition service checks the audio before submission."
               )}
             </CardDescription>
           </div>
@@ -770,6 +900,19 @@ export function AuthorizationVideoSection({
             <AlertCircle aria-hidden="true" />
             <AlertDescription className="text-xs">{cameraError}</AlertDescription>
           </Alert>
+        )}
+
+        {videoCheckError && (
+          <Alert variant="destructive" role="alert">
+            <AlertCircle aria-hidden="true" />
+            <AlertDescription className="text-xs">{videoCheckError}</AlertDescription>
+          </Alert>
+        )}
+        {videoCheckStage && (
+          <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Spinner className="size-3.5" />
+            {videoCheckStage === "checking" ? t("正在检查视频时长和授权语音…", "Checking video length and authorization speech…") : t("检查通过，正在保存视频…", "Check complete. Saving video…")}
+          </div>
         )}
 
         <Tabs
@@ -916,6 +1059,7 @@ export function AuthorizationVideoSection({
 
           <TabsContent value="upload" className="pt-3">
             <FileUpload
+              key={videoUploadKey}
               accept="video/mp4,video/webm,video/quicktime,video/*"
               maxSize={AUTH_VIDEO_MAX_BYTES}
               maxFiles={1}
@@ -935,7 +1079,7 @@ export function AuthorizationVideoSection({
                     )}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {t("文件大小不超过 100 MB。", "Up to 100 MB.")}
+                    {t(`视频时长 ${AUTH_VIDEO_MIN_SECONDS}–${AUTH_VIDEO_MAX_SECONDS} 秒，文件不超过 100 MB。`, `${AUTH_VIDEO_MIN_SECONDS}–${AUTH_VIDEO_MAX_SECONDS} seconds, up to 100 MB.`)}
                   </span>
                 </div>
                 <FileUploadTrigger asChild>
@@ -2642,6 +2786,12 @@ export function StepAppearance({
   const { t, zh } = usePortal()
   const { authUser } = useDemo()
   const brief = normalizeCreativeBrief(contentSpec.creativeBrief)
+  const [wardrobePreview, setWardrobePreview] = useState<{
+    title: string
+    position: string
+    vertical: string
+  } | null>(null)
+  const wardrobePreviewTrigger = useRef<HTMLButtonElement | null>(null)
 
   function updateBrief(
     patch:
@@ -2745,23 +2895,98 @@ export function StepAppearance({
                   {CREATIVE_BRIEF_WARDROBE_OPTIONS.map((opt) => {
                     const id = `v6-brief-wardrobe-${opt.value}`
                     const selected = brief.wardrobe === opt.value
+                    const examplePosition = {
+                      business_formal: "13.2%",
+                      business_casual: "56%",
+                      relaxed_approachable: "98.7%",
+                      my_own_reference: undefined,
+                    }[opt.value]
                     return (
-                      <label
+                      <div
                         key={opt.value}
-                        htmlFor={id}
                         className={cn(
-                          "flex cursor-pointer items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors hover:text-foreground",
+                          "flex items-center gap-2.5 rounded-md py-0.5 text-sm transition-colors",
                           selected
                             ? "font-medium text-foreground"
                             : "text-foreground/80"
                         )}
                       >
-                        <RadioGroupItem id={id} value={opt.value} />
-                        <span>{zh ? opt.zh : opt.en}</span>
-                      </label>
+                        <label htmlFor={id} className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 hover:text-foreground">
+                          <RadioGroupItem id={id} value={opt.value} />
+                          <span>{zh ? opt.zh : opt.en}</span>
+                        </label>
+                        {examplePosition && (
+                          <div className="flex shrink-0 gap-1.5">
+                            {[
+                              { vertical: "11.5%", gender: t("男士", "Men") },
+                              { vertical: "100%", gender: t("女士", "Women") },
+                            ].map(({ vertical, gender }) => {
+                              const title = `${zh ? opt.zh : opt.en} · ${gender}`
+                              return (
+                                <Button
+                                  key={vertical}
+                                  type="button"
+                                  variant="ghost"
+                                  className="group relative size-14 overflow-hidden rounded-md border p-0 focus-visible:ring-2 focus-visible:ring-ring"
+                                  aria-label={t(`预览${title}服装示例`, `Preview ${title} outfit`)}
+                                  onClick={(event) => {
+                                    wardrobePreviewTrigger.current = event.currentTarget
+                                    setWardrobePreview({ title, position: examplePosition, vertical })
+                                  }}
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="size-full bg-muted bg-no-repeat"
+                                    style={{
+                                      backgroundImage: "url('/portal-media/guides/wardrobe-examples.png')",
+                                      backgroundSize: "335% auto",
+                                      backgroundPosition: `${examplePosition} ${vertical}`,
+                                    }}
+                                  />
+                                  <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true">
+                                    <Eye className="size-4" />
+                                  </span>
+                                </Button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
                     )
                   })}
                 </RadioGroup>
+                <Dialog open={Boolean(wardrobePreview)} onOpenChange={(open) => { if (!open) setWardrobePreview(null) }}>
+                  <DialogContent className="sm:max-w-lg" onCloseAutoFocus={(event) => {
+                    event.preventDefault()
+                    wardrobePreviewTrigger.current?.focus()
+                  }}>
+                    {wardrobePreview && (
+                      <>
+                        <DialogHeader>
+                          <DialogTitle>{wardrobePreview.title}</DialogTitle>
+                          <DialogDescription className="text-xs">
+                            {t("服装风格示例，仅供参考。", "Outfit style example for reference only.")}
+                          </DialogDescription>
+                        </DialogHeader>
+                        <div
+                          role="img"
+                          aria-label={wardrobePreview.title}
+                          className="mx-auto aspect-square w-full max-w-[min(100%,60dvh)] rounded-xl border bg-muted bg-no-repeat"
+                          style={{
+                            backgroundImage: "url('/portal-media/guides/wardrobe-examples.png')",
+                            backgroundSize: "335% auto",
+                            backgroundPosition: `${wardrobePreview.position} ${wardrobePreview.vertical}`,
+                          }}
+                        />
+                        <DialogFooter>
+                          <Button type="button" variant="outline" onClick={() => setWardrobePreview(null)}>
+                            {t("关闭", "Close")}
+                          </Button>
+                        </DialogFooter>
+                      </>
+                    )}
+                  </DialogContent>
+                </Dialog>
               </Field>
 
               <Field>
@@ -3032,6 +3257,48 @@ export function V6AvatarAppearanceFields({
 
   return (
     <>
+      <Card size="sm">
+        <CardContent className="space-y-3">
+          <div>
+            <p className="text-sm font-medium">
+              {t("照片可以这样拍", "Photo examples")}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("职业照或手机自拍均可，无需专门拍摄职业照。", "Professional photos or phone selfies both work; a professional shoot is not required.")}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/20 p-2.5">
+              <img
+                src="/marketing/assets/media/45a6a4e9-5773-4eae-a474-b2e87a6f9636.png"
+                alt={t("职业照示例", "Example professional photo")}
+                className="h-20 w-16 shrink-0 rounded-md object-cover object-top"
+                loading="lazy"
+              />
+              <div>
+                <p className="text-sm font-medium">{t("职业照", "Professional photo")}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {t("清晰、自然、光线均匀。", "Clear, natural, and evenly lit.")}
+                </p>
+              </div>
+            </div>
+            <div className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/20 p-2.5">
+              <img
+                src="/examples/selfie-guide-generated.png"
+                alt={t("手持手机自拍示例", "Example of taking a handheld phone selfie")}
+                className="h-20 w-24 shrink-0 rounded-md object-cover"
+                loading="lazy"
+              />
+              <div>
+                <p className="text-sm font-medium">{t("手机手持自拍", "Handheld phone selfie")}</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {t("手持手机，在明亮处拍摄，保持面部清晰。", "Hold your phone in a bright place and keep your face clear.")}
+                </p>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {PHOTO_SLOTS.map((slot) => (
           <V6PhotoUploadSlot
@@ -3955,7 +4222,7 @@ export function StepVoice({
                 </FieldLabel>
                 <FieldDescription className="text-xs">
                   {t(
-                    "18 选 3 确认后将替换原有默认数字人；临时更换造型可取消勾选。",
+                    "确认定妆照后将替换原有默认数字人；临时更换造型可取消勾选。",
                     "Replaces current default after confirmation. Uncheck for a one-off look."
                   )}
                 </FieldDescription>
