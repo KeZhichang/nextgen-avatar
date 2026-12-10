@@ -1286,6 +1286,31 @@ export function DemoProvider({ children }: { children: ReactNode }) {
           }
         } else if (demoExperienceEnabled) {
           const persisted = readPersistedDemoAuth()
+          // Upgrade an existing client demo session on the test site to the
+          // seeded Supabase test account so protected APIs receive a real JWT.
+          if (currentAppEnv === "staging" && persisted.client && !window.location.pathname.includes("/admin")) {
+            manualAuthInProgressRef.current = true
+            let testUser: User | null
+            try {
+              const result = await sb.auth.signInWithPassword({
+                email: testEnvAccounts.client.email,
+                password: testEnvAccounts.client.password,
+              })
+              testUser = result.data.user
+            } finally {
+              manualAuthInProgressRef.current = false
+            }
+            if (!active) return
+            if (testUser) {
+              clearPersistedDemoAuth()
+              const mapped = mapSupabaseUser(testUser)
+              authUserRef.current = mapped
+              setAuthUser(mapped)
+              await loadSnapshotForUser(mapped)
+              if (active) setAuthLoading(false)
+              return
+            }
+          }
           const savedDemo =
             persisted.client || persisted.teamMemberId
               ? restoreDemoSessionState()

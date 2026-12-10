@@ -31,6 +31,7 @@ npm run build
 - 本地演示可从 `/zh/content-planner` 和 `/zh/academy` 查看内容计划和学院题库。联调真实 AI 时需运行 `/api/content-planner`、配置模型密钥，并在 V6 迁移完成后应用 `202612060001_content_planner_mvp.sql`。
 - AI 模型配置的时长、语速与 Skill 设置还需应用 `202612070001_planner_skill_constraints.sql`；完整配置写入失败时应检查报错和迁移状态，再保存并重新进入验证。
 - 本地 `VITE_DATA_MODE=mock` 且未配置服务端密钥时，AI 配置只保存在服务内存中，重启后重置；真实持久保存需要对应环境的服务端密钥和数据库迁移。
+- 线上测试环境的演示客户入口使用已初始化的 Supabase 测试客户账号；历史浏览器演示会话刷新后切换至该账号，本地演示草稿不会自动迁移。
 - 管理员可在「系统管理 → 演示视频」上传并预览 MP4 或 WebM（每个最多 50 MB），也可填写 HTTPS 视频直链。保存后客户创建视频时会看到新片源。上线前需依次应用 `202612040001_video_creation_workflow.sql`、`202612040002_video_style_preview_uploads.sql` 和 `202612040003_avatar_draft_media.sql`，第三条为形象草稿素材配置私有读取和上传权限。
 - 人工调账在「客户管理 → 选中客户 → 额度管理」，可赠送标准口播或电影级额度，也可按来源订单增减同类视频额度。余额与流水在同一事务写入，订单调整沿用原有效期。发布时在上述迁移之后执行 `202612040004_admin_credit_adjustments.sql`。
 - 授权视频要求 10–45 秒并检查英文口播，服务端优先使用 `DEEPGRAM_API_KEY`，也可配置 `AZURE_SPEECH_KEY` 与 `AZURE_SPEECH_REGION`；语音服务不可用时不会通过检查。Deepgram 已以合成英语语音验证通过及拒绝场景，仍需真人素材验收。后台「客户管理 → 授权资料」支持人工审核及撤回，需应用 `202612100001_authorization_review.sql`；匿名第三方授权链接的服务端验证及数据库流程仍待联调。

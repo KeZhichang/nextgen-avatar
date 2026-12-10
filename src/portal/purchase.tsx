@@ -336,9 +336,7 @@ function AuthForm({ destination }: { destination: string }) {
       email.trim().toLowerCase() === demoClientEmail &&
       password === demoClientPassword
     ) {
-      signInDemoClient(demoClientEmail)
-      toast.success(t("已进入演示工作台", "Signed in to demo workspace"))
-      void navigate(destination, { replace: true })
+      await quickSignInTestClient()
       return
     }
 
