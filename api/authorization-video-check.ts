@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js"
 
 import { applyPublicCors } from "./_lib/cors.js"
 import { resolveRuntimeEnv } from "./_lib/env.js"
+import { matchesAuthorizationStatement } from "./_lib/authorization-speech.js"
 
 type Req = IncomingMessage & { body?: unknown }
 
@@ -46,49 +47,6 @@ function parseWav(value: unknown): Buffer | null {
   if (bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WAVE" || bytes.toString("ascii", 12, 16) !== "fmt " || bytes.toString("ascii", 36, 40) !== "data") return null
   if (bytes.readUInt32LE(4) !== bytes.length - 8 || bytes.readUInt32LE(16) !== 16 || bytes.readUInt16LE(20) !== 1 || bytes.readUInt16LE(22) !== 1 || bytes.readUInt32LE(24) !== 16_000 || bytes.readUInt32LE(28) !== 32_000 || bytes.readUInt16LE(32) !== 2 || bytes.readUInt16LE(34) !== 16 || bytes.readUInt32LE(40) !== bytes.length - 44 || (bytes.length - 44) % 2 !== 0) return null
   return bytes
-}
-
-/** Heuristic only: a human must still review the authorization material. */
-export function matchesAuthorizationStatement(transcript: string, context: "self" | "third_party"): boolean {
-  const text = transcript.toLowerCase()
-    .replace(/[’']/g, "")
-    .replace(/\ba[. ]+i\b/g, "ai")
-    .replace(/\b(?:twenty[ -]three[ -](?:oh|zero)[ -]one|two thousand three hundred (?:and )?one)\b/g, "2301")
-    .replace(/[^a-z0-9]+/g, " ").trim()
-  const words = text.split(/\s+/)
-  // Reject negation conservatively: checking for keywords alone could accept a refusal.
-  if (/\b(?:no|not|never|without|cannot|cant|dont|wont|shouldnt|wouldnt|couldnt|isnt|arent|deny|denies|denied|denying|denial|refus(?:e|es|ed|ing|al)|declin(?:e|es|ed|ing)|revok(?:e|es|ed|ing)|revocation|withdraw(?:s|n|al|ing)?|withh(?:old(?:s|ing)?|eld))\b/.test(text)) return false
-  function matchAfter(phrase: string, start: number, tolerance: number): number {
-    const expected = phrase.split(" ")
-    for (let i = start; i < words.length; i++) {
-      let matched = 0
-      let end = i
-      for (; end < words.length && end < i + expected.length + tolerance; end++) {
-        if (words[end] === expected[matched]) matched++
-        if (matched === expected.length) return end + 1
-      }
-    }
-    return -1
-  }
-  const intro = matchAfter("my name is", 0, 1)
-  if (intro < 0) return false
-  const identity = matchAfter("i am the person whose likeness and voice will be used", intro + 1, 4)
-  if (identity < 0) return false
-  let next = identity
-  if (context === "third_party") {
-    next = matchAfter("the purchasing client is", next, 2)
-    if (next < 0) return false
-    next++ // At least one word naming the client before the authorization.
-  }
-  const authorize = matchAfter("i authorize", next, 1)
-  if (authorize < 0) return false
-  const organization = matchAfter("2301 pictures", authorize, 2)
-  if (organization < 0) return false
-  const grant = matchAfter("to create and use an ai avatar and ai voice of me", organization, 4)
-  if (grant < 0) return false
-  const purpose = matchAfter("for the videos requested by", grant, 3)
-  if (purpose < 0 || purpose >= words.length) return false
-  return context === "third_party" || words[purpose] === "me"
 }
 
 function transcribePcm(pcm: Buffer, key: string, region: string): Promise<string> {
@@ -186,7 +144,7 @@ export async function handleAuthorizationVideoCheck(req: Req, res: ServerRespons
     const transcript = deepgramKey
       ? await transcribeDeepgram(wav, deepgramKey)
       : await transcribePcm(wav.subarray(44), key, region)
-    if (!matchesAuthorizationStatement(transcript, body.context)) return sendJson(res, 422, { passed: false, code: "speech_mismatch" })
+    if (!matchesAuthorizationStatement(transcript)) return sendJson(res, 422, { passed: false, code: "speech_mismatch" })
     return sendJson(res, 200, { passed: true })
   } catch {
     return sendJson(res, 503, { passed: false, code: "speech_unavailable" })

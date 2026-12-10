@@ -671,7 +671,7 @@ export function AuthorizationVideoSection({
     } catch (err) {
       const code = err instanceof Error ? err.message : "video_check_failed"
       const message = code === "video_too_short"
-        ? t(`授权视频至少需要 ${AUTH_VIDEO_MIN_SECONDS} 秒，请完整朗读后重试。`, `The authorization video must be at least ${AUTH_VIDEO_MIN_SECONDS} seconds. Please read the full statement and retry.`)
+        ? t(`授权视频至少需要 ${AUTH_VIDEO_MIN_SECONDS} 秒，请重新录制。`, `The authorization video must be at least ${AUTH_VIDEO_MIN_SECONDS} seconds. Please record again.`)
         : code === "video_too_long"
           ? t(`授权视频不能超过 ${AUTH_VIDEO_MAX_SECONDS} 秒，请重新录制或上传。`, `The authorization video must be no longer than ${AUTH_VIDEO_MAX_SECONDS} seconds. Please record or upload another video.`)
           : code === "video_duration_unavailable"
@@ -679,7 +679,7 @@ export function AuthorizationVideoSection({
             : code === "audio_decode_failed"
               ? t("无法读取或处理视频声音，请检查麦克风并尝试其他视频格式或浏览器。", "Could not process the video's audio. Check your microphone and try another video format or browser.")
               : code === "speech_not_matched"
-                ? t("未能识别完整授权声明，请在安静环境中清晰朗读并重试。", "The authorization statement could not be recognized. Please read it clearly in a quiet place and retry.")
+                ? t("未能识别到授权意愿及肖像或声音相关内容，请检查麦克风并参考下方声明重试。", "We couldn't identify your consent and a reference to your likeness or voice. Check your microphone and use the statement below as a guide.")
                 : code === "authentication_required"
                   ? t("当前授权链接暂不支持自动语音检查，请联系制作团队处理。", "Automatic speech checks are not yet available for this authorization link. Please contact the production team.")
                 : t("暂时无法完成语音检查，请稍后重试或联系支持。", "The speech check is temporarily unavailable. Please retry later or contact support.")
@@ -849,8 +849,8 @@ export function AuthorizationVideoSection({
             </CardTitle>
             <CardDescription className="text-xs">
               {t(
-                "仅需完成一次。请对着镜头用英文清晰朗读下方声明；提交前会使用语音识别服务检查录音内容。",
-                "Recorded once per account. Read the statement below clearly on camera. A speech recognition service checks the audio before submission."
+                "仅需完成一次。请对着镜头用英文参考下方声明，表达您同意使用肖像或声音；提交前会进行基础语音检查。",
+                "Recorded once per account. On camera, use the statement below as a guide to express your consent to use your likeness or voice in English. A basic speech check runs before submission."
               )}
             </CardDescription>
           </div>
@@ -982,8 +982,8 @@ export function AuthorizationVideoSection({
                 </DialogTitle>
                 <DialogDescription className="text-xs">
                   {t(
-                    "请保持完整面部位于画面中，对着镜头清晰朗读下方声明。",
-                    "Keep your full face visible in frame and read the statement clearly."
+                    "请保持完整面部位于画面中，参考下方声明清晰表达授权意愿。",
+                    "Keep your full face visible and use the statement below as a guide to express your consent clearly."
                   )}
                 </DialogDescription>
               </DialogHeader>
