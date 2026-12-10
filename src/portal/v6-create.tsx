@@ -41,7 +41,6 @@ import {
 import { useDemo, usePortal } from "./demo"
 import { BrandMark, LanguageSwitch } from "./layout"
 import {
-  getAuthorizationLinkByToken,
   hasAcceptedRegulatedProfessions,
   markRegulatedProfessionsAccepted,
   recordLegalAcceptance,
@@ -651,65 +650,48 @@ function V6CreateWizardBody({
         )
       }
       if (!priorAuthorizationVideo) {
-        if (consents.depictedMode === "someone_else") {
-          const link = consents.authLinkToken
-            ? getAuthorizationLinkByToken(consents.authLinkToken)
-            : undefined
-          const linkReady =
-            link &&
-            (link.status === "video_recorded" ||
-              link.status === "under_review" ||
-              link.status === "active")
-          if (!linkReady) {
-            errs.authorizationVideo = t(
-              "请先生成出镜人专属授权链接，并等待出镜人本人完成签署与授权视频录制后才能继续上传照片和声音。",
-              "Please send the Authorization Link and wait until the Depicted Person completes Schedule 1 and records the Consent Video before unlocking uploads."
-            )
-          }
-        } else {
-          if (!consents.acceptSchedule1) {
-            errs.schedule1Authorization = t(
-              "请先勾选同意《肖像、声音与生物识别授权》及《生物识别隐私告知》。",
-              "Please agree to Schedule 1 and the Biometric Privacy Notice."
-            )
-          }
-          if (!consents.typedSignature.trim()) {
-            errs.typedSignature = t(
-              "请输入您的法定全名作为电子签名。",
-              "Please type your full legal name as your electronic signature."
-            )
-          }
-          if (!draft.rawMaterials.authorizationVideo) {
-            errs.authorizationVideo = t(
-              "请先录制或上传本人身份与声音授权视频后再继续。",
-              "Please record or upload your video authorization statement before continuing."
-            )
-          }
-          if (
-            consents.acceptSchedule1 &&
-            consents.typedSignature.trim() &&
-            draft.rawMaterials.authorizationVideo
-          ) {
-            recordLegalAcceptance({
-              flow: "depicted_authorization",
-              accountId: authUser?.id || "demo-client",
-              accountEmail: data.account.email || authUser?.email || "",
-              orderOrProjectRef: draft.id,
-              documentNames: [
-                "NextGenAvatar Customer Agreement (Schedule 1)",
-                "Biometric Information Privacy Notice and Retention Policy",
-              ],
-              checkboxesChecked: [
-                {
-                  id: "schedule1_unified_authorization",
-                  text: "Schedule 1 Likeness, Voice & Biometric Authorization and Biometric Privacy Notice",
-                  checked: consents.acceptSchedule1,
-                },
-              ],
-              typedSignature: consents.typedSignature.trim(),
-              locale: zh ? "zh" : "en",
-            })
-          }
+        if (!consents.acceptSchedule1) {
+          errs.schedule1Authorization = t(
+            "请先勾选同意《肖像、声音与生物识别授权》及《生物识别隐私告知》。",
+            "Please agree to Schedule 1 and the Biometric Privacy Notice."
+          )
+        }
+        if (!consents.typedSignature.trim()) {
+          errs.typedSignature = t(
+            "请输入您的法定全名作为电子签名。",
+            "Please type your full legal name as your electronic signature."
+          )
+        }
+        if (!draft.rawMaterials.authorizationVideo) {
+          errs.authorizationVideo = t(
+            "请先录制或上传本人身份与声音授权视频后再继续。",
+            "Please record or upload your video authorization statement before continuing."
+          )
+        }
+        if (
+          consents.acceptSchedule1 &&
+          consents.typedSignature.trim() &&
+          draft.rawMaterials.authorizationVideo
+        ) {
+          recordLegalAcceptance({
+            flow: "depicted_authorization",
+            accountId: authUser?.id || "demo-client",
+            accountEmail: data.account.email || authUser?.email || "",
+            orderOrProjectRef: draft.id,
+            documentNames: [
+              "NextGenAvatar Customer Agreement (Schedule 1)",
+              "Biometric Information Privacy Notice and Retention Policy",
+            ],
+            checkboxesChecked: [
+              {
+                id: "schedule1_unified_authorization",
+                text: "Schedule 1 Likeness, Voice & Biometric Authorization and Biometric Privacy Notice",
+                checked: consents.acceptSchedule1,
+              },
+            ],
+            typedSignature: consents.typedSignature.trim(),
+            locale: zh ? "zh" : "en",
+          })
         }
       }
     }
@@ -1383,8 +1365,6 @@ function V6CreateWizardBody({
             showAuthorizationSection={!priorAuthorizationVideo}
             consents={consents}
             onConsentsChange={setConsents}
-            clientName={data.account.name}
-            clientEmail={data.account.email}
             onUploadActivity={(change) =>
               setPendingPhotoUploads((count) => Math.max(0, count + change))
             }

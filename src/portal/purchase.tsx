@@ -33,7 +33,6 @@ import {
 } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import {
   InputGroup,
   InputGroupAddon,
@@ -83,10 +82,7 @@ import {
 import { EmailActionPage } from "./email-action-page"
 import { BackLink, MarketingHomeLink, PageWidth, TopBar } from "./layout"
 import {
-  createAuthorizationLink,
-  getAuthorizationLinkByToken,
   recordLegalAcceptance,
-  type DepictedAuthorizationLink,
 } from "./legal/legal-acceptance-store"
 import {
   LegalCheckboxRow,
@@ -815,11 +811,6 @@ function CheckoutForm() {
   const hasStripeReturn = Boolean(query.get("stripe_session"))
   const [acceptCheckoutTerms, setAcceptCheckoutTerms] =
     useState(hasStripeReturn)
-  const [whoAppears, setWhoAppears] = useState<"me" | "other" | null>(null)
-  const [otherPersonName, setOtherPersonName] = useState("")
-  const [otherPersonEmail, setOtherPersonEmail] = useState("")
-  const [issuedAuthLink, setIssuedAuthLink] =
-    useState<DepictedAuthorizationLink | null>(null)
   const [dbQuote, setDbQuote] = useState<CustomQuoteRecord | null>(null)
   const [draftPayload, setDraftPayload] = useState<OrderDraftPayload | null>(
     null
@@ -2521,7 +2512,7 @@ function CheckoutForm() {
                   <div className="flex flex-col gap-3 rounded-lg border border-emerald-200/90 bg-card p-3 text-foreground">
                     <div className="flex flex-col gap-0.5">
                       <span className="text-xs font-semibold">
-                        {t("谁将出现在您的视频中？", "Who will appear in your videos?")}
+                        {t("继续创建您的视频", "Continue creating your video")}
                       </span>
                       <span className="text-xs text-muted-foreground">
                         {t(
@@ -2531,138 +2522,11 @@ function CheckoutForm() {
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={whoAppears === "me" ? "default" : "outline"}
-                        onClick={() => {
-                          setWhoAppears("me")
-                          void navigate(href("create"), { replace: true })
-                        }}
-                      >
-                        {t("我本人出镜", "Me")}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={whoAppears === "other" ? "default" : "outline"}
-                        onClick={() => setWhoAppears("other")}
-                      >
-                        {t("其他人员出镜", "Someone else")}
-                      </Button>
-                    </div>
-
-                    {whoAppears === "other" && (
-                      <div className="flex flex-col gap-2.5 border-t border-border pt-2.5">
-                        <Field>
-                          <FieldLabel htmlFor="checkout-other-name" className="text-xs">
-                            {t("出镜人法定姓名", "Depicted Person's Full Name")}
-                          </FieldLabel>
-                          <Input
-                            id="checkout-other-name"
-                            value={otherPersonName}
-                            onChange={(e) => setOtherPersonName(e.target.value)}
-                            placeholder="e.g. Jordan Lee"
-                          />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="checkout-other-email" className="text-xs">
-                            {t("出镜人邮箱", "Depicted Person's Email")}
-                          </FieldLabel>
-                          <Input
-                            id="checkout-other-email"
-                            type="email"
-                            value={otherPersonEmail}
-                            onChange={(e) => setOtherPersonEmail(e.target.value)}
-                            placeholder="jordan@company.com"
-                          />
-                        </Field>
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => {
-                            if (!otherPersonName.trim() || !otherPersonEmail.trim()) {
-                              toast.error(
-                                t(
-                                  "请填写出镜人姓名和邮箱。",
-                                  "Enter the depicted person's name and email."
-                                )
-                              )
-                              return
-                            }
-                            const link = createAuthorizationLink({
-                              orderOrProjectRef: created,
-                              clientName: data.account.name || data.account.email,
-                              clientEmail: data.account.email,
-                              depictedName: otherPersonName,
-                              depictedEmail: otherPersonEmail,
-                            })
-                            setIssuedAuthLink(link)
-                            toast.success(
-                              t(
-                                "已生成并记录专属授权链接（仅限出镜人本人开启）。",
-                                "Individual Authorization Link issued."
-                              )
-                            )
-                          }}
-                        >
-                          {t("生成并发送授权链接", "Send Authorization Link")}
-                        </Button>
-
-                        {issuedAuthLink && (() => {
-                          const latest =
-                            getAuthorizationLinkByToken(issuedAuthLink.token) ??
-                            issuedAuthLink
-                          const fullUrl = `${window.location.origin}/${locale}/authorize/${latest.token}`
-                          return (
-                            <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-2.5 text-xs">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-medium">
-                                  {latest.depictedName} ({latest.depictedEmail})
-                                </span>
-                                <Badge variant="secondary" className="font-mono text-[0.6875rem]">
-                                  {latest.status === "sent"
-                                    ? t("已发送", "Sent")
-                                    : latest.status === "signed"
-                                      ? t("已签署", "Signed")
-                                      : latest.status === "video_recorded"
-                                        ? t("已录视频", "Video recorded")
-                                        : latest.status === "under_review"
-                                          ? t("审核中", "Under review")
-                                          : t("已激活", "Active")}
-                                </Badge>
-                              </div>
-                              <p className="truncate font-mono text-[0.6875rem] text-muted-foreground">
-                                {fullUrl}
-                              </p>
-                              <div className="flex flex-wrap gap-2">
-                                <Button
-                                  type="button"
-                                  size="xs"
-                                  variant="outline"
-                                  onClick={() => {
-                                    void navigator.clipboard.writeText(fullUrl)
-                                    toast.success(t("已复制授权链接", "Link copied"))
-                                  }}
-                                >
-                                  {t("复制链接", "Copy link")}
-                                </Button>
-                                <Button asChild size="xs" variant="outline">
-                                  <Link
-                                    to={`/${locale}/authorize/${latest.token}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                  >
-                                    {t("预览出镜人页面", "Open link")}
-                                  </Link>
-                                </Button>
-                              </div>
-                            </div>
-                          )
-                        })()}
-                      </div>
-                    )}
+                    <Button asChild size="sm" className="w-full">
+                      <Link to={href("create")} replace>
+                        {t("继续创建视频", "Continue creating your video")}
+                      </Link>
+                    </Button>
 
                     <Button asChild size="sm" variant="outline" className="w-full">
                       <Link to={paymentSuccessPath} replace>
