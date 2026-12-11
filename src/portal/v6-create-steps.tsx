@@ -191,12 +191,6 @@ import {
   type UploadedMediaRef,
   type VideoProject,
 } from "./v6-types"
-import {
-  defaultVideoStylePreviews,
-  loadVideoStylePreviews,
-  useVideoStylePreview,
-  type VideoStylePreviews,
-} from "./video-style-previews"
 
 const PHOTO_MAX_BYTES = 15 * 1024 * 1024
 export const VOICE_MAX_BYTES = 20 * 1024 * 1024
@@ -1690,19 +1684,6 @@ export function StepVideoStyle({
   const trialAvail = entitlementSummary.trial.available
   const presenterEverPurchased = entitlementSummary.presenter.granted > 0
   const cinematicEverPurchased = entitlementSummary.cinematic.granted > 0
-  const { authUser } = useDemo()
-  const demo = Boolean(authUser?.isDemo)
-  const [previews, setPreviews] = useState<VideoStylePreviews>()
-  const presenterPreview = useVideoStylePreview("presenter", previews?.presenter, demo)
-  const cinematicPreview = useVideoStylePreview("cinematic", previews?.cinematic, demo)
-  useEffect(() => {
-    let active = true
-    void loadVideoStylePreviews(demo).then((values) => {
-      if (active) setPreviews(values)
-    }).catch(() => undefined)
-    return () => { active = false }
-  }, [demo])
-
   const returnTo = href("workspace", {
     create: "1",
     draft: projectId,
@@ -1813,59 +1794,13 @@ export function StepVideoStyle({
                   className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
                 />
               )}
-              <Card className="relative z-10 h-full bg-transparent pt-0 shadow-none ring-0">
-                <div
-                  className="relative overflow-hidden rounded-t-xl"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <MediaPlayer
-                    label="AI Presenter Preview"
-                    className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
-                  >
-                    <MediaPlayerVideo
-                      src={presenterPreview.url || defaultVideoStylePreviews.presenter}
-                      muted
-                      loop
-                      playsInline
-                      preload="metadata"
-                      className="size-full object-cover"
-                    />
-                    <MediaPlayerLoading />
-                    <MediaPlayerControls className="absolute inset-x-0 bottom-0 flex flex-col items-stretch gap-1 bg-gradient-to-t from-black/85 to-transparent p-2 pt-5 text-white">
-                      <MediaPlayerSeek />
-                      <div className="flex min-w-0 items-center gap-1">
-                        <MediaPlayerPlay
-                          aria-label={t("播放或暂停", "Play or pause")}
-                        />
-                        <MediaPlayerVolume />
-                        <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
-                      </div>
-                    </MediaPlayerControls>
-                  </MediaPlayer>
-                  <Badge
-                    variant="secondary"
-                    className="pointer-events-none absolute top-3 left-3 z-20 bg-background/90 backdrop-blur-xs"
-                  >
-                    <AppMorphIcon
-                      icon={
-                        entitlementType === "presenter" && presenterAvail > 0
-                          ? checkoutPlanMorphIcons.presenter.active
-                          : checkoutPlanMorphIcons.presenter.idle
-                      }
-                      spring={navMorphSpring}
-                      size={13}
-                      className="size-3"
-                    />
-                    AI Presenter
-                  </Badge>
-                </div>
+              <Card className="relative z-10 h-full bg-transparent shadow-none ring-0">
                 <CardHeader>
                   <CardTitle>{t("AI 标准口播", "AI Presenter")}</CardTitle>
                   <CardDescription className="text-xs">
-                    {t(
-                      "单机位自然口播，适合日常分享与科普。",
-                      "Single-angle natural delivery with clean subtitles."
-                    )}
+                    <ul className="list-disc pl-4">
+                      <li>{t("单机位自然口播，适合日常分享与科普。", "Single-angle natural delivery with clean subtitles.")}</li>
+                    </ul>
                   </CardDescription>
                 </CardHeader>
                 <CardFooter className="mt-auto justify-between gap-2 bg-transparent">
@@ -1953,56 +1888,13 @@ export function StepVideoStyle({
                   className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
                 />
               )}
-              <Card className="relative z-10 h-full bg-transparent pt-0 shadow-none ring-0">
-                <div
-                  className="relative overflow-hidden rounded-t-xl"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <MediaPlayer
-                    label="AI Cinematic Preview"
-                    className="aspect-video w-full overflow-hidden rounded-none bg-brand-navy text-white"
-                  >
-                    <MediaPlayerVideo
-                      src={cinematicPreview.url || defaultVideoStylePreviews.cinematic}
-                      muted
-                      loop
-                      playsInline
-                      preload="metadata"
-                      className="size-full object-cover"
-                    />
-                    <MediaPlayerLoading />
-                    <MediaPlayerControls className="absolute inset-x-0 bottom-0 flex flex-col items-stretch gap-1 bg-gradient-to-t from-black/85 to-transparent p-2 pt-5 text-white">
-                      <MediaPlayerSeek />
-                      <div className="flex min-w-0 items-center gap-1">
-                        <MediaPlayerPlay
-                          aria-label={t("播放或暂停", "Play or pause")}
-                        />
-                        <MediaPlayerVolume />
-                        <MediaPlayerTime className="shrink-0 font-mono text-[0.6875rem]" />
-                      </div>
-                    </MediaPlayerControls>
-                  </MediaPlayer>
-                  <Badge className="pointer-events-none absolute top-3 left-3 z-20">
-                    <AppMorphIcon
-                      icon={
-                        entitlementType === "cinematic" && cinematicAvail > 0
-                          ? checkoutPlanMorphIcons.cinematic.active
-                          : checkoutPlanMorphIcons.cinematic.idle
-                      }
-                      spring={navMorphSpring}
-                      size={13}
-                      className="size-3"
-                    />
-                    AI Cinematic
-                  </Badge>
-                </div>
+              <Card className="relative z-10 h-full bg-transparent shadow-none ring-0">
                 <CardHeader>
                   <CardTitle>{t("AI 电影口播", "AI Cinematic")}</CardTitle>
                   <CardDescription className="text-xs">
-                    {t(
-                      "多场景运镜与精剪，适合品牌与发布片。",
-                      "Multi-scene storytelling with camera motion and polish."
-                    )}
+                    <ul className="list-disc pl-4">
+                      <li>{t("多场景运镜与精剪，适合品牌与发布片。", "Multi-scene storytelling with camera motion and polish.")}</li>
+                    </ul>
                   </CardDescription>
                 </CardHeader>
                 <CardFooter className="mt-auto justify-between gap-2 bg-transparent">
@@ -6315,7 +6207,6 @@ export function StepFinalReview({
   consents,
   onConsentsChange,
   onJumpToStep,
-  needsRegulatedAck: _needsRegulatedAck = true,
   error,
   briefError,
 }: {

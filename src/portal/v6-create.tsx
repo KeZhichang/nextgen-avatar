@@ -38,7 +38,7 @@ import {
   StepperTitle,
   StepperTrigger,
 } from "@/components/ui/stepper"
-import { useDemo, usePortal } from "./demo"
+import { isTestEnvironment, useDemo, usePortal } from "./demo"
 import { BrandMark, LanguageSwitch } from "./layout"
 import {
   hasAcceptedRegulatedProfessions,
@@ -919,6 +919,16 @@ function V6CreateWizardBody({
 
   async function handleNext() {
     if (!draft || !currentStep || pendingPhotoUploads || saving || submitting) return
+    if (isReview) {
+      for (let i = 0; i < visibleSteps.length - 1; i++) {
+        if (!validateStep(visibleSteps[i].id)) {
+          setDirection(-1)
+          setStepIndex(i)
+          scrollToTop()
+          return
+        }
+      }
+    }
     if (!validateStep(currentStep.id)) return
 
     if (isReview) {
@@ -1152,6 +1162,10 @@ function V6CreateWizardBody({
   function handleStepperChange(nextStepId: string) {
     const idx = visibleSteps.findIndex((s) => s.id === nextStepId)
     if (idx < 0 || idx === stepIndex) return
+    if (isTestEnvironment) {
+      void goToStepIndex(idx)
+      return
+    }
     if (idx > maxReachedStepIndex && idx > stepIndex + 1) return
     if (styleStepIndex >= 0 && idx > styleStepIndex && !hasSelectedStyleBalance) {
       toast.error(
@@ -1534,62 +1548,72 @@ function V6CreateWizardBody({
       )
 
   const stepperBar = (
-    <Stepper
-      value={currentStep.id}
-      onValueChange={handleStepperChange}
-      onValidate={(_target, navDir) =>
-        navDir === "prev" ? true : validateStep(currentStep.id)
-      }
-      className="w-full gap-0"
-    >
-      <StepperList className="flex w-full items-center gap-0">
-        {visibleSteps.map((step, idx) => {
-          const isFirst = idx === 0
-          const isLast = idx === visibleSteps.length - 1
-          const displayNumber = idx + 1
-          const isCompleted =
-            idx < maxReachedStepIndex && idx !== stepIndex
-          const isBlockedByBalance =
-            styleStepIndex >= 0 &&
-            idx > styleStepIndex &&
-            !hasSelectedStyleBalance
-          const isReachable =
-            !isBlockedByBalance &&
-            (idx <= maxReachedStepIndex || idx === stepIndex + 1)
+    <div className="w-full space-y-2">
+      {isTestEnvironment && (
+        <p className="text-xs text-muted-foreground">
+          {t("测试环境：点击步骤可直接预览，提交时仍需完成所有必填资料。", "Test environment: select any step to preview. All required information is still needed to submit.")}
+        </p>
+      )}
+      <Stepper
+        value={currentStep.id}
+        onValueChange={handleStepperChange}
+        disabled={saving || submitting || pendingPhotoUploads > 0}
+        onValidate={(_target, navDir) =>
+          isTestEnvironment || navDir === "prev" ? true : validateStep(currentStep.id)
+        }
+        className="w-full gap-0"
+      >
+        <StepperList className="flex w-full items-center gap-0">
+          {visibleSteps.map((step, idx) => {
+            const isFirst = idx === 0
+            const isLast = idx === visibleSteps.length - 1
+            const displayNumber = idx + 1
+            const isCompleted =
+              idx < maxReachedStepIndex && idx !== stepIndex
+            const isBlockedByBalance =
+              styleStepIndex >= 0 &&
+              idx > styleStepIndex &&
+              !hasSelectedStyleBalance
+            const isReachable =
+              isTestEnvironment ||
+              (!isBlockedByBalance &&
+                (idx <= maxReachedStepIndex || idx === stepIndex + 1))
 
-          return (
-            <StepperItem
-              key={step.id}
-              value={step.id}
-              completed={isCompleted}
-              disabled={!isReachable}
-              className={isLast ? "flex-none" : "flex-1"}
-            >
-              <StepperTrigger
-                className={cn(
-                  "gap-1.5 py-0.5 whitespace-nowrap",
-                  isFirst && isLast
-                    ? "px-0"
-                    : isFirst
-                      ? "pr-1.5 pl-0"
-                      : isLast
-                        ? "pr-0 pl-1.5"
-                        : "px-1.5"
-                )}
+            return (
+              <StepperItem
+                key={step.id}
+                value={step.id}
+                completed={isCompleted}
+                disabled={!isReachable}
+                className={isLast ? "flex-none" : "flex-1"}
               >
-                <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
-                  {isCompleted ? undefined : displayNumber}
-                </StepperIndicator>
-                <StepperTitle className="hidden text-[0.6875rem] font-medium whitespace-nowrap md:inline">
-                  {zh ? step.shortZh : step.shortEn}
-                </StepperTitle>
-              </StepperTrigger>
-              {!isLast && <StepperSeparator className="mx-1.5 sm:mx-2" />}
-            </StepperItem>
-          )
-        })}
-      </StepperList>
-    </Stepper>
+                <StepperTrigger
+                  aria-label={zh ? step.zh : step.en}
+                  className={cn(
+                    "gap-1.5 py-0.5 whitespace-nowrap",
+                    isFirst && isLast
+                      ? "px-0"
+                      : isFirst
+                        ? "pr-1.5 pl-0"
+                        : isLast
+                          ? "pr-0 pl-1.5"
+                          : "px-1.5"
+                  )}
+                >
+                  <StepperIndicator className="size-5 border text-[0.6875rem] font-mono">
+                    {isTestEnvironment || !isCompleted ? displayNumber : undefined}
+                  </StepperIndicator>
+                  <StepperTitle className="hidden text-[0.6875rem] font-medium whitespace-nowrap md:inline">
+                    {zh ? step.shortZh : step.shortEn}
+                  </StepperTitle>
+                </StepperTrigger>
+                {!isLast && <StepperSeparator className="mx-1.5 sm:mx-2" />}
+              </StepperItem>
+            )
+          })}
+        </StepperList>
+      </Stepper>
+    </div>
   )
 
   const showLeftBackButton =

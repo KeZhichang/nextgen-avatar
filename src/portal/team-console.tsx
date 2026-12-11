@@ -334,6 +334,8 @@ function TeamConsoleShell() {
       ]
     : []
   if (member?.roleId === "admin") {
+    // 暂不展示演示视频配置入口，保留配置页面以便后续恢复。
+    /*
     systemItems.push({
       id: "previews",
       label: t("演示视频", "Demo videos"),
@@ -341,6 +343,7 @@ function TeamConsoleShell() {
       active: activeNav === "previews",
       to: href("admin-settings", { tab: "previews" }),
     })
+    */
     systemItems.push({
       id: "ai-models",
       label: t("AI 模型配置", "AI models"),
