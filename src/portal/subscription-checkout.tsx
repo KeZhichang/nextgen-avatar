@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
   type FormEvent,
 } from "react"
-import { Link, useSearchParams } from "react-router"
+import { Link, useNavigate, useSearchParams } from "react-router"
 import {
   CheckoutElementsProvider,
   ExpressCheckoutElement,
@@ -21,11 +21,11 @@ import type {
 import { LayoutGroup, motion } from "motion/react"
 import {
   AlertCircle,
-  CheckCircle2,
   LockKeyhole,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "cn"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -50,6 +50,7 @@ import { formatDollars, useDemo, usePortal } from "./demo"
 import { BackLink, PageWidth, TopBar } from "./layout"
 import { LegalCheckboxRow, LegalDocLink, LegalFooter } from "./legal/legal-components"
 import { AppMorphIcon, checkoutPlanMorphIcons } from "./morph-icons"
+import { useV6Studio } from "./v6-store"
 
 type StyleKind = "presenter" | "cinematic"
 type BillingMonths = 1 | 3 | 12
@@ -72,10 +73,23 @@ const stripeAppearance: Appearance = {
     colorDanger: "#dc2626",
     fontFamily:
       '"Manrope Variable", "PingFang SC", "Noto Sans SC", system-ui, sans-serif',
-    spacingUnit: "4px",
+    spacingUnit: "3px",
     borderRadius: "8px",
+    fontSizeSm: "12px",
+    fontSizeXs: "11px",
   },
-  rules: { ".Input": { border: "1px solid #cac8c0", boxShadow: "none" } },
+  rules: {
+    ".Label": { fontSize: "12px", fontWeight: "500", marginBottom: "4px" },
+    ".Input": {
+      fontSize: "13.5px",
+      padding: "8px 10px",
+      border: "1px solid #cac8c0",
+      boxShadow: "none",
+    },
+    ".Tab": { fontSize: "13px", padding: "8px 12px" },
+    ".CheckboxLabel": { fontSize: "12px" },
+    ".TermsText": { fontSize: "11px", lineHeight: "1.45" },
+  },
 }
 
 const expressCheckoutOptions = {
@@ -115,6 +129,32 @@ async function readAccessToken() {
   return data.session?.access_token ?? ""
 }
 
+function resolveWorkspaceCreateDestination(
+  locale: string,
+  href: (page?: string, params?: Record<string, string>) => string
+): string {
+  const stored = window.sessionStorage.getItem("nextgen_subscription_return") ?? ""
+  if (stored) {
+    window.sessionStorage.removeItem("nextgen_subscription_return")
+    try {
+      const parsed = new URL(stored, window.location.origin)
+      const isCreateRoute = parsed.pathname === `/${locale}/create`
+      const isWorkspaceRoute = parsed.pathname === `/${locale}/workspace`
+      if (isCreateRoute || isWorkspaceRoute) {
+        const params = new URLSearchParams(parsed.search)
+        if (!params.has("create")) params.set("create", "1")
+        return `${href("workspace")}?${params.toString()}`
+      }
+      if (stored.startsWith(`/${locale}/`) && !stored.startsWith(`/${locale}//`)) {
+        return stored
+      }
+    } catch {
+      // Fallback to default workspace modal when stored path is malformed
+    }
+  }
+  return href("workspace", { create: "1" })
+}
+
 function matchRequestedCatalogItem(
   loaded: SubscriptionCatalogPrice[],
   requested: string
@@ -134,10 +174,15 @@ function matchRequestedCatalogItem(
 
 function PaymentFormSkeleton() {
   return (
-    <div aria-busy="true" className="flex flex-col gap-3">
-      <Skeleton className="h-10 w-full motion-reduce:animate-none" />
+    <div aria-busy="true" className="flex min-h-[300px] flex-col gap-3">
+      <Skeleton className="h-9 w-full motion-reduce:animate-none" />
+      <Skeleton className="h-9 w-full motion-reduce:animate-none" />
+      <div className="grid grid-cols-2 gap-2.5">
+        <Skeleton className="h-9 w-full motion-reduce:animate-none" />
+        <Skeleton className="h-9 w-full motion-reduce:animate-none" />
+      </div>
       <Skeleton className="h-24 w-full motion-reduce:animate-none" />
-      <Skeleton className="h-11 w-full motion-reduce:animate-none" />
+      <Skeleton className="mt-auto h-11 w-full motion-reduce:animate-none" />
     </div>
   )
 }
@@ -149,7 +194,6 @@ function EmbeddedSubscriptionForm({
   returnTo,
   setBusy,
   retry,
-  onCompleteSession,
 }: {
   session: CheckoutSessionInit
   price: SubscriptionCatalogPrice
@@ -157,16 +201,73 @@ function EmbeddedSubscriptionForm({
   returnTo: string
   setBusy: (busy: boolean) => void
   retry: () => void
-  onCompleteSession: (sessionId: string) => void
 }) {
-  const { t, locale } = usePortal()
+  const { t, href, locale } = usePortal()
+  const { refresh: refreshStudio } = useV6Studio()
+  const navigate = useNavigate()
   const result = useCheckoutElements()
   const [error, setError] = useState("")
   const [submittingState, setSubmittingState] = useState(false)
+  const [syncStage, setSyncStage] = useState<"idle" | "syncing" | "delayed">("idle")
   const [ready, setReady] = useState(false)
   const [walletVisible, setWalletVisible] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const submitting = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  async function waitAndEnterWorkspace(accessToken: string) {
+    setSyncStage("syncing")
+    for (let attemptIdx = 0; attemptIdx < 12; attemptIdx += 1) {
+      if (!mountedRef.current) return
+      try {
+        const res = await fetch(
+          `/api/stripe/subscription-status?session=${encodeURIComponent(session.id)}`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            cache: "no-store",
+          }
+        )
+        if (res.ok) {
+          const payload = (await res.json()) as {
+            state: "pending" | "complete" | "expired"
+          }
+          if (!mountedRef.current) return
+          if (payload.state === "complete") {
+            await refreshStudio().catch(() => undefined)
+            if (!mountedRef.current) return
+            toast.success(
+              t("付款成功，额度已到账", "Payment confirmed. Credits added.")
+            )
+            navigate(resolveWorkspaceCreateDestination(locale, href), {
+              replace: true,
+            })
+            return
+          }
+          if (payload.state === "expired") {
+            setSyncStage("idle")
+            retry()
+            return
+          }
+        }
+      } catch {
+        // Keep polling briefly while webhook processes
+      }
+      if (attemptIdx === 7 && mountedRef.current) {
+        setSyncStage("delayed")
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 1200))
+    }
+    if (mountedRef.current) {
+      setSyncStage("delayed")
+    }
+  }
 
   async function confirm(wallet?: StripeExpressCheckoutElementConfirmEvent) {
     if (result.type !== "success" || submitting.current || !canSubmit) return
@@ -241,7 +342,7 @@ function EmbeddedSubscriptionForm({
             )
         )
       } else {
-        onCompleteSession(session.id)
+        await waitAndEnterWorkspace(access)
       }
     } catch {
       setError(
@@ -251,9 +352,11 @@ function EmbeddedSubscriptionForm({
         )
       )
     } finally {
-      submitting.current = false
-      setSubmittingState(false)
-      setBusy(false)
+      if (mountedRef.current) {
+        submitting.current = false
+        setSubmittingState(false)
+        setBusy(false)
+      }
     }
   }
 
@@ -328,7 +431,12 @@ function EmbeddedSubscriptionForm({
         className="min-h-11 w-full"
         disabled={!ready || submittingState || !canSubmit}
       >
-        {submittingState ? (
+        {syncStage !== "idle" ? (
+          <>
+            <Spinner data-icon="inline-start" />
+            {t("正在同步额度并进入工作台…", "Syncing credits & opening workspace…")}
+          </>
+        ) : submittingState ? (
           <>
             <Spinner data-icon="inline-start" />
             {t("正在确认付款…", "Confirming payment…")}
@@ -343,6 +451,30 @@ function EmbeddedSubscriptionForm({
           </>
         )}
       </Button>
+      {syncStage === "delayed" && (
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            {t(
+              "付款已提交，额度将在几秒内入账。",
+              "Payment submitted; credits will arrive shortly."
+            )}
+          </span>
+          <Button
+            type="button"
+            variant="link"
+            size="xs"
+            className="h-auto px-0"
+            onClick={() => {
+              void refreshStudio().catch(() => undefined)
+              navigate(resolveWorkspaceCreateDestination(locale, href), {
+                replace: true,
+              })
+            }}
+          >
+            {t("直接进入工作台", "Go to workspace")}
+          </Button>
+        </div>
+      )}
     </form>
   )
 }
@@ -352,13 +484,11 @@ function EmbeddedSubscriptionPayment({
   canSubmit,
   returnTo,
   setBusy,
-  onCompleteSession,
 }: {
   price: SubscriptionCatalogPrice
   canSubmit: boolean
   returnTo: string
   setBusy: (busy: boolean) => void
-  onCompleteSession: (sessionId: string) => void
 }) {
   const { t, href, locale } = usePortal()
   const publishableKey = appRuntimeEnv.stripePublishableKey
@@ -373,6 +503,8 @@ function EmbeddedSubscriptionPayment({
     getRootFontSize,
     () => "16px"
   )
+  const parsedRootFontSize = Number.parseFloat(fontSizeBase) || 16
+  const stripeFontSizeBase = `${Math.max(13, Math.min(14, Math.round(parsedRootFontSize * 0.72)))}px`
 
   useEffect(() => {
     if (!publishableKey) return
@@ -442,12 +574,15 @@ function EmbeddedSubscriptionPayment({
             elementsOptions: {
               appearance: {
                 ...stripeAppearance,
-                variables: { ...stripeAppearance.variables, fontSizeBase },
+                variables: {
+                  ...stripeAppearance.variables,
+                  fontSizeBase: stripeFontSizeBase,
+                },
               },
             },
           }
         : null,
-    [session, fontSizeBase]
+    [session, stripeFontSizeBase]
   )
 
   function retry() {
@@ -537,7 +672,6 @@ function EmbeddedSubscriptionPayment({
         returnTo={returnTo}
         setBusy={setBusy}
         retry={retry}
-        onCompleteSession={onCompleteSession}
       />
     </CheckoutElementsProvider>
   )
@@ -546,7 +680,9 @@ function EmbeddedSubscriptionPayment({
 export function SubscriptionCheckoutPage() {
   const { t, zh, href, locale } = usePortal()
   const { data, authUser } = useDemo()
-  const [query, setQuery] = useSearchParams()
+  const { refresh: refreshStudio } = useV6Studio()
+  const navigate = useNavigate()
+  const [query] = useSearchParams()
 
   const [prices, setPrices] = useState<SubscriptionCatalogPrice[]>([])
   const [catalogLoading, setCatalogLoading] = useState(true)
@@ -567,7 +703,7 @@ export function SubscriptionCheckoutPage() {
   const returnTo = query.get("returnTo") ?? ""
 
   const [paymentState, setPaymentState] = useState<
-    "pending" | "complete" | "expired" | "error"
+    "pending" | "expired" | "error"
   >("pending")
 
   const price = prices.find((item) => item.key === selected)
@@ -637,9 +773,20 @@ export function SubscriptionCheckoutPage() {
           state: "pending" | "complete" | "expired"
         }
         if (!active) return
+        if (result.state === "complete") {
+          await refreshStudio().catch(() => undefined)
+          if (!active) return
+          toast.success(
+            t("付款成功，额度已到账", "Payment confirmed. Credits added.")
+          )
+          navigate(resolveWorkspaceCreateDestination(locale, href), {
+            replace: true,
+          })
+          return
+        }
         setPaymentState(result.state)
         if (result.state === "pending") {
-          timer = window.setTimeout(() => void check(), 3000)
+          timer = window.setTimeout(() => void check(), 1500)
         }
       } catch {
         if (active) setPaymentState("error")
@@ -650,7 +797,7 @@ export function SubscriptionCheckoutPage() {
       active = false
       window.clearTimeout(timer)
     }
-  }, [sessionId])
+  }, [sessionId, locale, href, navigate, refreshStudio, t])
 
   function selectPlanKey(nextKey: string) {
     if (busy) return
@@ -715,26 +862,9 @@ export function SubscriptionCheckoutPage() {
     setAcceptedTerms(false)
   }
 
-  function handleCompleteSession(completedSessionId: string) {
-    setQuery(
-      (current) => {
-        const next = new URLSearchParams(current)
-        next.delete("subscription_cancelled")
-        next.set("subscription_session", completedSessionId)
-        return next
-      },
-      { replace: true }
-    )
-  }
-
   if (sessionId) {
-    const returnTarget =
-      paymentState === "complete"
-        ? window.sessionStorage.getItem("nextgen_subscription_return")
-        : null
-
     return (
-      <>
+      <div className="flex min-h-dvh flex-col">
         <TopBar title={t("支付状态", "Payment status")}>
           <BackLink to={href("workspace")}>
             {t("返回工作台", "Back to workspace")}
@@ -745,7 +875,7 @@ export function SubscriptionCheckoutPage() {
             </span>
           )}
         </TopBar>
-        <PageWidth className="max-w-2xl">
+        <PageWidth className="max-w-2xl flex-1">
           <Card className="shadow-xs">
             <CardHeader className="border-b pb-4">
               <CardTitle className="text-base font-semibold">
@@ -753,44 +883,25 @@ export function SubscriptionCheckoutPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-4 pt-5">
-              {paymentState === "complete" ? (
-                <div className="flex flex-col gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-950">
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2
-                      aria-hidden="true"
-                      className="mt-0.5 size-4 shrink-0 text-emerald-600"
-                    />
-                    <div className="flex flex-col gap-1">
-                      <strong className="text-sm font-semibold">
-                        {t("付款和额度已确认", "Payment and credits confirmed")}
-                      </strong>
-                      <span className="text-xs text-emerald-900/85">
-                        {t("视频额度已自动入账。", "Your credits are now ready.")}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2.5 pt-1">
-                    <Button asChild size="sm">
-                      <Link to={returnTarget || href("create")} replace>
-                        {t("继续创建视频", "Create a video")}
-                      </Link>
-                    </Button>
-                    <Button asChild size="sm" variant="outline">
-                      <Link to={href("workspace")} replace>
-                        {t("前往工作台", "Workspace")}
-                      </Link>
-                    </Button>
-                  </div>
-                </div>
-              ) : paymentState === "pending" ? (
+              {paymentState === "pending" ? (
                 <div
                   role="status"
-                  className="flex items-center gap-3 rounded-xl border border-border bg-muted/30 p-4 text-sm"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 p-4 text-sm"
                 >
-                  <Spinner className="size-4 shrink-0" />
-                  <span className="font-medium text-foreground">
-                    {t("正在确认付款与额度…", "Confirming payment and credits…")}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <Spinner className="size-4 shrink-0" />
+                    <span className="font-medium text-foreground">
+                      {t(
+                        "正在同步额度并进入工作台…",
+                        "Syncing credits & opening workspace…"
+                      )}
+                    </span>
+                  </div>
+                  <Button asChild size="xs" variant="outline">
+                    <Link to={href("workspace", { create: "1" })} replace>
+                      {t("进入工作台", "Workspace")}
+                    </Link>
+                  </Button>
                 </div>
               ) : (
                 <Alert variant="destructive">
@@ -828,8 +939,8 @@ export function SubscriptionCheckoutPage() {
             </CardContent>
           </Card>
         </PageWidth>
-        <LegalFooter />
-      </>
+        <LegalFooter className="mt-auto" />
+      </div>
     )
   }
 
@@ -955,7 +1066,7 @@ export function SubscriptionCheckoutPage() {
   }
 
   return (
-    <>
+    <div className="flex min-h-dvh flex-col">
       <TopBar title={t("套餐确认与支付 (USD)", "Package & payment (USD)")}>
         <BackLink to={href("workspace")}>
           {t("返回工作台", "Back to workspace")}
@@ -967,7 +1078,7 @@ export function SubscriptionCheckoutPage() {
         )}
       </TopBar>
 
-      <PageWidth className="grid max-w-6xl items-start gap-6 lg:grid-cols-12 lg:gap-8">
+      <PageWidth className="grid max-w-6xl flex-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
         {/* Left: Package Configurator */}
         <div className="flex flex-col gap-4 lg:col-span-7">
           {quoteParam && (
@@ -1500,7 +1611,6 @@ export function SubscriptionCheckoutPage() {
                   canSubmit={canSubmit}
                   returnTo={returnTo}
                   setBusy={setBusy}
-                  onCompleteSession={handleCompleteSession}
                 />
               </>
             ) : (
@@ -1520,7 +1630,7 @@ export function SubscriptionCheckoutPage() {
           </CardFooter>
         </Card>
       </PageWidth>
-      <LegalFooter />
-    </>
+      <LegalFooter className="mt-auto" />
+    </div>
   )
 }
