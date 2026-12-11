@@ -83,6 +83,7 @@ export type EntitlementBucket = {
   expiresAt?: string | null
   isRollover?: boolean
   idempotencyKey?: string | null
+  metadata?: Record<string, unknown>
   createdAt: string
 }
 

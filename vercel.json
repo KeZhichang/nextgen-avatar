@@ -6,6 +6,12 @@
     },
     "api/authorization-video-check.ts": {
       "maxDuration": 60
+    },
+    "api/stripe/subscription.ts": {
+      "maxDuration": 60
+    },
+    "api/stripe/webhook.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
@@ -15,6 +21,22 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/api/stripe/subscription-addons",
+      "destination": "/api/stripe/subscription?action=addons"
+    },
+    {
+      "source": "/api/stripe/subscription-checkout",
+      "destination": "/api/stripe/subscription?action=checkout"
+    },
+    {
+      "source": "/api/stripe/subscription-portal",
+      "destination": "/api/stripe/subscription?action=portal"
+    },
+    {
+      "source": "/api/stripe/subscription-status",
+      "destination": "/api/stripe/subscription?action=status"
+    },
     {
       "source": "/((?!api/|assets/|marketing/|portal-media/).*)",
       "destination": "/index.html"

@@ -9,6 +9,7 @@ export type StripeKeyMismatchReason =
 
 export type PublicClientEnv = {
   appEnv: AppEnv
+  subscriptionsEnabled: boolean
   isTestEnvironment: boolean
   enableMockData: boolean
   dataMode: string
@@ -30,6 +31,7 @@ export type ResolvedR2Env = {
 
 export type ResolvedRuntimeEnv = {
   appEnv: AppEnv
+  subscriptionsEnabled: boolean
   isProduction: boolean
   isStaging: boolean
   isLocal: boolean
@@ -223,6 +225,7 @@ export function resolveRuntimeEnv(
   const isStaging = appEnv === "staging"
   const isLocal = appEnv === "local"
   const isTestEnvironment = !isProduction
+  const subscriptionsEnabled = parseOptionalBool(pickScoped(env, appEnv, ["STRIPE_SUBSCRIPTIONS_ENABLED"])) === true
 
   const supabaseUrl = pickScoped(env, appEnv, [
     "VITE_SUPABASE_URL",
@@ -325,6 +328,7 @@ export function resolveRuntimeEnv(
 
   const client: PublicClientEnv = {
     appEnv,
+    subscriptionsEnabled,
     isTestEnvironment,
     enableMockData,
     dataMode,
@@ -340,6 +344,7 @@ export function resolveRuntimeEnv(
 
   return {
     appEnv,
+    subscriptionsEnabled,
     isProduction,
     isStaging,
     isLocal,

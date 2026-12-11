@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Plugin } from "vite"
 
 import { handleCatalogPricingRequest } from "../api/catalog/pricing.ts"
+import { handleSubscriptionCatalog } from "../api/catalog/subscriptions.ts"
 import { handleContentPlannerRequest } from "../api/content-planner/index.ts"
 import { handleDraftStorageRequest } from "../api/storage/draft.ts"
 import { handleAuthorizationVideoCheck } from "../api/authorization-video-check.ts"
@@ -21,6 +22,10 @@ export function publicApisPlugin(
       res.setHeader("Content-Type", "application/json; charset=utf-8")
       res.end(JSON.stringify({ error: "pricing_unavailable" }))
     })
+  }
+
+  const mountSubscriptionCatalog = (req: IncomingMessage, res: ServerResponse) => {
+    void handleSubscriptionCatalog(req, res, mergedEnv)
   }
 
   const mountDraft = (req: IncomingMessage, res: ServerResponse) => {
@@ -53,12 +58,14 @@ export function publicApisPlugin(
     name: "nextgen-public-apis",
     configureServer(server) {
       server.middlewares.use("/api/catalog/pricing", mountPricing)
+      server.middlewares.use("/api/catalog/subscriptions", mountSubscriptionCatalog)
       server.middlewares.use("/api/storage/draft", mountDraft)
       server.middlewares.use("/api/content-planner", mountPlanner)
       server.middlewares.use("/api/authorization-video-check", mountAuthorizationVideoCheck)
     },
     configurePreviewServer(server) {
       server.middlewares.use("/api/catalog/pricing", mountPricing)
+      server.middlewares.use("/api/catalog/subscriptions", mountSubscriptionCatalog)
       server.middlewares.use("/api/storage/draft", mountDraft)
       server.middlewares.use("/api/content-planner", mountPlanner)
       server.middlewares.use("/api/authorization-video-check", mountAuthorizationVideoCheck)

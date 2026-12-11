@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "@/lib/supabase"
+import { appRuntimeEnv } from "@/lib/app-env"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import { AnimatePresence, motion, useReducedMotion } from "motion/react"
@@ -135,6 +136,7 @@ function V6CreateWizardBody({
     avatars,
     defaultBrandProfile,
     entitlementSummary,
+    buckets,
     entitlementsError,
     refresh,
     createProjectDraft,
@@ -144,6 +146,15 @@ function V6CreateWizardBody({
     saveDraftAuthorization,
     submitProject,
   } = useV6Studio()
+  const trialStyle = useMemo<"presenter" | "cinematic">(() => {
+    const now = Date.now()
+    const available = buckets.filter((bucket) => bucket.entitlementType === "trial" && bucket.availableQty > 0 &&
+      (!isLiveSupabase || authUser?.isDemo || bucket.userId === authUser?.id) &&
+      new Date(bucket.effectiveAt).getTime() <= now && (!bucket.expiresAt || new Date(bucket.expiresAt).getTime() > now))
+      .sort((a, b) => (a.expiresAt ? new Date(a.expiresAt).getTime() : Infinity) - (b.expiresAt ? new Date(b.expiresAt).getTime() : Infinity) ||
+        new Date(a.effectiveAt).getTime() - new Date(b.effectiveAt).getTime() || new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+    return available[0]?.metadata?.style === "cinematic" ? "cinematic" : "presenter"
+  }, [buckets, authUser, isLiveSupabase])
   const navigate = useNavigate()
   const prefersReducedMotion = useReducedMotion()
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
@@ -251,6 +262,9 @@ function V6CreateWizardBody({
             },
           }
         }
+        if (loaded.entitlementType === "trial") {
+          loaded = { ...loaded, videoStyle: trialStyle }
+        }
         const loadedAvail =
           entitlementSummary[loaded.entitlementType]?.available ?? 0
         if (loadedAvail <= 0) {
@@ -267,7 +281,7 @@ function V6CreateWizardBody({
               ...loaded,
               entitlementType: fallbackEntitlement,
               videoStyle:
-                fallbackEntitlement === "cinematic" ? "cinematic" : "presenter",
+                fallbackEntitlement === "trial" ? trialStyle : fallbackEntitlement === "cinematic" ? "cinematic" : "presenter",
               isTrial: fallbackEntitlement === "trial",
             }
           }
@@ -297,7 +311,7 @@ function V6CreateWizardBody({
                 ? "trial"
                 : "presenter")
         const defaultStyle: "presenter" | "cinematic" =
-          defaultEntitlement === "cinematic" ? "cinematic" : "presenter"
+          defaultEntitlement === "trial" ? trialStyle : defaultEntitlement === "cinematic" ? "cinematic" : "presenter"
 
         const initialReuseDefault = Boolean(activeAvatar) && !forceNewAvatar && canReuseAuthorization && !revokedAvatars.has(activeAvatar?.id || "")
 
@@ -471,6 +485,7 @@ function V6CreateWizardBody({
     initialStep,
     projects,
     entitlementSummary,
+    trialStyle,
     forceNewAvatar,
     activeAvatar,
     avatars,
@@ -542,12 +557,47 @@ function V6CreateWizardBody({
           : 0
   const dueTodayDollars = extraTimeFee + scriptFee
   const dueTodayCents = Math.round(dueTodayDollars * 100)
-  const effectiveAddonPaidSessionId =
-    draft?.addonPaymentSessionId || addonPaidSessionId || null
-  const needsAddonPayment =
-    dueTodayCents > 0 && !effectiveAddonPaidSessionId
+  const secureAddons = appRuntimeEnv.subscriptionsEnabled && isLiveSupabase && !authUser?.isDemo
+  const [verifiedAddonPaidCents, setVerifiedAddonPaidCents] = useState(0)
+  const [checkingAddon, setCheckingAddon] = useState(true)
+  const [addonCheckFailed, setAddonCheckFailed] = useState(false)
+  const addonHandledRef = useRef(onAddonPaidHandled)
+  addonHandledRef.current = onAddonPaidHandled
+  const effectiveAddonPaidSessionId = draft?.addonPaymentSessionId || addonPaidSessionId || null
+  const needsAddonPayment = secureAddons ? dueTodayCents > verifiedAddonPaidCents : dueTodayCents > 0 && !effectiveAddonPaidSessionId
 
   useEffect(() => {
+    if (!secureAddons || !draft?.id) return
+    let active = true
+    const projectId = draft.id
+    const timer = window.setTimeout(() => {
+      setCheckingAddon(true)
+      setAddonCheckFailed(false)
+      void (async () => {
+      try {
+        const token = (await getSupabaseClient()?.auth.getSession())?.data.session?.access_token
+        if (!token) throw new Error("sign_in_required")
+        const params = new URLSearchParams({ project: projectId })
+        if (addonPaidSessionId) params.set("session", addonPaidSessionId)
+        const response = await fetch(`/api/stripe/subscription-addons?${params}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" })
+        const result = await response.json() as { state?: string; paidCents?: number }
+        if (!response.ok || result.state !== "verified" || typeof result.paidCents !== "number") throw new Error("addon_unverified")
+        if (!active) return
+        setVerifiedAddonPaidCents(result.paidCents)
+        if (addonPaidSessionId) {
+          toast.success(zh ? "加项付款已核实，可以继续提交。" : "Add-on payment verified. You can continue.")
+          addonHandledRef.current?.()
+        }
+      } catch {
+        if (active) setAddonCheckFailed(true)
+      } finally { if (active) setCheckingAddon(false) }
+      })()
+    }, 0)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [secureAddons, draft?.id, addonPaidSessionId, zh])
+
+  useEffect(() => {
+    if (secureAddons) return
     if (
       !addonPaidSessionId ||
       !draft ||
@@ -577,6 +627,7 @@ function V6CreateWizardBody({
       active = false
     }
   }, [
+    secureAddons,
     addonPaidSessionId,
     draft,
     dueTodayCents,
@@ -932,6 +983,10 @@ function V6CreateWizardBody({
     if (!validateStep(currentStep.id)) return
 
     if (isReview) {
+      if (secureAddons && (checkingAddon || addonCheckFailed)) {
+        toast.error(t("无法核实加项付款，请刷新后重试。", "Could not verify add-on payments. Refresh and try again."))
+        return
+      }
       if (!priorAuthorizationVideo &&
         (!consents.acceptSchedule1 || !consents.typedSignature.trim() || !draft.rawMaterials.authorizationVideo)) {
         setDirection(-1)
@@ -977,7 +1032,7 @@ function V6CreateWizardBody({
           if (isLiveSupabase && !authUser?.isDemo) {
             const session = await getSupabaseClient()?.auth.getSession()
             const token = session?.data.session?.access_token
-            const resp = await fetch("/api/stripe-preview/session", {
+            const resp = await fetch(secureAddons ? "/api/stripe/subscription-addons" : "/api/stripe-preview/session", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
@@ -985,6 +1040,7 @@ function V6CreateWizardBody({
               },
               body: JSON.stringify({
                 planId: "project-addons",
+                projectId: draft.id,
                 v6ProjectId: draft.id,
                 locale: zh ? "zh" : "en",
                 addons: addonLineItems,
@@ -992,7 +1048,14 @@ function V6CreateWizardBody({
             })
             const payload = (await resp.json().catch(() => ({}))) as {
               url?: string
+              state?: string
+              paidCents?: number
               error?: string
+            }
+            if (secureAddons && resp.ok && payload.state === "paid" && typeof payload.paidCents === "number") {
+              setVerifiedAddonPaidCents(payload.paidCents)
+              toast.success(t("加项费用已核实，请再次提交。", "Add-on balance verified. Please submit again."))
+              return
             }
             if (resp.ok && payload.url) {
               await saveProjectDraft(draft.id, {
@@ -1101,15 +1164,16 @@ function V6CreateWizardBody({
         })
         if (!result.ok) {
           const msg =
-            result.error === "insufficient_entitlement"
+            result.error.includes("insufficient_entitlement")
               ? t(
                   "该视频类型的剩余额度不足，请返回第 2 步购买后再提交。",
                   "You don't have enough credits left for this video style. Return to Step 2 to buy more."
                 )
-              : t(
-                  "提交未能完成，请稍后重试。",
-                  "We couldn't submit your request. Please try again."
-                )
+              : result.error.includes("addon_payment_required")
+                ? t("加项费用有变化，请刷新并重新确认后再提交。", "Your add-on balance changed. Refresh and review it before submitting.")
+                : result.error.includes("refund_review_required")
+                  ? t("退款正在核对中，请联系客户支持后继续。", "A refund is under review. Please contact support before continuing.")
+                  : t("提交未能完成，请稍后重试。", "We couldn't submit your request. Please try again.")
           setFieldErrors({ review: msg })
           toast.error(msg)
           return
@@ -1430,6 +1494,7 @@ function V6CreateWizardBody({
             projectId={draft.id}
             entitlementType={draft.entitlementType}
             entitlementSummary={entitlementSummary}
+            trialStyle={trialStyle}
             entitlementsError={entitlementsError}
             onRetryBalance={() => void refresh()}
             onSelectType={(entitlementType, videoStyle) =>

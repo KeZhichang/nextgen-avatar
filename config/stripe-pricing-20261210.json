@@ -1,0 +1,14 @@
+{
+  "version": "legal-2026-12-10",
+  "currency": "usd",
+  "trial": { "amount_cents": 3900, "style": "cinematic", "videos": 1 },
+  "overage": { "amount_cents": 1000, "additional_seconds": 30, "included_seconds": 60 },
+  "plans": [
+    { "style": "presenter", "videos_per_month": 4, "monthly": 17900, "quarterly": 50700, "yearly": 190800 },
+    { "style": "presenter", "videos_per_month": 8, "monthly": 27900, "quarterly": 80700, "yearly": 298800 },
+    { "style": "presenter", "videos_per_month": 12, "monthly": 37900, "quarterly": 107700, "yearly": 406800 },
+    { "style": "cinematic", "videos_per_month": 4, "monthly": 19900, "quarterly": 56700, "yearly": 214800 },
+    { "style": "cinematic", "videos_per_month": 8, "monthly": 29900, "quarterly": 86700, "yearly": 322800 },
+    { "style": "cinematic", "videos_per_month": 12, "monthly": 39900, "quarterly": 113700, "yearly": 430800 }
+  ]
+}

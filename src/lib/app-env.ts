@@ -2,6 +2,7 @@ export type AppEnv = "local" | "staging" | "production"
 
 export type PublicClientEnv = {
   appEnv: AppEnv
+  subscriptionsEnabled: boolean
   isTestEnvironment: boolean
   enableMockData: boolean
   dataMode: string
@@ -96,6 +97,7 @@ function normalizeFallbackEnv(): PublicClientEnv {
 
   return {
     appEnv,
+    subscriptionsEnabled: import.meta.env.VITE_STRIPE_SUBSCRIPTIONS_ENABLED === "true",
     isTestEnvironment: !isProduction,
     enableMockData,
     dataMode,

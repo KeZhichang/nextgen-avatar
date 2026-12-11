@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from "react"
+import { appRuntimeEnv } from "@/lib/app-env"
 import { BrandLoader } from "@/components/ui/brand-loader"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -36,6 +37,9 @@ const AuthPage = lazy(() =>
 )
 const CheckoutPage = lazy(() =>
   import("./purchase").then(({ CheckoutPage }) => ({ default: CheckoutPage }))
+)
+const SubscriptionCheckoutPage = lazy(() =>
+  import("./subscription-checkout").then(({ SubscriptionCheckoutPage }) => ({ default: SubscriptionCheckoutPage }))
 )
 const ClientConsoleShell = lazy(() =>
   import("./workspace").then(({ ClientConsoleShell }) => ({
@@ -450,7 +454,7 @@ export function PortalApp() {
                 />
                 <Route path="auth" element={<AuthPage />} />
                 <Route element={<RequireClientAuth />}>
-                  <Route path="checkout" element={<CheckoutPage />} />
+                  <Route path="checkout" element={appRuntimeEnv.subscriptionsEnabled ? <SubscriptionCheckoutPage /> : <CheckoutPage />} />
                   <Route path="create" element={<V6CreateWizardPage />} />
                   <Route element={<ClientConsoleShell />}>
                     <Route path="workspace" element={<WorkspacePage />} />

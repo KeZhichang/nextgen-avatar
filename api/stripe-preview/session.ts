@@ -110,6 +110,12 @@ export async function handleCheckoutSession(
   env: Record<string, string | undefined>,
   origin = resolveOrigin(req)
 ) {
+  // Legacy package and addon checkout accepts client-provided amounts. It must
+  // never remain available as a bypass when Stripe catalog subscriptions run.
+  if (runtimeEnv.subscriptionsEnabled && req.method === "POST") {
+    sendJson(res, 410, { error: "legacy_checkout_disabled" })
+    return
+  }
   if (req.method !== "POST" && req.method !== "GET") {
     sendJson(res, 405, { error: "method_not_allowed" })
     return
@@ -220,9 +226,8 @@ export async function handleCheckoutSession(
         return
       }
 
-      // The sandbox can fulfill a returning customer's order via the existing
-      // test RLS policies. Live payments require the server's credentials.
-      if (runtimeEnv.isProduction && !supabaseServiceRoleKey) {
+      // All paid orders and grants must be fulfilled with server credentials.
+      if (!supabaseServiceRoleKey) {
         sendJson(res, 503, { error: "checkout_unavailable" })
         return
       }
@@ -490,7 +495,7 @@ export async function handleCheckoutSession(
       let orderId: string | undefined
       if (status === "paid") {
         try {
-          if (runtimeEnv.isProduction && !supabaseServiceRoleKey) {
+          if (!supabaseServiceRoleKey) {
             throw new Error("checkout_unavailable")
           }
           orderId = await fulfillPackageCheckout(

@@ -1662,6 +1662,7 @@ export function StepVideoStyle({
   projectId,
   entitlementType,
   entitlementSummary,
+  trialStyle,
   entitlementsError,
   onRetryBalance,
   onSelectType,
@@ -1669,6 +1670,7 @@ export function StepVideoStyle({
   projectId: string
   entitlementType: "presenter" | "cinematic" | "trial"
   entitlementSummary: EntitlementSummaryMap
+  trialStyle: "presenter" | "cinematic"
   entitlementsError: string | null
   onRetryBalance: () => void
   onSelectType: (
@@ -1954,11 +1956,11 @@ export function StepVideoStyle({
               role="radio"
               tabIndex={0}
               aria-checked={entitlementType === "trial"}
-              onClick={() => onSelectType("trial", "presenter")}
+              onClick={() => onSelectType("trial", trialStyle)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault()
-                  onSelectType("trial", "presenter")
+                  onSelectType("trial", trialStyle)
                 }
               }}
               className={cn(
@@ -1995,10 +1997,9 @@ export function StepVideoStyle({
                     {t("新客尝鲜体验（1 条）", "Trial Credit (1 available)")}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {t(
-                      "按 AI 标准口播制作，提交消耗 1 条尝鲜额度。",
-                      "Produced as AI Presenter using your 1-time trial credit."
-                    )}
+                    {trialStyle === "cinematic"
+                      ? t("按电影版制作，提交消耗 1 条体验额度。", "Produced as Cinematic using your trial credit.")
+                      : t("按 AI 标准口播制作，提交消耗 1 条尝鲜额度。", "Produced as AI Presenter using your 1-time trial credit.")}
                   </span>
                 </div>
               </div>
@@ -2009,7 +2010,7 @@ export function StepVideoStyle({
                 className="relative z-10 shrink-0"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onSelectType("trial", "presenter")
+                  onSelectType("trial", trialStyle)
                 }}
               >
                 {entitlementType === "trial" && (

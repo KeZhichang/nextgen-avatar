@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc -b",
+    "test:stripe-subscriptions": "node --experimental-strip-types --experimental-loader ./tests/ts-source-loader.mjs --test tests/stripe-catalog.test.mjs tests/subscription-grants.test.mjs tests/stripe-subscription-events.test.mjs tests/subscription-checkout.test.mjs tests/subscription-refunds-addons.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

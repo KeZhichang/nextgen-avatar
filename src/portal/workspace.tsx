@@ -71,6 +71,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { appRuntimeEnv } from "@/lib/app-env"
+import { StripeBillingManager } from "./stripe-billing-manager"
 import {
   Table,
   TableBody,
@@ -979,8 +980,8 @@ export function WorkspacePage() {
               </CardFooter>
             </Card>
 
-            {/* Minimal Subscription Cancellation Entry at Bottom */}
-            <Card size="sm" className="shadow-xs">
+            {/* Stripe subscriptions must be cancelled with Stripe, not a local flag. */}
+            {appRuntimeEnv.subscriptionsEnabled ? <StripeBillingManager /> : <Card size="sm" className="shadow-xs">
               <CardContent className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
                 {cancelledSub ? (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -1066,7 +1067,7 @@ export function WorkspacePage() {
                   </>
                 )}
               </CardContent>
-            </Card>
+            </Card>}
           </div>
         )}
 

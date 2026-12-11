@@ -203,12 +203,13 @@ export function VideoDownloadDisclosureDialog({
   const [acknowledged, setAcknowledged] = useState(false)
   const [downloading, setDownloading] = useState(false)
 
-  useEffect(() => {
-    if (!open) {
+  function handleOpenChange(next: boolean) {
+    if (!next) {
       setAcknowledged(false)
       setDownloading(false)
     }
-  }, [open])
+    onOpenChange(next)
+  }
 
   async function handleConfirm() {
     if (!acknowledged || downloading) return
@@ -234,14 +235,14 @@ export function VideoDownloadDisclosureDialog({
         locale,
       })
       await onConfirmDownload()
-      onOpenChange(false)
+      handleOpenChange(false)
     } finally {
       setDownloading(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="text-base">

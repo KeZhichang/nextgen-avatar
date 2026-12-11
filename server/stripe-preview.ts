@@ -1,6 +1,11 @@
 import type { Plugin } from "vite"
 
 import type { ResolvedRuntimeEnv } from "../api/_lib/env.ts"
+import { handleSubscriptionCheckout } from "../api/_lib/subscription-checkout.ts"
+import { handleSubscriptionAddons } from "../api/_lib/subscription-addons.ts"
+import { handleSubscriptionStatus } from "../api/_lib/subscription-status.ts"
+import { handleSubscriptionPortal } from "../api/_lib/subscription-portal.ts"
+import { handleStripeWebhook } from "../api/stripe/webhook.ts"
 import { handleCheckoutSession } from "../api/stripe-preview/session.ts"
 
 export function stripePreviewPlugin(
@@ -8,6 +13,11 @@ export function stripePreviewPlugin(
   env: Record<string, string | undefined>
 ): Plugin {
   const configure: NonNullable<Plugin["configureServer"]> = (server) => {
+    server.middlewares.use("/api/stripe/subscription-checkout", (req, res) => { void handleSubscriptionCheckout(req, res, runtimeEnv) })
+    server.middlewares.use("/api/stripe/subscription-addons", (req, res) => { void handleSubscriptionAddons(req, res, env) })
+    server.middlewares.use("/api/stripe/subscription-status", (req, res) => { void handleSubscriptionStatus(req, res, env) })
+    server.middlewares.use("/api/stripe/subscription-portal", (req, res) => { void handleSubscriptionPortal(req, res, env) })
+    server.middlewares.use("/api/stripe/webhook", (req, res) => { void handleStripeWebhook(req, res, env) })
     server.middlewares.use("/api/stripe-preview/session", (req, res) => {
       const host = req.headers.host
       const origin = `http://${host}`

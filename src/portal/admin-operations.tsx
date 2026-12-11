@@ -114,6 +114,7 @@ import {
   type Plan,
 } from "./demo"
 import { ActionLink, DataPagination } from "./layout"
+import { StripeCatalogPanel } from "./stripe-catalog-panel"
 
 type PlanDraft = {
   id: string | null
@@ -578,6 +579,7 @@ export function PricingCatalogView() {
 
   return (
     <div className="flex flex-col gap-5">
+      <StripeCatalogPanel />
       {/* Product catalog tabs + toolbar */}
       <Tabs
         value={catalogTab}

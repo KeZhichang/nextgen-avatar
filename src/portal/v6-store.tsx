@@ -653,6 +653,7 @@ function mapBucketRow(row: AnyRow): EntitlementBucket {
     expiresAt: (row.expires_at as string | null) ?? null,
     isRollover: Boolean(row.is_rollover),
     idempotencyKey: (row.idempotency_key as string | null) ?? null,
+    metadata: (row.metadata as Record<string, unknown> | null) ?? undefined,
     createdAt: String(row.created_at ?? nowIso()),
   }
 }

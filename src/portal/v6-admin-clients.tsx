@@ -81,6 +81,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Spinner } from "@/components/ui/spinner"
 import { getSupabaseClient } from "@/lib/supabase"
+import { appRuntimeEnv } from "@/lib/app-env"
+import { V6RefundReview } from "./v6-refund-review"
 import {
   formatDollars,
   useDemo,
@@ -885,6 +887,7 @@ export function V6AdminClientsDirectory() {
                     <UserCheck className="size-3.5" aria-hidden="true" />
                     {t("授权资料", "Authorization")}
                   </TabsTrigger>
+                  {appRuntimeEnv.subscriptionsEnabled && <TabsTrigger value="refunds">{t("退款处理", "Refunds")}</TabsTrigger>}
                 </TabsList>
 
                 {/* Tab 1: V6 Projects & Billing */}
@@ -1199,6 +1202,7 @@ export function V6AdminClientsDirectory() {
                   </section>
                 </TabsContent>
 
+                {appRuntimeEnv.subscriptionsEnabled && <TabsContent value="refunds"><V6RefundReview key={activeClient.id} clientId={activeClient.id} /></TabsContent>}
                 <TabsContent value="authorization">
                   <V6AuthorizationReview key={activeClient.id} clientId={activeClient.id}
                     projects={activeClientData.clientProjects} consents={consents.filter((c) => c.userId === activeClient.id)}

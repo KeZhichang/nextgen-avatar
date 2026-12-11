@@ -3,6 +3,9 @@ import { createClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
 
 import { resolveRuntimeEnv } from "../_lib/env.js"
+import { handleStripeRefundEvent } from "../_lib/stripe-refunds.js"
+import { recordPaidAddon } from "../_lib/subscription-addon-events.js"
+import { handleStripeSubscriptionEvent, handleStripeTrialEvent } from "../_lib/stripe-subscription-events.js"
 import {
   checkoutPaymentExpansion,
   fulfillPackageCheckout,
@@ -33,16 +36,17 @@ async function readRawBody(req: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-export default async function handler(
+export async function handleStripeWebhook(
   req: IncomingMessage,
-  res: ServerResponse
+  res: ServerResponse,
+  env: Record<string, string | undefined> = process.env
 ) {
   if (req.method !== "POST") {
     sendJson(res, 405, { error: "method_not_allowed" })
     return
   }
 
-  const runtimeEnv = resolveRuntimeEnv(process.env)
+  const runtimeEnv = resolveRuntimeEnv(env)
   if (runtimeEnv.stripeSecretKeyError) {
     sendJson(res, 503, { error: runtimeEnv.stripeSecretKeyError })
     return
@@ -77,6 +81,33 @@ export default async function handler(
     return
   }
 
+  if (runtimeEnv.subscriptionsEnabled && event.livemode === runtimeEnv.isProduction &&
+      (event.type === "charge.refunded" || event.type === "refund.created" || event.type === "refund.updated" || event.type === "refund.failed")) {
+    try {
+      const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
+      const handled = await handleStripeRefundEvent(event, stripe, sb)
+      sendJson(res, 200, { received: true, handled })
+    } catch (error) {
+      console.error("[api/stripe/webhook] refund handling failed", error instanceof Error ? error.message : "error")
+      sendJson(res, 500, { error: "refund_handling_failed" })
+    }
+    return
+  }
+
+  if (runtimeEnv.subscriptionsEnabled && event.livemode === runtimeEnv.isProduction &&
+      (event.type === "invoice.paid" || event.type === "customer.subscription.created" ||
+       event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted")) {
+    try {
+      const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
+      const handled = await handleStripeSubscriptionEvent(event, stripe, sb)
+      sendJson(res, 200, { received: true, handled })
+    } catch (error) {
+      console.error("[api/stripe/webhook] subscription handling failed", error)
+      sendJson(res, 500, { error: "subscription_handling_failed" })
+    }
+    return
+  }
+
   if (
     event.type !== "checkout.session.completed" &&
     event.type !== "checkout.session.async_payment_succeeded"
@@ -89,6 +120,19 @@ export default async function handler(
     const session = await stripe.checkout.sessions.retrieve(event.data.object.id, {
       expand: checkoutPaymentExpansion,
     })
+    if (runtimeEnv.subscriptionsEnabled && session.livemode === runtimeEnv.isProduction && session.metadata?.purpose === "nextgen_project_addon") {
+      const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
+      await recordPaidAddon(session, sb)
+      sendJson(res, 200, { received: true })
+      return
+    }
+    if (runtimeEnv.subscriptionsEnabled && session.livemode === runtimeEnv.isProduction &&
+        session.metadata?.nextgen_subscription === "1" && session.metadata.nextgen_checkout_kind === "trial") {
+      const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
+      await handleStripeTrialEvent(event, stripe, sb)
+      sendJson(res, 200, { received: true })
+      return
+    }
     if (
       !isPackageCheckout(session) ||
       session.payment_status !== "paid" ||
@@ -108,11 +152,15 @@ export default async function handler(
       auth: { persistSession: false, autoRefreshToken: false },
     })
     const orderId = await fulfillPackageCheckout(
-      session, clientId, sb, runtimeEnv.appPublicUrl, process.env, true
+      session, clientId, sb, runtimeEnv.appPublicUrl, env, true
     )
     sendJson(res, 200, { received: true, orderId })
   } catch (error) {
     console.error("[api/stripe/webhook] Checkout fulfillment failed", error)
     sendJson(res, 500, { error: "checkout_fulfillment_failed" })
   }
+}
+
+export default function handler(req: IncomingMessage, res: ServerResponse) {
+  return handleStripeWebhook(req, res)
 }
