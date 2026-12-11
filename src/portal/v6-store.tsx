@@ -899,6 +899,14 @@ export type V6StudioContextValue = {
     projectId: string,
     patch: Partial<VideoProject>
   ) => Promise<VideoProject | null>
+  loadDraftAuthorization: (projectId: string, videoFileId: string | null) => Promise<ConsentRecord | null>
+  saveDraftAuthorization: (params: {
+    projectId: string
+    videoFileId: string | null
+    signerName: string
+    accepted: boolean
+    locale: "zh" | "en"
+  }) => Promise<void>
   submitProject: (params: {
     projectId: string
     consents: Array<{
@@ -1530,6 +1538,72 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     },
     [persistProjectDraft]
   )
+
+  const loadDraftAuthorization = useCallback(async (projectId: string, videoFileId: string | null) => {
+    const sb = getLiveClient()
+    let latest: ConsentRecord | null = null
+    if (sb) {
+      const { data, error } = await sb.from("consent_records").select("*")
+        .eq("user_id", activeUserId).eq("project_id", projectId)
+        .eq("consent_type", "likeness_voice_processing")
+        .order("accepted_at", { ascending: false }).limit(1)
+      if (error) throw error
+      if (data?.[0]) latest = mapConsentRow(data[0] as AnyRow)
+    } else if (isLiveSupabase) {
+      throw new Error("authentication_required")
+    } else {
+      latest = stateRef.current.consents.find((item) =>
+        item.userId === activeUserId && item.projectId === projectId && item.consentType === "likeness_voice_processing"
+      ) ?? null
+    }
+    if (!latest) return null
+    const matchesVideo = videoFileId ? latest.assetRefs.includes(videoFileId) : latest.assetRefs.length === 0
+    return matchesVideo ? latest : null
+  }, [activeUserId, getLiveClient, isLiveSupabase])
+
+  const saveDraftAuthorization = useCallback(async (params: {
+    projectId: string
+    videoFileId: string | null
+    signerName: string
+    accepted: boolean
+    locale: "zh" | "en"
+  }) => {
+    const sb = getLiveClient()
+    if (sb) {
+      const { data: id, error } = await sb.rpc("record_draft_authorization", {
+        p_project_id: params.projectId,
+        p_video_file_id: params.videoFileId,
+        p_signer_name: params.signerName.trim(),
+        p_accepted: params.accepted,
+        p_terms_version: V6_TERMS_VERSION,
+        p_locale: params.locale,
+      })
+      if (error) throw error
+      if (id) {
+        const { data, error: readError } = await sb.from("consent_records").select("*").eq("id", id).single()
+        if (readError || !data) throw readError ?? new Error("consent_read_failed")
+        const record = mapConsentRow(data as AnyRow)
+        updateLocal((current) => ({ ...current, consents: [record, ...current.consents.filter((item) => item.id !== record.id)] }))
+      }
+      return
+    }
+    if (isLiveSupabase) throw new Error("authentication_required")
+    const existing = stateRef.current.consents.find((item) =>
+      item.userId === activeUserId && item.projectId === params.projectId && item.consentType === "likeness_voice_processing"
+    )
+    if (!params.accepted && !existing) return
+    const assets = params.videoFileId ? [params.videoFileId] : []
+    if (existing && !existing.revokedAt && existing.accepted === params.accepted &&
+      existing.signerName === params.signerName.trim() && existing.termsVersion === V6_TERMS_VERSION &&
+      JSON.stringify(existing.assetRefs) === JSON.stringify(assets)) return
+    const record: ConsentRecord = {
+      id: makeId("consent"), userId: activeUserId, projectId: params.projectId,
+      consentType: "likeness_voice_processing", termsVersion: V6_TERMS_VERSION,
+      signerName: params.signerName.trim(), assetRefs: assets, accepted: params.accepted,
+      acceptedAt: nowIso(), revokedAt: null,
+    }
+    updateLocal((current) => ({ ...current, consents: [record, ...current.consents] }))
+  }, [activeUserId, getLiveClient, isLiveSupabase, updateLocal])
 
   const saveBrandProfile = useCallback(
     async (
@@ -3299,6 +3373,8 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       createProjectDraft,
       loadProjectDraft,
       saveProjectDraft,
+      loadDraftAuthorization,
+      saveDraftAuthorization,
       submitProject,
       cancelProject,
       selectCandidateImage,
@@ -3332,6 +3408,8 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
       createProjectDraft,
       loadProjectDraft,
       saveProjectDraft,
+      loadDraftAuthorization,
+      saveDraftAuthorization,
       submitProject,
       cancelProject,
       selectCandidateImage,

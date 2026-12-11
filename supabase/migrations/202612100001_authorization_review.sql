@@ -18,6 +18,7 @@ create index if not exists authorization_video_reviews_client_idx
   on public.authorization_video_reviews(client_id, acted_at desc);
 
 alter table public.authorization_video_reviews enable row level security;
+drop policy if exists authorization_video_reviews_read on public.authorization_video_reviews;
 create policy authorization_video_reviews_read on public.authorization_video_reviews
   for select to authenticated using (
     client_id = auth.uid() or public.has_team_permission('orders:view_all')

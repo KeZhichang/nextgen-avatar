@@ -72,6 +72,7 @@ import {
   createDefaultCreativeBrief,
   getMissingCreativeBriefReferences,
   V6_SUBMITTED_FIRST_TIME_NOTICE,
+  V6_TERMS_VERSION,
   v6SpringTransition,
   v6StepSlideVariants,
   type VideoProject,
@@ -139,6 +140,8 @@ function V6CreateWizardBody({
     createProjectDraft,
     loadProjectDraft,
     saveProjectDraft,
+    loadDraftAuthorization,
+    saveDraftAuthorization,
     submitProject,
   } = useV6Studio()
   const navigate = useNavigate()
@@ -429,6 +432,16 @@ function V6CreateWizardBody({
           rawMaterials: { ...loaded.rawMaterials, authorizationVideo: null } }
         toast.warning(zh ? "原授权已撤回，请重新录制授权并创建新形象。" : "The previous authorization was revoked. Record a new authorization and create a new avatar.")
       }
+      if (initialDraftId) {
+        const savedConsent = await loadDraftAuthorization(loaded.id, loaded.rawMaterials.authorizationVideo?.fileId ?? null)
+        if (savedConsent && !savedConsent.revokedAt) {
+          setConsents((current) => ({
+            ...current,
+            acceptSchedule1: savedConsent.accepted && savedConsent.termsVersion === V6_TERMS_VERSION,
+            typedSignature: savedConsent.signerName,
+          }))
+        }
+      }
       setDraft(loaded)
       const loadedSteps = ALL_STEP_DEFS.filter(
         (s) => !(loaded.usesExistingAvatar && s.firstTimeOnly)
@@ -470,6 +483,7 @@ function V6CreateWizardBody({
     createProjectDraft,
     initializationFailed,
     loadProjectDraft,
+    loadDraftAuthorization,
     onDraftCreated,
   ])
 
@@ -583,7 +597,7 @@ function V6CreateWizardBody({
   }
 
   function showDraftSaveError() {
-    toast.error(t("草稿未保存，请重试。", "Your draft couldn't be saved. Please try again."))
+    toast.error(t("草稿或授权信息未能完整保存，请重试。", "The draft or authorization could not be fully saved. Please try again."))
   }
 
   function handleToggleReuseAvatar(reuse: boolean) {
@@ -627,6 +641,15 @@ function V6CreateWizardBody({
       ...draft,
       currentStep: targetStepNum ?? stepIndex + 1,
     })
+    if (!priorAuthorizationVideo) {
+      await saveDraftAuthorization({
+        projectId: draft.id,
+        videoFileId: draft.rawMaterials.authorizationVideo?.fileId ?? null,
+        signerName: consents.typedSignature,
+        accepted: consents.acceptSchedule1 && Boolean(consents.typedSignature.trim()),
+        locale: zh ? "zh" : "en",
+      })
+    }
   }
 
   function validateStep(stepId: StepId): boolean {
@@ -873,16 +896,24 @@ function V6CreateWizardBody({
     return true
   }
 
-  function goToStepIndex(nextIdx: number, options?: { keepReturnFlag?: boolean }) {
+  async function goToStepIndex(nextIdx: number, options?: { keepReturnFlag?: boolean }) {
     if (pendingPhotoUploads || saving || submitting) return
     const clamped = Math.max(0, Math.min(visibleSteps.length - 1, nextIdx))
+    setSaving(true)
+    try {
+      await persistCurrent(clamped + 1)
+    } catch {
+      showDraftSaveError()
+      return
+    } finally {
+      setSaving(false)
+    }
     setDirection(clamped >= stepIndex ? 1 : -1)
     setStepIndex(clamped)
     setMaxReachedStepIndex((prev) => Math.max(prev, clamped))
     if (clamped === visibleSteps.length - 1 || !options?.keepReturnFlag) {
       setReturnToReview(false)
     }
-    void persistCurrent(clamped + 1).catch(showDraftSaveError)
     scrollToTop()
   }
 
@@ -891,6 +922,15 @@ function V6CreateWizardBody({
     if (!validateStep(currentStep.id)) return
 
     if (isReview) {
+      if (!priorAuthorizationVideo &&
+        (!consents.acceptSchedule1 || !consents.typedSignature.trim() || !draft.rawMaterials.authorizationVideo)) {
+        setDirection(-1)
+        setStepIndex(0)
+        setFieldErrors({ authorizationVideo: t("请先确认授权、签名并录制授权视频。", "Please confirm authorization, sign, and record your authorization video first.") })
+        toast.error(t("请先完成授权确认。", "Please complete the authorization first."))
+        scrollToTop()
+        return
+      }
       setSubmitting(true)
       try {
         await saveProjectDraft(draft.id, {
@@ -1077,25 +1117,25 @@ function V6CreateWizardBody({
       return
     }
 
-    goToStepIndex(stepIndex + 1)
+    void goToStepIndex(stepIndex + 1)
   }
 
   function handleReturnToReview() {
     if (!currentStep) return
     if (!validateStep(currentStep.id)) return
-    goToStepIndex(visibleSteps.length - 1)
+    void goToStepIndex(visibleSteps.length - 1)
   }
 
   function handleBack() {
     if (returnToReview && !isReview) {
-      goToStepIndex(visibleSteps.length - 1)
+      void goToStepIndex(visibleSteps.length - 1)
       return
     }
     if (stepIndex === 0) {
       void handleSaveAndExit()
       return
     }
-    goToStepIndex(stepIndex - 1)
+    void goToStepIndex(stepIndex - 1)
   }
 
   function handleJumpToStep(stepKey: string) {
@@ -1106,7 +1146,7 @@ function V6CreateWizardBody({
       setReturnToReview(true)
       setMaxReachedStepIndex(visibleSteps.length - 1)
     }
-    goToStepIndex(idx, { keepReturnFlag: fromReview })
+    void goToStepIndex(idx, { keepReturnFlag: fromReview })
   }
 
   function handleStepperChange(nextStepId: string) {
@@ -1123,7 +1163,7 @@ function V6CreateWizardBody({
       return
     }
     if (idx > stepIndex && !validateStep(currentStep.id)) return
-    goToStepIndex(idx)
+    void goToStepIndex(idx)
   }
 
   async function handleSaveAndExit() {

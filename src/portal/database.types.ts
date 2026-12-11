@@ -580,6 +580,10 @@ export interface Database {
       }
     }
     Functions: {
+      record_draft_authorization: {
+        Args: { p_project_id: string; p_video_file_id: string | null; p_signer_name: string; p_accepted: boolean; p_terms_version: string; p_locale: string }
+        Returns: string | null
+      }
       review_authorization_video: {
         Args: { p_project_id: string; p_video_file_id: string; p_decision: string; p_reason?: string }
         Returns: Database["public"]["Tables"]["authorization_video_reviews"]["Row"]

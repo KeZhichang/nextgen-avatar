@@ -99,7 +99,9 @@ export function V6AuthorizationReview({ clientId, projects, consents, live, canR
     {withVideos.map((project) => {
       const video = project.rawMaterials.authorizationVideo!
       const event = reviews.find((r) => r.video_file_id === video.fileId)
-      const signature = consents.find((c) => c.projectId === project.id && c.consentType === "likeness_voice_processing")
+      const relevantConsents = consents.filter((c) => c.projectId === project.id && c.consentType === "likeness_voice_processing")
+      const signature = relevantConsents.find((c) => c.assetRefs.includes(video.fileId)) ??
+        (project.status !== "draft" && project.status !== "payment_required" ? relevantConsents[0] : undefined)
       const revoked = event?.decision === "revoked" || Boolean(signature?.revokedAt)
       return <div key={project.id} className="space-y-3 rounded-xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -107,7 +109,12 @@ export function V6AuthorizationReview({ clientId, projects, consents, live, canR
           <Badge variant={revoked ? "destructive" : "secondary"}>{loadError ? t("状态不可用", "Status unavailable") : revoked ? t("已撤回", "Revoked") : event ? t("已人工审核", "Reviewed") : t("待人工审核", "Awaiting review")}</Badge>
         </div>
         <AuthorizationVideo fileId={video.fileId} />
-        <div className="text-xs text-muted-foreground">{t("已记录签署人", "Recorded signer")}: {signature?.signerName || t("尚无签署记录", "No signature record")} · {t("视频时长", "Video duration")}: {video.durationSec ? `${video.durationSec}s` : "—"}</div>
+        <div className="text-xs text-muted-foreground">
+          {signature?.accepted && !signature.revokedAt && !revoked
+            ? <>{t("已记录签署人", "Recorded signer")}: {signature.signerName} · {t("确认时间", "Confirmed")}: {new Date(signature.acceptedAt).toLocaleString(zh ? "zh-CN" : "en-US")}</>
+            : t("尚无有效签署记录", "No active signature record")}
+          {" · "}{t("视频时长", "Video duration")}: {video.durationSec ? `${video.durationSec}s` : "—"}
+        </div>
         {event && <p className="break-words text-xs text-muted-foreground">{t("操作时间", "Action time")}: {new Date(event.acted_at).toLocaleString(zh ? "zh-CN" : "en-US")} · {t("操作人", "Actor")}: {event.acted_by}{event.reason ? ` · ${t("原因", "Reason")}: ${event.reason}` : ""}</p>}
         {canReview && live && !loadError && !revoked && <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="outline" disabled={!!pendingId} onClick={() => void decide(project.id, "reviewed")}><ShieldCheck />{t("标记已审核", "Mark reviewed")}</Button>
