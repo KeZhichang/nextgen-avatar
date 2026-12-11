@@ -46,6 +46,60 @@ async function getOrCreateCustomer(stripe: Stripe, db: SupabaseClient, user: { i
   return customer.id
 }
 
+async function releaseStalePendingAttempts(stripe: Stripe, db: SupabaseClient, userId: string) {
+  const { data: pendingRows, error } = await db
+    .from("stripe_checkout_attempts")
+    .select("kind,token,stripe_checkout_session_id,updated_at")
+    .eq("user_id", userId)
+    .eq("status", "pending")
+  if (error || !Array.isArray(pendingRows) || pendingRows.length === 0) return
+
+  for (const row of pendingRows) {
+    const existingSessionId = typeof row.stripe_checkout_session_id === "string" ? row.stripe_checkout_session_id : ""
+    if (existingSessionId) {
+      const existing = await stripe.checkout.sessions.retrieve(existingSessionId).catch(() => null)
+      if (existing && (existing.status === "complete" || existing.payment_status === "paid")) {
+        throw new Error("checkout_already_paid")
+      }
+      if (existing && existing.status === "open") {
+        await stripe.checkout.sessions.expire(existing.id).catch(() => undefined)
+      }
+      await db.from("stripe_checkout_attempts")
+        .update({ status: "released", updated_at: new Date().toISOString() })
+        .eq("user_id", userId)
+        .eq("kind", row.kind)
+        .eq("token", row.token)
+        .eq("status", "pending")
+    } else {
+      const updatedMs = typeof row.updated_at === "string" ? Date.parse(row.updated_at) : 0
+      if (!updatedMs || Date.now() - updatedMs > 60_000) {
+        await db.from("stripe_checkout_attempts")
+          .update({ status: "released", updated_at: new Date().toISOString() })
+          .eq("user_id", userId)
+          .eq("kind", row.kind)
+          .eq("token", row.token)
+          .eq("status", "pending")
+      }
+    }
+  }
+}
+
+function buildAcceptancePayload(
+  locale: "zh" | "en",
+  trial: boolean,
+  lookupKey: string,
+  price: { amountCents: number; billingMonths: number; videosPerMonth: number; style: "presenter" | "cinematic" }
+) {
+  return {
+    locale, agreement: true, scripts: true, autoRenewal: !trial,
+    agreementText: CHECKOUT_AGREEMENT, scriptsText: CHECKOUT_SCRIPTS,
+    renewalConsentText: trial ? null : CHECKOUT_RENEWAL_CONSENT,
+    purchaseDisclosure: trial ? trialDisclosure(price.amountCents) : renewalDisclosure(price.billingMonths, price.amountCents),
+    lookupKey, amountCents: price.amountCents, billingMonths: price.billingMonths,
+    videosPerMonth: price.videosPerMonth, style: price.style,
+  }
+}
+
 export async function handleSubscriptionCheckout(
   req: Req, res: ServerResponse, runtime: ResolvedRuntimeEnv
 ) {
@@ -61,15 +115,22 @@ export async function handleSubscriptionCheckout(
 
   let input: Record<string, unknown>
   try { input = await readBody(req) } catch { send(res, 400, { error: "invalid_request" }); return }
+  const uiMode = input.uiMode === "elements" ? "elements" : "hosted"
+  const action = uiMode === "elements" && input.action === "accept" ? "accept" : "prepare"
   const lookupKey = typeof input.lookupKey === "string" ? input.lookupKey : ""
   const expectedPriceId = typeof input.priceId === "string" ? input.priceId : ""
   const expectedAmountCents = typeof input.amountCents === "number" ? input.amountCents : null
+  const expectedSessionId = typeof input.sessionId === "string" ? input.sessionId : ""
   const locale = input.locale === "zh" ? "zh" : "en"
   const accepted = input.consents && typeof input.consents === "object" ? input.consents as Record<string, unknown> : {}
   const trial = lookupKey === "nextgen_trial_once"
+
+  const requiresConsents = uiMode === "hosted" || action === "accept"
+  const consentsValid = accepted.agreement === true && accepted.scripts === true && (trial || accepted.autoRenewal === true)
   if (!/^nextgen_(?:trial_once|(?:presenter|cinematic)_\d+_(?:monthly|quarterly|yearly))$/.test(lookupKey) ||
       !/^price_[A-Za-z0-9]+$/.test(expectedPriceId) || !Number.isSafeInteger(expectedAmountCents) ||
-      accepted.agreement !== true || accepted.scripts !== true || (!trial && accepted.autoRenewal !== true)) {
+      (requiresConsents && !consentsValid) ||
+      (action === "accept" && !/^cs_(?:test|live)_[A-Za-z0-9]+$/.test(expectedSessionId))) {
     send(res, 400, { error: "invalid_selection_or_consents" }); return
   }
 
@@ -84,6 +145,45 @@ export async function handleSubscriptionCheckout(
   const db = createClient(runtime.supabaseUrl, runtime.supabaseServiceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
   const stripe = new Stripe(runtime.stripeSecretKey, { timeout: 15000, maxNetworkRetries: 1 })
   const kind = trial ? "trial" : "subscription"
+
+  if (action === "accept") {
+    try {
+      const attempt = await db.from("stripe_checkout_attempts")
+        .select("stripe_checkout_session_id")
+        .eq("user_id", user.id)
+        .eq("kind", kind)
+        .eq("stripe_checkout_session_id", expectedSessionId)
+        .eq("status", "pending")
+        .maybeSingle()
+      if (attempt.error || !attempt.data) {
+        send(res, 409, { error: "checkout_session_expired" }); return
+      }
+      const catalog = await readSubscriptionCatalog(stripe)
+      const price = catalog.find((item) => item.key === lookupKey)
+      if (!price || (trial ? price.billingMonths !== 0 : price.billingMonths === 0)) {
+        send(res, 400, { error: "price_unavailable" }); return
+      }
+      if (price.priceId !== expectedPriceId || price.amountCents !== expectedAmountCents) {
+        send(res, 409, { error: "price_changed" }); return
+      }
+      const record = await db.from("stripe_checkout_acceptances").upsert({
+        stripe_checkout_session_id: expectedSessionId,
+        user_id: user.id,
+        price_id: price.priceId,
+        terms_version: CHECKOUT_TERMS_VERSION,
+        ip_address: process.env.VERCEL ? (String(req.headers["x-vercel-forwarded-for"] || "").split(",")[0].trim() || null) : null,
+        disclosures: buildAcceptancePayload(locale, trial, lookupKey, price),
+      }, { onConflict: "stripe_checkout_session_id" })
+      if (record.error) throw new Error("checkout_acceptance_save_failed")
+      send(res, 200, { ok: true })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "checkout_failed"
+      console.error("[subscription-checkout:accept]", message)
+      send(res, 503, { error: "checkout_unavailable" })
+    }
+    return
+  }
+
   let reservation: string | null = null
   let sessionId: string | null = null
   try {
@@ -95,6 +195,7 @@ export async function handleSubscriptionCheckout(
     if (price.priceId !== expectedPriceId || price.amountCents !== expectedAmountCents) {
       send(res, 409, { error: "price_changed" }); return
     }
+    await releaseStalePendingAttempts(stripe, db, user.id)
     const reserved = await db.rpc("reserve_stripe_checkout", { p_user_id: user.id, p_kind: kind })
     if (reserved.error || typeof reserved.data !== "string") {
       const message = reserved.error?.message ?? "checkout_unavailable"
@@ -117,19 +218,25 @@ export async function handleSubscriptionCheckout(
     const metadata = { nextgen_subscription: "1", nextgen_user_id: user.id, nextgen_checkout_kind: kind, nextgen_reservation: reservation }
     const session = await stripe.checkout.sessions.create({
       mode: trial ? "payment" : "subscription",
+      ...(uiMode === "elements" ? { ui_mode: "elements" as const } : {}),
       customer: customerId,
       client_reference_id: user.id,
       locale,
       allowed_payment_method_types: ["card"],
       line_items: [{ price: price.priceId, quantity: 1 }],
       expires_at: Math.floor(Date.now() / 1000) + 30 * 60 + 10,
-      success_url: `${origin.origin}/${locale}/checkout?subscription_session={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin.origin}/${locale}/checkout?subscription_cancelled=1`,
+      ...(uiMode === "elements"
+        ? { return_url: `${origin.origin}/${locale}/checkout?subscription_session={CHECKOUT_SESSION_ID}` }
+        : {
+            success_url: `${origin.origin}/${locale}/checkout?subscription_session={CHECKOUT_SESSION_ID}`,
+            cancel_url: `${origin.origin}/${locale}/checkout?subscription_cancelled=1`,
+          }),
       metadata,
       ...(!trial ? { subscription_data: { metadata } } : {}),
     }, { idempotencyKey: `nextgen-checkout:${reservation}` })
     sessionId = session.id
-    if (!session.url || session.livemode !== runtime.isProduction || session.currency !== "usd" || session.amount_total !== price.amountCents) {
+    if (session.livemode !== runtime.isProduction || session.currency !== "usd" || session.amount_total !== price.amountCents ||
+        (uiMode === "elements" ? !session.client_secret : !session.url)) {
       throw new Error("invalid_stripe_checkout")
     }
     const attempt = await db.from("stripe_checkout_attempts").update({
@@ -138,18 +245,17 @@ export async function handleSubscriptionCheckout(
     })
       .eq("user_id", user.id).eq("kind", kind).eq("token", reservation).eq("status", "pending").select("user_id").maybeSingle()
     if (attempt.error || !attempt.data) throw new Error("checkout_reservation_lost")
+
+    if (uiMode === "elements") {
+      send(res, 200, { id: session.id, clientSecret: session.client_secret })
+      return
+    }
+
     const record = await db.from("stripe_checkout_acceptances").insert({
       stripe_checkout_session_id: session.id, user_id: user.id, price_id: price.priceId,
       terms_version: CHECKOUT_TERMS_VERSION,
       ip_address: process.env.VERCEL ? (String(req.headers["x-vercel-forwarded-for"] || "").split(",")[0].trim() || null) : null,
-      disclosures: {
-        locale, agreement: true, scripts: true, autoRenewal: !trial,
-        agreementText: CHECKOUT_AGREEMENT, scriptsText: CHECKOUT_SCRIPTS,
-        renewalConsentText: trial ? null : CHECKOUT_RENEWAL_CONSENT,
-        purchaseDisclosure: trial ? trialDisclosure(price.amountCents) : renewalDisclosure(price.billingMonths, price.amountCents),
-        lookupKey, amountCents: price.amountCents, billingMonths: price.billingMonths,
-        videosPerMonth: price.videosPerMonth, style: price.style,
-      },
+      disclosures: buildAcceptancePayload(locale, trial, lookupKey, price),
     })
     if (record.error) throw new Error("checkout_acceptance_save_failed")
     send(res, 200, { url: session.url })
@@ -159,7 +265,8 @@ export async function handleSubscriptionCheckout(
       .eq("user_id", user.id).eq("kind", kind).eq("token", reservation).eq("status", "pending")
     const message = error instanceof Error ? error.message : "checkout_failed"
     console.error("[subscription-checkout]", message)
-    send(res, message === "existing_subscription" ? 409 : 503, { error: message === "existing_subscription" ? message : "checkout_unavailable" })
+    const conflictErrors = new Set(["existing_subscription", "trial_ineligible", "checkout_in_progress", "checkout_already_paid"])
+    send(res, conflictErrors.has(message) ? 409 : 503, { error: conflictErrors.has(message) ? message : "checkout_unavailable" })
   }
 }
 

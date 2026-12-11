@@ -1,5 +1,23 @@
-import { useEffect, useState } from "react"
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react"
 import { Link, useSearchParams } from "react-router"
+import {
+  CheckoutElementsProvider,
+  ExpressCheckoutElement,
+  PaymentElement,
+  useCheckoutElements,
+} from "@stripe/react-stripe-js/checkout"
+import { loadStripe } from "@stripe/stripe-js/pure"
+import type {
+  Appearance,
+  StripeExpressCheckoutElementConfirmEvent,
+} from "@stripe/stripe-js"
 import { LayoutGroup, motion } from "motion/react"
 import {
   AlertCircle,
@@ -23,7 +41,9 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { appRuntimeEnv } from "@/lib/app-env"
 import { getSupabaseClient } from "@/lib/supabase"
 import type { SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
 import { formatDollars, useDemo, usePortal } from "./demo"
@@ -33,12 +53,60 @@ import { AppMorphIcon, checkoutPlanMorphIcons } from "./morph-icons"
 
 type StyleKind = "presenter" | "cinematic"
 type BillingMonths = 1 | 3 | 12
+type CheckoutSessionInit = { id: string; clientSecret: string }
 
 const springTransition = {
   type: "spring" as const,
   stiffness: 420,
   damping: 34,
   mass: 0.88,
+}
+
+const stripeAppearance: Appearance = {
+  theme: "stripe",
+  variables: {
+    colorPrimary: "#181818",
+    colorBackground: "#ffffff",
+    colorText: "#181818",
+    colorTextSecondary: "#585753",
+    colorDanger: "#dc2626",
+    fontFamily:
+      '"Manrope Variable", "PingFang SC", "Noto Sans SC", system-ui, sans-serif',
+    spacingUnit: "4px",
+    borderRadius: "8px",
+  },
+  rules: { ".Input": { border: "1px solid #cac8c0", boxShadow: "none" } },
+}
+
+const expressCheckoutOptions = {
+  buttonHeight: 44,
+  buttonTheme: { applePay: "black" as const },
+  buttonType: { applePay: "buy" as const },
+  layout: { maxColumns: 1, maxRows: 1 },
+  paymentMethodOrder: ["apple_pay"],
+  paymentMethods: {
+    applePay: "auto" as const,
+    googlePay: "never" as const,
+    link: "never" as const,
+    paypal: "never" as const,
+    amazonPay: "never" as const,
+    klarna: "never" as const,
+  },
+}
+
+const paymentElementOptions = {
+  layout: { type: "accordion" as const, defaultCollapsed: false },
+  paymentMethodOrder: ["card"],
+  wallets: { applePay: "never" as const, googlePay: "never" as const },
+}
+
+function subscribeToViewportResize(onResize: () => void) {
+  window.addEventListener("resize", onResize)
+  return () => window.removeEventListener("resize", onResize)
+}
+
+function getRootFontSize() {
+  return getComputedStyle(document.documentElement).fontSize
 }
 
 async function readAccessToken() {
@@ -64,10 +132,421 @@ function matchRequestedCatalogItem(
   })
 }
 
+function PaymentFormSkeleton() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-3">
+      <Skeleton className="h-10 w-full motion-reduce:animate-none" />
+      <Skeleton className="h-24 w-full motion-reduce:animate-none" />
+      <Skeleton className="h-11 w-full motion-reduce:animate-none" />
+    </div>
+  )
+}
+
+function EmbeddedSubscriptionForm({
+  session,
+  price,
+  canSubmit,
+  returnTo,
+  setBusy,
+  retry,
+  onCompleteSession,
+}: {
+  session: CheckoutSessionInit
+  price: SubscriptionCatalogPrice
+  canSubmit: boolean
+  returnTo: string
+  setBusy: (busy: boolean) => void
+  retry: () => void
+  onCompleteSession: (sessionId: string) => void
+}) {
+  const { t, locale } = usePortal()
+  const result = useCheckoutElements()
+  const [error, setError] = useState("")
+  const [submittingState, setSubmittingState] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [walletVisible, setWalletVisible] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const submitting = useRef(false)
+
+  async function confirm(wallet?: StripeExpressCheckoutElementConfirmEvent) {
+    if (result.type !== "success" || submitting.current || !canSubmit) return
+    submitting.current = true
+    setSubmittingState(true)
+    setBusy(true)
+    setError("")
+    try {
+      const access = await readAccessToken()
+      if (!access) {
+        setError(t("请先登录后继续。", "Please sign in to continue."))
+        return
+      }
+      if (
+        returnTo.startsWith(`/${locale}/`) &&
+        !returnTo.startsWith(`/${locale}//`)
+      ) {
+        window.sessionStorage.setItem("nextgen_subscription_return", returnTo)
+      }
+      const isTrial = price.billingMonths === 0
+      const acceptRes = await fetch("/api/stripe/subscription-checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${access}`,
+        },
+        body: JSON.stringify({
+          uiMode: "elements",
+          action: "accept",
+          sessionId: session.id,
+          lookupKey: price.key,
+          priceId: price.priceId,
+          amountCents: price.amountCents,
+          locale,
+          consents: {
+            agreement: true,
+            scripts: true,
+            autoRenewal: isTrial ? false : true,
+          },
+        }),
+      })
+      if (!acceptRes.ok) {
+        const acceptPayload = (await acceptRes.json().catch(() => null)) as {
+          error?: string
+        } | null
+        if (
+          acceptPayload?.error === "checkout_session_expired" ||
+          acceptPayload?.error === "price_changed"
+        ) {
+          retry()
+          return
+        }
+        setError(
+          t(
+            "无法确认条款记录，请刷新页面后重试。",
+            "Could not record consent. Please refresh and try again."
+          )
+        )
+        return
+      }
+
+      const response = await result.checkout.confirm({
+        redirect: "if_required",
+        expressCheckoutConfirmEvent: wallet,
+      })
+      if (response.type === "error") {
+        setError(
+          response.error.message ||
+            t(
+              "付款未能完成，请检查卡信息后重试。",
+              "Payment couldn't be completed. Please check your details and try again."
+            )
+        )
+      } else {
+        onCompleteSession(session.id)
+      }
+    } catch {
+      setError(
+        t(
+          "暂时无法确认付款，请重试。",
+          "Couldn't verify the payment. Please try again."
+        )
+      )
+    } finally {
+      submitting.current = false
+      setSubmittingState(false)
+      setBusy(false)
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void confirm()
+  }
+
+  if (result.type === "loading") return <PaymentFormSkeleton />
+  if (result.type === "error" || loadFailed) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle aria-hidden="true" />
+        <AlertDescription className="flex flex-col gap-3">
+          <span>
+            {t(
+              "暂时无法载入 Stripe 付款表单。",
+              "Couldn't load the Stripe payment form."
+            )}
+          </span>
+          <div>
+            <Button variant="outline" size="xs" type="button" onClick={retry}>
+              <RefreshCw data-icon="inline-start" aria-hidden="true" />
+              {t("重试", "Retry")}
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  return (
+    <form className="relative flex min-w-0 flex-col gap-3.5" onSubmit={handleSubmit}>
+      <div
+        className={
+          walletVisible ? "" : "pointer-events-none absolute inset-x-0 h-0 overflow-hidden"
+        }
+        aria-hidden={!walletVisible}
+      >
+        <ExpressCheckoutElement
+          options={expressCheckoutOptions}
+          onReady={(event) =>
+            setWalletVisible(Boolean(event.availablePaymentMethods?.applePay))
+          }
+          onConfirm={(event) => void confirm(event)}
+        />
+      </div>
+      {walletVisible && <Separator />}
+      {!ready && <PaymentFormSkeleton />}
+      <PaymentElement
+        options={paymentElementOptions}
+        onReady={() => setReady(true)}
+        onLoadError={() => setLoadFailed(true)}
+      />
+      {error && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {!appRuntimeEnv.stripePublishableKey.startsWith("pk_live_") && (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            "测试支付模式，请使用测试卡完成验证。",
+            "Test mode. Use a Stripe test card to complete payment."
+          )}
+        </p>
+      )}
+      <Button
+        type="submit"
+        size="lg"
+        className="min-h-11 w-full"
+        disabled={!ready || submittingState || !canSubmit}
+      >
+        {submittingState ? (
+          <>
+            <Spinner data-icon="inline-start" />
+            {t("正在确认付款…", "Confirming payment…")}
+          </>
+        ) : (
+          <>
+            <LockKeyhole data-icon="inline-start" aria-hidden="true" />
+            {t(
+              `支付 ${formatDollars(price.amountCents / 100)}`,
+              `Pay ${formatDollars(price.amountCents / 100)}`
+            )}
+          </>
+        )}
+      </Button>
+    </form>
+  )
+}
+
+function EmbeddedSubscriptionPayment({
+  price,
+  canSubmit,
+  returnTo,
+  setBusy,
+  onCompleteSession,
+}: {
+  price: SubscriptionCatalogPrice
+  canSubmit: boolean
+  returnTo: string
+  setBusy: (busy: boolean) => void
+  onCompleteSession: (sessionId: string) => void
+}) {
+  const { t, href, locale } = usePortal()
+  const publishableKey = appRuntimeEnv.stripePublishableKey
+  const [session, setSession] = useState<CheckoutSessionInit>()
+  const [failedCode, setFailedCode] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [stripe] = useState(() =>
+    publishableKey ? loadStripe(publishableKey, { locale }) : null
+  )
+  const fontSizeBase = useSyncExternalStore(
+    subscribeToViewportResize,
+    getRootFontSize,
+    () => "16px"
+  )
+
+  useEffect(() => {
+    if (!publishableKey) return
+    const abort = new AbortController()
+    let retryTimer = 0
+    const startTimer = window.setTimeout(async () => {
+      const prepare = async (allowRetry: boolean): Promise<void> => {
+        try {
+          const access = await readAccessToken()
+          if (!access) {
+            if (!abort.signal.aborted) setFailedCode("signin")
+            return
+          }
+          const response = await fetch("/api/stripe/subscription-checkout", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${access}`,
+            },
+            body: JSON.stringify({
+              uiMode: "elements",
+              action: "prepare",
+              lookupKey: price.key,
+              priceId: price.priceId,
+              amountCents: price.amountCents,
+              locale,
+            }),
+            signal: abort.signal,
+          })
+          if (!response.ok) {
+            const payload = (await response.json().catch(() => null)) as {
+              error?: string
+            } | null
+            if (payload?.error === "checkout_in_progress" && allowRetry && !abort.signal.aborted) {
+              retryTimer = window.setTimeout(() => void prepare(false), 450)
+              return
+            }
+            if (!abort.signal.aborted) {
+              setFailedCode(payload?.error ?? "unavailable")
+            }
+            return
+          }
+          const result = (await response.json()) as CheckoutSessionInit
+          if (!abort.signal.aborted) {
+            setFailedCode(null)
+            setSession(result)
+          }
+        } catch {
+          if (!abort.signal.aborted) setFailedCode("unavailable")
+        }
+      }
+      await prepare(true)
+    }, 180)
+
+    return () => {
+      window.clearTimeout(startTimer)
+      window.clearTimeout(retryTimer)
+      abort.abort()
+    }
+  }, [publishableKey, price.key, price.priceId, price.amountCents, locale, attempt])
+
+  const providerOptions = useMemo(
+    () =>
+      session
+        ? {
+            clientSecret: session.clientSecret,
+            elementsOptions: {
+              appearance: {
+                ...stripeAppearance,
+                variables: { ...stripeAppearance.variables, fontSizeBase },
+              },
+            },
+          }
+        : null,
+    [session, fontSizeBase]
+  )
+
+  function retry() {
+    setFailedCode(null)
+    setSession(undefined)
+    setAttempt((value) => value + 1)
+  }
+
+  if (!publishableKey || !stripe) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle aria-hidden="true" />
+        <AlertDescription>
+          {t("Stripe 公钥未配置，暂无法载入收银台。", "Stripe publishable key is not configured.")}
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  if (failedCode) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle aria-hidden="true" />
+        <AlertDescription className="flex flex-col gap-2.5">
+          <span>
+            {failedCode === "signin"
+              ? t("请先登录后继续。", "Please sign in to continue.")
+              : failedCode === "existing_subscription"
+                ? t(
+                    "已有生效订阅，请前往工作台「管理订阅」调整。",
+                    "You already have an active subscription. Manage it in Workspace."
+                  )
+                : failedCode === "trial_ineligible"
+                  ? t(
+                      "体验单限新客首单一次，请选择其他套餐。",
+                      "Trial is limited to one per new account. Please choose another plan."
+                    )
+                  : failedCode === "checkout_already_paid"
+                    ? t(
+                        "上一笔结账已完成付款，请前往工作台确认额度。",
+                        "Your previous checkout was already paid. Check your workspace credits."
+                      )
+                    : failedCode === "price_changed"
+                      ? t(
+                          "价格刚有更新，请刷新页面后重试。",
+                          "Price updated. Refresh the page and try again."
+                        )
+                      : t(
+                          "暂时无法连接 Stripe 收银台，请重试。",
+                          "Couldn't load Stripe checkout. Please try again."
+                        )}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {failedCode === "signin" ? (
+              <Button asChild size="xs" variant="outline">
+                <Link to={href("auth")}>{t("前往登录", "Sign in")}</Link>
+              </Button>
+            ) : failedCode === "existing_subscription" ||
+              failedCode === "checkout_already_paid" ? (
+              <Button asChild size="xs" variant="outline">
+                <Link to={href("workspace")}>{t("前往工作台", "Workspace")}</Link>
+              </Button>
+            ) : failedCode !== "trial_ineligible" ? (
+              <Button type="button" size="xs" variant="outline" onClick={retry}>
+                <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                {t("重试", "Retry")}
+              </Button>
+            ) : null}
+          </div>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  if (!session || !providerOptions) return <PaymentFormSkeleton />
+
+  return (
+    <CheckoutElementsProvider
+      key={session.id}
+      stripe={stripe}
+      options={providerOptions}
+    >
+      <EmbeddedSubscriptionForm
+        session={session}
+        price={price}
+        canSubmit={canSubmit}
+        returnTo={returnTo}
+        setBusy={setBusy}
+        retry={retry}
+        onCompleteSession={onCompleteSession}
+      />
+    </CheckoutElementsProvider>
+  )
+}
+
 export function SubscriptionCheckoutPage() {
   const { t, zh, href, locale } = usePortal()
   const { data, authUser } = useDemo()
-  const [query] = useSearchParams()
+  const [query, setQuery] = useSearchParams()
 
   const [prices, setPrices] = useState<SubscriptionCatalogPrice[]>([])
   const [catalogLoading, setCatalogLoading] = useState(true)
@@ -79,13 +558,13 @@ export function SubscriptionCheckoutPage() {
   const [billingMonths, setBillingMonths] = useState<BillingMonths>(1)
 
   const [acceptedTerms, setAcceptedTerms] = useState(false)
-  const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
 
   const sessionId = query.get("subscription_session")
   const cancelledCheckout = query.get("subscription_cancelled") === "1"
   const quoteParam = query.get("quote")
   const requestedPlan = query.get("plan") ?? ""
+  const returnTo = query.get("returnTo") ?? ""
 
   const [paymentState, setPaymentState] = useState<
     "pending" | "complete" | "expired" | "error"
@@ -173,12 +652,8 @@ export function SubscriptionCheckoutPage() {
     }
   }, [sessionId])
 
-  function resetSelectionState() {
-    setAcceptedTerms(false)
-    setError("")
-  }
-
   function selectPlanKey(nextKey: string) {
+    if (busy) return
     setSelected(nextKey)
     const found = prices.find((item) => item.key === nextKey)
     if (found && found.billingMonths > 0) {
@@ -191,10 +666,11 @@ export function SubscriptionCheckoutPage() {
         setBillingMonths(found.billingMonths)
       }
     }
-    resetSelectionState()
+    setAcceptedTerms(false)
   }
 
   function selectStyle(nextStyle: StyleKind) {
+    if (busy) return
     setPreferredStyle(nextStyle)
     const currentCount = price && price.billingMonths > 0 ? price.videosPerMonth : 4
     const target =
@@ -213,10 +689,11 @@ export function SubscriptionCheckoutPage() {
     if (target) {
       setSelected(target.key)
     }
-    resetSelectionState()
+    setAcceptedTerms(false)
   }
 
   function selectBilling(nextMonths: BillingMonths) {
+    if (busy) return
     setBillingMonths(nextMonths)
     const targetStyle =
       price && price.billingMonths > 0 ? price.style : preferredStyle
@@ -235,59 +712,19 @@ export function SubscriptionCheckoutPage() {
     if (target) {
       setSelected(target.key)
     }
-    resetSelectionState()
+    setAcceptedTerms(false)
   }
 
-  async function startCheckout() {
-    if (!price || busy) return
-    setBusy(true)
-    setError("")
-    try {
-      const access = await readAccessToken()
-      if (!access) {
-        setError("signin")
-        return
-      }
-      const returnTo = query.get("returnTo") ?? ""
-      if (
-        returnTo.startsWith(`/${locale}/`) &&
-        !returnTo.startsWith(`/${locale}//`)
-      ) {
-        window.sessionStorage.setItem("nextgen_subscription_return", returnTo)
-      }
-      const isTrial = price.billingMonths === 0
-      const response = await fetch("/api/stripe/subscription-checkout", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${access}`,
-        },
-        body: JSON.stringify({
-          lookupKey: price.key,
-          priceId: price.priceId,
-          amountCents: price.amountCents,
-          locale,
-          consents: {
-            agreement: acceptedTerms,
-            scripts: acceptedTerms,
-            autoRenewal: isTrial ? false : acceptedTerms,
-          },
-        }),
-      })
-      const payload = (await response.json().catch(() => ({}))) as {
-        url?: string
-        error?: string
-      }
-      if (!response.ok || !payload.url) {
-        setError(payload.error ?? "unavailable")
-        return
-      }
-      window.location.assign(payload.url)
-    } catch {
-      setError("unavailable")
-    } finally {
-      setBusy(false)
-    }
+  function handleCompleteSession(completedSessionId: string) {
+    setQuery(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete("subscription_cancelled")
+        next.set("subscription_session", completedSessionId)
+        return next
+      },
+      { replace: true }
+    )
   }
 
   if (sessionId) {
@@ -366,12 +803,20 @@ export function SubscriptionCheckoutPage() {
                   <AlertDescription className="flex flex-col gap-3">
                     <span>
                       {paymentState === "expired"
-                        ? t("未发生扣款，请重新选择套餐。", "You were not charged. Please choose a plan again.")
-                        : t("请确认已登录原账号后重试或联系支持。", "Sign in with the purchasing account and retry.")}
+                        ? t(
+                            "未发生扣款，请重新选择套餐。",
+                            "You were not charged. Please choose a plan again."
+                          )
+                        : t(
+                            "请确认已登录原账号后重试或联系支持。",
+                            "Sign in with the purchasing account and retry."
+                          )}
                     </span>
                     <div className="flex flex-wrap gap-2">
                       <Button asChild size="sm" variant="outline">
-                        <Link to={href("checkout")}>{t("返回套餐页", "Back to checkout")}</Link>
+                        <Link to={href("checkout")}>
+                          {t("返回套餐页", "Back to checkout")}
+                        </Link>
                       </Button>
                       <Button asChild size="sm" variant="ghost">
                         <Link to={href("workspace")}>{t("工作台", "Workspace")}</Link>
@@ -509,28 +954,6 @@ export function SubscriptionCheckoutPage() {
     return `${styleName} · ${item.videosPerMonth} ${t("条/月", "videos/mo")}（${cycleName}）`
   }
 
-  function renderErrorText(code: string) {
-    if (code === "signin") {
-      return t("请先登录后继续。", "Please sign in to continue.")
-    }
-    if (code === "price_changed") {
-      return t("价格刚有更新，请刷新页面后重试。", "Price updated. Refresh and try again.")
-    }
-    if (code === "existing_subscription") {
-      return t(
-        "已有生效订阅，请前往工作台「管理订阅」调整。",
-        "You already have an active subscription. Manage it in Workspace."
-      )
-    }
-    if (code === "trial_ineligible") {
-      return t("体验单限新客首单一次。", "Trial is limited to one per new account.")
-    }
-    if (code === "checkout_in_progress") {
-      return t("已有结账进行中，请完成支付或稍后再试。", "Checkout in progress. Complete it or retry shortly.")
-    }
-    return t("暂时无法打开支付页面，请稍后重试。", "Checkout unavailable. Please try again.")
-  }
-
   return (
     <>
       <TopBar title={t("套餐确认与支付 (USD)", "Package & payment (USD)")}>
@@ -582,7 +1005,10 @@ export function SubscriptionCheckoutPage() {
               </AlertTitle>
               <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {t("请检查网络或 Stripe 配置后重试。", "Check connection or Stripe config and retry.")}
+                  {t(
+                    "请检查网络或 Stripe 配置后重试。",
+                    "Check connection or Stripe config and retry."
+                  )}
                 </span>
                 <Button
                   type="button"
@@ -962,14 +1388,14 @@ export function SubscriptionCheckoutPage() {
           </Card>
         </div>
 
-        {/* Right: Sticky Order Summary */}
+        {/* Right: Sticky Order Summary + Embedded Stripe Checkout */}
         <Card className="gap-0 py-0 shadow-xs lg:sticky lg:top-20 lg:col-span-5">
           <CardHeader className="border-b px-6 py-4">
             <CardTitle className="text-base font-semibold">
               <h2>{t("订单摘要", "Order summary")}</h2>
             </CardTitle>
             <CardDescription className="text-xs">
-              {t("USD · Stripe 安全结账", "USD · Stripe checkout")}
+              {t("USD · 安全加密结账", "USD · Encrypted checkout")}
             </CardDescription>
             <CardAction>
               <Badge variant="secondary" className="gap-1">
@@ -1037,7 +1463,6 @@ export function SubscriptionCheckoutPage() {
                   </div>
                 </div>
 
-                {/* Single Unified Consent Entry */}
                 <LegalCheckboxRow
                   id="sub-checkout-unified-consent"
                   checked={acceptedTerms}
@@ -1069,50 +1494,14 @@ export function SubscriptionCheckoutPage() {
                   )}
                 </LegalCheckboxRow>
 
-                {error && (
-                  <Alert variant="destructive">
-                    <AlertCircle aria-hidden="true" />
-                    <AlertDescription className="flex flex-col gap-2">
-                      <span>{renderErrorText(error)}</span>
-                      {error === "signin" && (
-                        <div>
-                          <Button asChild size="xs" variant="outline">
-                            <Link to={href("auth")}>{t("前往登录", "Sign in")}</Link>
-                          </Button>
-                        </div>
-                      )}
-                      {error === "existing_subscription" && (
-                        <div>
-                          <Button asChild size="xs" variant="outline">
-                            <Link to={href("workspace")}>
-                              {t("管理订阅", "Manage in Workspace")}
-                            </Link>
-                          </Button>
-                        </div>
-                      )}
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-                <Button
-                  type="button"
-                  size="lg"
-                  className="w-full"
-                  disabled={!canSubmit}
-                  onClick={() => void startCheckout()}
-                >
-                  {busy ? (
-                    <>
-                      <Spinner data-icon="inline-start" />
-                      {t("正在打开支付…", "Opening checkout…")}
-                    </>
-                  ) : (
-                    <>
-                      <LockKeyhole data-icon="inline-start" aria-hidden="true" />
-                      {t("前往安全支付", "Continue to payment")}
-                    </>
-                  )}
-                </Button>
+                <EmbeddedSubscriptionPayment
+                  key={`${locale}:${price.key}:${price.priceId}:${price.amountCents}`}
+                  price={price}
+                  canSubmit={canSubmit}
+                  returnTo={returnTo}
+                  setBusy={setBusy}
+                  onCompleteSession={handleCompleteSession}
+                />
               </>
             ) : (
               <p className="py-6 text-center text-xs text-muted-foreground">
@@ -1125,8 +1514,8 @@ export function SubscriptionCheckoutPage() {
 
           <CardFooter className="justify-center border-t bg-muted/20 px-6 py-3 text-xs text-muted-foreground">
             {t(
-              "税费及续费日期以 Stripe 结账页为准",
-              "Taxes and renewal dates are shown at Stripe checkout"
+              "付款后自动发放额度，可在工作台管理订阅与账单",
+              "Credits unlock automatically. Manage billing anytime in Workspace"
             )}
           </CardFooter>
         </Card>

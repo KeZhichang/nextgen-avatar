@@ -45,3 +45,31 @@ test("public subscription endpoints share one Vercel function", async () => {
   await subscriptionRouter({ method: "POST", url: "/api/stripe/subscription?action=unknown", headers: {} }, res)
   assert.equal(res.statusCode, 404)
 })
+test("elements accept action still requires all legal consents and a valid session id", async () => {
+  const resMissingConsents = response()
+  await handleSubscriptionCheckout({method:"POST",headers:{authorization:"Bearer fake"},body:{
+    uiMode:"elements", action:"accept", sessionId:"cs_test_123456",
+    lookupKey:"nextgen_presenter_4_monthly", priceId:"price_123", amountCents:17900,
+    consents:{agreement:true,scripts:true,autoRenewal:false},
+  }},resMissingConsents,{...runtime,subscriptionsEnabled:true})
+  assert.equal(resMissingConsents.statusCode, 400)
+  assert.equal(resMissingConsents.body.error, "invalid_selection_or_consents")
+
+  const resBadSession = response()
+  await handleSubscriptionCheckout({method:"POST",headers:{authorization:"Bearer fake"},body:{
+    uiMode:"elements", action:"accept", sessionId:"bad_id",
+    lookupKey:"nextgen_presenter_4_monthly", priceId:"price_123", amountCents:17900,
+    consents:{agreement:true,scripts:true,autoRenewal:true},
+  }},resBadSession,{...runtime,subscriptionsEnabled:true})
+  assert.equal(resBadSession.statusCode, 400)
+  assert.equal(resBadSession.body.error, "invalid_selection_or_consents")
+})
+test("elements prepare action rejects invalid catalog keys before touching Stripe", async () => {
+  const res = response()
+  await handleSubscriptionCheckout({method:"POST",headers:{authorization:"Bearer fake"},body:{
+    uiMode:"elements", action:"prepare",
+    lookupKey:"invalid_key", priceId:"price_123", amountCents:17900,
+  }},res,{...runtime,subscriptionsEnabled:true})
+  assert.equal(res.statusCode, 400)
+  assert.equal(res.body.error, "invalid_selection_or_consents")
+})
