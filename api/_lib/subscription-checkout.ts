@@ -59,7 +59,13 @@ async function releaseStalePendingAttempts(stripe: Stripe, db: SupabaseClient, u
     if (existingSessionId) {
       const existing = await stripe.checkout.sessions.retrieve(existingSessionId).catch(() => null)
       if (existing && (existing.status === "complete" || existing.payment_status === "paid")) {
-        throw new Error("checkout_already_paid")
+        await db.from("stripe_checkout_attempts")
+          .update({ status: "completed", updated_at: new Date().toISOString() })
+          .eq("user_id", userId)
+          .eq("kind", row.kind)
+          .eq("token", row.token)
+          .eq("status", "pending")
+        continue
       }
       if (existing && existing.status === "open") {
         await stripe.checkout.sessions.expire(existing.id).catch(() => undefined)

@@ -21,6 +21,7 @@ import type {
 import { LayoutGroup, motion } from "motion/react"
 import {
   AlertCircle,
+  ExternalLink,
   LockKeyhole,
   RefreshCw,
   ShieldCheck,
@@ -495,6 +496,8 @@ function EmbeddedSubscriptionPayment({
   const [session, setSession] = useState<CheckoutSessionInit>()
   const [failedCode, setFailedCode] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [portalBusy, setPortalBusy] = useState(false)
+  const [portalError, setPortalError] = useState(false)
   const [stripe] = useState(() =>
     publishableKey ? loadStripe(publishableKey, { locale }) : null
   )
@@ -591,6 +594,26 @@ function EmbeddedSubscriptionPayment({
     setAttempt((value) => value + 1)
   }
 
+  async function openBillingPortal() {
+    setPortalBusy(true)
+    setPortalError(false)
+    try {
+      const access = await readAccessToken()
+      if (!access) throw new Error("sign_in_required")
+      const response = await fetch("/api/stripe/subscription-portal", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${access}` },
+      })
+      const payload = (await response.json().catch(() => null)) as { url?: string } | null
+      if (!response.ok || !payload?.url) throw new Error("portal_unavailable")
+      window.location.assign(payload.url)
+    } catch {
+      setPortalError(true)
+    } finally {
+      setPortalBusy(false)
+    }
+  }
+
   if (!publishableKey || !stripe) {
     return (
       <Alert variant="destructive">
@@ -602,6 +625,55 @@ function EmbeddedSubscriptionPayment({
     )
   }
 
+  if (failedCode === "existing_subscription") {
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-4 text-sm">
+        <div className="flex flex-col gap-1">
+          <span className="font-semibold text-foreground">
+            {t("当前账户已有生效订阅", "You have an active subscription")}
+          </span>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t(
+              "订阅模式每个账户仅保留 1 份自动续费方案（避免重复扣款）。如需升级条数、更换档位或管理续费，请前往 Stripe 订阅管理。",
+              "Each account holds one active subscription to prevent duplicate billing. Upgrade, change tier, or manage renewal in Stripe Portal."
+            )}
+          </p>
+        </div>
+        {portalError && (
+          <p role="alert" className="text-xs text-destructive">
+            {t(
+              "暂时无法打开 Stripe 订阅管理，请前往工作台重试或联系支持。",
+              "Could not open Stripe Portal right now. Please try from Workspace."
+            )}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            disabled={portalBusy}
+            onClick={() => void openBillingPortal()}
+          >
+            {portalBusy ? (
+              <>
+                <Spinner data-icon="inline-start" />
+                {t("正在打开…", "Opening…")}
+              </>
+            ) : (
+              <>
+                <ExternalLink data-icon="inline-start" aria-hidden="true" />
+                {t("升级 / 管理订阅", "Upgrade / manage subscription")}
+              </>
+            )}
+          </Button>
+          <Button asChild size="sm" variant="outline">
+            <Link to={href("workspace")}>{t("返回工作台", "Back to workspace")}</Link>
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
   if (failedCode) {
     return (
       <Alert variant="destructive">
@@ -610,40 +682,25 @@ function EmbeddedSubscriptionPayment({
           <span>
             {failedCode === "signin"
               ? t("请先登录后继续。", "Please sign in to continue.")
-              : failedCode === "existing_subscription"
+              : failedCode === "trial_ineligible"
                 ? t(
-                    "已有生效订阅，请前往工作台「管理订阅」调整。",
-                    "You already have an active subscription. Manage it in Workspace."
+                    "体验单限新客首单一次，请选择其他套餐。",
+                    "Trial is limited to one per new account. Please choose another plan."
                   )
-                : failedCode === "trial_ineligible"
+                : failedCode === "price_changed"
                   ? t(
-                      "体验单限新客首单一次，请选择其他套餐。",
-                      "Trial is limited to one per new account. Please choose another plan."
+                      "价格刚有更新，请刷新页面后重试。",
+                      "Price updated. Refresh the page and try again."
                     )
-                  : failedCode === "checkout_already_paid"
-                    ? t(
-                        "上一笔结账已完成付款，请前往工作台确认额度。",
-                        "Your previous checkout was already paid. Check your workspace credits."
-                      )
-                    : failedCode === "price_changed"
-                      ? t(
-                          "价格刚有更新，请刷新页面后重试。",
-                          "Price updated. Refresh the page and try again."
-                        )
-                      : t(
-                          "暂时无法连接 Stripe 收银台，请重试。",
-                          "Couldn't load Stripe checkout. Please try again."
-                        )}
+                  : t(
+                      "暂时无法连接 Stripe 收银台，请重试。",
+                      "Couldn't load Stripe checkout. Please try again."
+                    )}
           </span>
           <div className="flex flex-wrap gap-2">
             {failedCode === "signin" ? (
               <Button asChild size="xs" variant="outline">
                 <Link to={href("auth")}>{t("前往登录", "Sign in")}</Link>
-              </Button>
-            ) : failedCode === "existing_subscription" ||
-              failedCode === "checkout_already_paid" ? (
-              <Button asChild size="xs" variant="outline">
-                <Link to={href("workspace")}>{t("前往工作台", "Workspace")}</Link>
               </Button>
             ) : failedCode !== "trial_ineligible" ? (
               <Button type="button" size="xs" variant="outline" onClick={retry}>
