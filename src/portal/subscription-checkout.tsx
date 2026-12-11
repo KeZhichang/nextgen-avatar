@@ -4,7 +4,6 @@ import { LayoutGroup, motion } from "motion/react"
 import {
   AlertCircle,
   CheckCircle2,
-  Clock,
   LockKeyhole,
   RefreshCw,
   ShieldCheck,
@@ -27,13 +26,6 @@ import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { getSupabaseClient } from "@/lib/supabase"
 import type { SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
-import {
-  CHECKOUT_AGREEMENT,
-  CHECKOUT_RENEWAL_CONSENT,
-  CHECKOUT_SCRIPTS,
-  renewalDisclosure,
-  trialDisclosure,
-} from "../../api/_lib/subscription-disclosures"
 import { formatDollars, useDemo, usePortal } from "./demo"
 import { BackLink, PageWidth, TopBar } from "./layout"
 import { LegalCheckboxRow, LegalDocLink, LegalFooter } from "./legal/legal-components"
@@ -86,9 +78,7 @@ export function SubscriptionCheckoutPage() {
   const [preferredStyle, setPreferredStyle] = useState<StyleKind>("presenter")
   const [billingMonths, setBillingMonths] = useState<BillingMonths>(1)
 
-  const [agreement, setAgreement] = useState(false)
-  const [scripts, setScripts] = useState(false)
-  const [autoRenewal, setAutoRenewal] = useState(false)
+  const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
 
@@ -183,10 +173,8 @@ export function SubscriptionCheckoutPage() {
     }
   }, [sessionId])
 
-  function resetConsentsAndErrors() {
-    setAgreement(false)
-    setScripts(false)
-    setAutoRenewal(false)
+  function resetSelectionState() {
+    setAcceptedTerms(false)
     setError("")
   }
 
@@ -203,7 +191,7 @@ export function SubscriptionCheckoutPage() {
         setBillingMonths(found.billingMonths)
       }
     }
-    resetConsentsAndErrors()
+    resetSelectionState()
   }
 
   function selectStyle(nextStyle: StyleKind) {
@@ -225,7 +213,7 @@ export function SubscriptionCheckoutPage() {
     if (target) {
       setSelected(target.key)
     }
-    resetConsentsAndErrors()
+    resetSelectionState()
   }
 
   function selectBilling(nextMonths: BillingMonths) {
@@ -247,7 +235,7 @@ export function SubscriptionCheckoutPage() {
     if (target) {
       setSelected(target.key)
     }
-    resetConsentsAndErrors()
+    resetSelectionState()
   }
 
   async function startCheckout() {
@@ -267,6 +255,7 @@ export function SubscriptionCheckoutPage() {
       ) {
         window.sessionStorage.setItem("nextgen_subscription_return", returnTo)
       }
+      const isTrial = price.billingMonths === 0
       const response = await fetch("/api/stripe/subscription-checkout", {
         method: "POST",
         headers: {
@@ -278,7 +267,11 @@ export function SubscriptionCheckoutPage() {
           priceId: price.priceId,
           amountCents: price.amountCents,
           locale,
-          consents: { agreement, scripts, autoRenewal },
+          consents: {
+            agreement: acceptedTerms,
+            scripts: acceptedTerms,
+            autoRenewal: isTrial ? false : acceptedTerms,
+          },
         }),
       })
       const payload = (await response.json().catch(() => ({}))) as {
@@ -305,7 +298,7 @@ export function SubscriptionCheckoutPage() {
 
     return (
       <>
-        <TopBar title={t("支付结果确认", "Payment status")}>
+        <TopBar title={t("支付状态", "Payment status")}>
           <BackLink to={href("workspace")}>
             {t("返回工作台", "Back to workspace")}
           </BackLink>
@@ -319,14 +312,8 @@ export function SubscriptionCheckoutPage() {
           <Card className="shadow-xs">
             <CardHeader className="border-b pb-4">
               <CardTitle className="text-base font-semibold">
-                <h1>{t("Stripe 支付确认", "Stripe payment confirmation")}</h1>
+                <h1>{t("Stripe 支付确认", "Payment confirmation")}</h1>
               </CardTitle>
-              <CardDescription className="text-xs">
-                {t(
-                  "系统正在同步您的付款记录与可用视频额度。",
-                  "Syncing your payment record and video credits."
-                )}
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4 pt-5">
               {paymentState === "complete" ? (
@@ -338,36 +325,22 @@ export function SubscriptionCheckoutPage() {
                     />
                     <div className="flex flex-col gap-1">
                       <strong className="text-sm font-semibold">
-                        {t(
-                          "付款和额度发放已确认",
-                          "Payment and credits confirmed"
-                        )}
+                        {t("付款和额度已确认", "Payment and credits confirmed")}
                       </strong>
-                      <p className="text-xs leading-relaxed text-emerald-900/85">
-                        {t(
-                          "对应周期的视频制作额度已自动入账，您现在可以开始创建视频或前往工作台查看账单记录。",
-                          "Your credits for this billing term are now available. Start a video or open your workspace."
-                        )}
-                      </p>
+                      <span className="text-xs text-emerald-900/85">
+                        {t("视频额度已自动入账。", "Your credits are now ready.")}
+                      </span>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2.5 pt-1">
-                    {returnTarget ? (
-                      <Button asChild size="sm">
-                        <Link to={returnTarget} replace>
-                          {t("继续创建视频", "Continue creating your video")}
-                        </Link>
-                      </Button>
-                    ) : (
-                      <Button asChild size="sm">
-                        <Link to={href("create")} replace>
-                          {t("立即创建视频", "Create a video")}
-                        </Link>
-                      </Button>
-                    )}
+                    <Button asChild size="sm">
+                      <Link to={returnTarget || href("create")} replace>
+                        {t("继续创建视频", "Create a video")}
+                      </Link>
+                    </Button>
                     <Button asChild size="sm" variant="outline">
                       <Link to={href("workspace")} replace>
-                        {t("前往工作台", "Go to workspace")}
+                        {t("前往工作台", "Workspace")}
                       </Link>
                     </Button>
                   </div>
@@ -378,51 +351,30 @@ export function SubscriptionCheckoutPage() {
                   className="flex items-center gap-3 rounded-xl border border-border bg-muted/30 p-4 text-sm"
                 >
                   <Spinner className="size-4 shrink-0" />
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-medium text-foreground">
-                      {t(
-                        "正在确认付款与额度，请稍候…",
-                        "Confirming payment and credits…"
-                      )}
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      {t(
-                        "通常在几秒内自动完成，请勿关闭当前页面。",
-                        "This usually finishes within a few seconds."
-                      )}
-                    </span>
-                  </div>
+                  <span className="font-medium text-foreground">
+                    {t("正在确认付款与额度…", "Confirming payment and credits…")}
+                  </span>
                 </div>
               ) : (
                 <Alert variant="destructive">
                   <AlertCircle aria-hidden="true" />
                   <AlertTitle>
                     {paymentState === "expired"
-                      ? t("支付链接已过期", "Payment session expired")
-                      : t("暂时无法确认支付状态", "Could not confirm payment")}
+                      ? t("支付链接已过期", "Payment link expired")
+                      : t("暂时无法确认支付", "Could not confirm payment")}
                   </AlertTitle>
                   <AlertDescription className="flex flex-col gap-3">
                     <span>
                       {paymentState === "expired"
-                        ? t(
-                            "本次 Stripe 结账会话已超时，尚未产生扣款，请返回重新选择套餐。",
-                            "This Stripe checkout session expired before completion. Please choose a plan again."
-                          )
-                        : t(
-                            "请确认当前已登录原下单账号后刷新重试；如已扣款请前往工作台或联系支持。",
-                            "Please make sure you are signed in with the purchasing account and retry, or contact support."
-                          )}
+                        ? t("未发生扣款，请重新选择套餐。", "You were not charged. Please choose a plan again.")
+                        : t("请确认已登录原账号后重试或联系支持。", "Sign in with the purchasing account and retry.")}
                     </span>
                     <div className="flex flex-wrap gap-2">
                       <Button asChild size="sm" variant="outline">
-                        <Link to={href("checkout")}>
-                          {t("返回套餐页", "Back to checkout")}
-                        </Link>
+                        <Link to={href("checkout")}>{t("返回套餐页", "Back to checkout")}</Link>
                       </Button>
                       <Button asChild size="sm" variant="ghost">
-                        <Link to={href("workspace")}>
-                          {t("查看工作台", "Workspace")}
-                        </Link>
+                        <Link to={href("workspace")}>{t("工作台", "Workspace")}</Link>
                       </Button>
                     </div>
                   </AlertDescription>
@@ -446,27 +398,21 @@ export function SubscriptionCheckoutPage() {
     StyleKind,
     {
       shortLabel: string
-      title: string
       summary: string
-      morph: { idle: typeof checkoutPlanMorphIcons.presenter.idle; active: typeof checkoutPlanMorphIcons.presenter.active }
+      morph: {
+        idle: typeof checkoutPlanMorphIcons.presenter.idle
+        active: typeof checkoutPlanMorphIcons.presenter.active
+      }
     }
   > = {
     presenter: {
       shortLabel: t("标准口播", "Standard"),
-      title: t("AI 标准口播", "AI Presenter"),
-      summary: t(
-        "单机位自然口播 · 适合科普与日常更新",
-        "Single-angle delivery · Ideal for explainers & updates"
-      ),
+      summary: t("单机位自然口播", "Single-angle presenter"),
       morph: checkoutPlanMorphIcons.presenter,
     },
     cinematic: {
       shortLabel: t("电影口播", "Cinematic"),
-      title: t("AI 电影口播", "AI Cinematic"),
-      summary: t(
-        "多场景电影运镜 · 适合广告与品牌发布",
-        "Multi-scene cinematography · Built for launches & ads"
-      ),
+      summary: t("多场景电影运镜", "Multi-scene cinematography"),
       morph: checkoutPlanMorphIcons.cinematic,
     },
   }
@@ -476,7 +422,8 @@ export function SubscriptionCheckoutPage() {
     stylePool.length > 0
       ? Math.min(
           ...stylePool.map(
-            (item) => item.amountCents / 100 / (item.videosPerMonth * item.billingMonths)
+            (item) =>
+              item.amountCents / 100 / (item.videosPerMonth * item.billingMonths)
           )
         )
       : 0
@@ -505,34 +452,23 @@ export function SubscriptionCheckoutPage() {
     .filter((item) => item.billingMonths === 12)
     .reduce((max, item) => Math.max(max, getCycleSavingCents(item)), 0)
 
-  const maxQuarterlySavingCents = stylePool
-    .filter((item) => item.billingMonths === 3)
-    .reduce((max, item) => Math.max(max, getCycleSavingCents(item)), 0)
-
   const billingOptions: {
     months: BillingMonths
     label: string
     badge?: string
   }[] = [
-    { months: 1, label: t("按月订阅", "Monthly") },
-    {
-      months: 3,
-      label: t("按季订阅", "Quarterly"),
-      badge:
-        maxQuarterlySavingCents > 0
-          ? t("省 3 个月锁价", "Save")
-          : undefined,
-    },
+    { months: 1, label: t("月付", "Monthly") },
+    { months: 3, label: t("季付", "Quarterly") },
     {
       months: 12,
-      label: t("按年订阅", "Annual"),
+      label: t("年付", "Annual"),
       badge:
         maxYearlySavingCents > 0
           ? t(
-              `省至 ${formatDollars(Math.round(maxYearlySavingCents / 100))}`,
-              `Save up to ${formatDollars(Math.round(maxYearlySavingCents / 100))}`
+              `省 ${formatDollars(Math.round(maxYearlySavingCents / 100))}`,
+              `Save ${formatDollars(Math.round(maxYearlySavingCents / 100))}`
             )
-          : t("年付优惠", "Best value"),
+          : undefined,
     },
   ]
 
@@ -547,19 +483,13 @@ export function SubscriptionCheckoutPage() {
     price && price.billingMonths > 1
       ? (getMonthlyBaseline(price)?.amountCents ?? 0) * price.billingMonths
       : 0
-  const canSubmit =
-    Boolean(price) &&
-    !busy &&
-    !quoteParam &&
-    agreement &&
-    scripts &&
-    (isTrialSelected || autoRenewal)
+  const canSubmit = Boolean(price) && !busy && !quoteParam && acceptedTerms
 
   function billingUnitLabel(months: number) {
     if (months === 0) return t("一次性", "One-time")
-    if (months === 1) return t("/ 月", "/ mo")
-    if (months === 3) return t("/ 季（每 3 个月）", "/ quarter (3 mo)")
-    return t("/ 年（每 12 个月）", "/ year (12 mo)")
+    if (months === 1) return t("每月扣款", "Billed monthly")
+    if (months === 3) return t("每 3 个月扣款", "Billed every 3 months")
+    return t("每 12 个月扣款", "Billed every 12 months")
   }
 
   function selectedPlanTitle(item: SubscriptionCatalogPrice) {
@@ -581,36 +511,24 @@ export function SubscriptionCheckoutPage() {
 
   function renderErrorText(code: string) {
     if (code === "signin") {
-      return t("请先登录后继续支付。", "Please sign in to continue.")
+      return t("请先登录后继续。", "Please sign in to continue.")
     }
     if (code === "price_changed") {
-      return t(
-        "Stripe 目录价格刚发生变更，请刷新页面核对最新金额后重试。",
-        "The Stripe catalog price just updated. Refresh the page and review again."
-      )
+      return t("价格刚有更新，请刷新页面后重试。", "Price updated. Refresh and try again.")
     }
     if (code === "existing_subscription") {
       return t(
-        "当前账户已有生效中的订阅；如需升级或调整档位，请前往工作台「管理订阅」操作。",
-        "You already have an active subscription. Manage upgrades or billing in Workspace."
+        "已有生效订阅，请前往工作台「管理订阅」调整。",
+        "You already have an active subscription. Manage it in Workspace."
       )
     }
     if (code === "trial_ineligible") {
-      return t(
-        "体验单仅限新客首次购买一次，当前账户不符合购买条件。",
-        "The one-time trial is limited to new customers (one per account)."
-      )
+      return t("体验单限新客首单一次。", "Trial is limited to one per new account.")
     }
     if (code === "checkout_in_progress") {
-      return t(
-        "当前已有未完成的结账会话，请先完成支付或等待几分钟后再试。",
-        "A checkout session is already in progress. Complete it or try again shortly."
-      )
+      return t("已有结账进行中，请完成支付或稍后再试。", "Checkout in progress. Complete it or retry shortly.")
     }
-    return t(
-      "暂时无法创建 Stripe 结账会话，请稍后重试或联系客户支持。",
-      "Checkout is temporarily unavailable. Please try again later."
-    )
+    return t("暂时无法打开支付页面，请稍后重试。", "Checkout unavailable. Please try again.")
   }
 
   return (
@@ -627,18 +545,18 @@ export function SubscriptionCheckoutPage() {
       </TopBar>
 
       <PageWidth className="grid max-w-6xl items-start gap-6 lg:grid-cols-12 lg:gap-8">
-        {/* Left: Editorial SaaS Package Configurator */}
-        <div className="flex flex-col gap-5 lg:col-span-7">
+        {/* Left: Package Configurator */}
+        <div className="flex flex-col gap-4 lg:col-span-7">
           {quoteParam && (
             <Alert variant="destructive">
               <AlertCircle aria-hidden="true" />
               <AlertTitle>
-                {t("定制报价暂不走自助订阅通道", "Custom quote checkout unavailable")}
+                {t("定制报价暂不支持自助订阅", "Custom quotes unavailable here")}
               </AlertTitle>
               <AlertDescription>
                 {t(
-                  "定制报价（Quote）需由团队单独开票处理，不可与标准自动续费订阅混用，请联系支持或制作团队。",
-                  "Custom quotes are handled separately by our studio team and are not available in self-serve subscription checkout."
+                  "定制报价需联系团队单独开票结算。",
+                  "Contact our studio team to complete a custom quote."
                 )}
               </AlertDescription>
             </Alert>
@@ -647,13 +565,10 @@ export function SubscriptionCheckoutPage() {
           {cancelledCheckout && (
             <Alert className="border-amber-300/70 bg-amber-50/70 text-amber-950">
               <AlertCircle aria-hidden="true" className="text-amber-700" />
-              <AlertTitle>
-                {t("上次结账未完成", "Previous checkout was cancelled")}
-              </AlertTitle>
               <AlertDescription className="text-amber-900/90">
                 {t(
-                  "您取消了 Stripe 托管支付页面，尚未发生扣款。可调整下方方案后重新前往支付。",
-                  "You left Stripe Checkout before paying and were not charged. Adjust your plan below and try again."
+                  "上次支付未完成且未扣款，可重新选择后支付。",
+                  "Previous checkout was cancelled without charge."
                 )}
               </AlertDescription>
             </Alert>
@@ -663,83 +578,66 @@ export function SubscriptionCheckoutPage() {
             <Alert variant="destructive">
               <AlertCircle aria-hidden="true" />
               <AlertTitle>
-                {t("无法加载 Stripe 实时价格", "Could not load live Stripe catalog")}
+                {t("无法加载 Stripe 价格", "Could not load Stripe catalog")}
               </AlertTitle>
-              <AlertDescription className="flex flex-col gap-3">
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  {t(
-                    "请检查网络连接或服务端 Stripe 配置后刷新重试。",
-                    "Please check your connection or Stripe configuration and retry."
-                  )}
+                  {t("请检查网络或 Stripe 配置后重试。", "Check connection or Stripe config and retry.")}
                 </span>
-                <div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setCatalogLoading(true)
-                      setCatalogError(false)
-                      setReloadNonce((n) => n + 1)
-                    }}
-                  >
-                    <RefreshCw data-icon="inline-start" aria-hidden="true" />
-                    {t("重新读取价格", "Reload prices")}
-                  </Button>
-                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setCatalogLoading(true)
+                    setCatalogError(false)
+                    setReloadNonce((n) => n + 1)
+                  }}
+                >
+                  <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                  {t("重试", "Retry")}
+                </Button>
               </AlertDescription>
             </Alert>
           )}
 
-          <Card className="shadow-xs">
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b pb-4">
+          <Card className="gap-0 py-0 shadow-xs">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b px-6 py-4">
               <div className="flex flex-col gap-0.5">
                 <CardTitle className="text-base font-semibold">
-                  <h1>
-                    {t("配置您的制作套餐", "Configure your package")}
-                  </h1>
+                  <h1>{t("选择套餐", "Choose your plan")}</h1>
                 </CardTitle>
                 <CardDescription className="text-xs">
                   {t(
-                    "价格由 Stripe 实时同步 · 无建档费 · 1080P 成片 24 小时交付",
-                    "Live Stripe pricing · No setup fee · 1080P delivery in 24h"
+                    "每条含 60 秒 · 24 小时交付 · 无建档费",
+                    "Up to 60s/video · 24h delivery · No setup fee"
                   )}
                 </CardDescription>
               </div>
               <Badge variant="secondary" className="font-medium">
                 {isTrialSelected
-                  ? t("一次性体验 · 不自动续费", "One-time · No renewal")
-                  : t("按周期自动续费", "Auto-renewing plan")}
+                  ? t("一次性体验", "One-time")
+                  : t("自动续费", "Auto-renews")}
               </Badge>
             </CardHeader>
 
-            <CardContent className="flex flex-col gap-6 pt-5">
+            <CardContent className="flex flex-col gap-5 px-6 py-5">
               {catalogLoading ? (
                 <div className="flex items-center justify-center gap-2.5 py-12 text-sm text-muted-foreground">
                   <Spinner className="size-4" />
-                  <span>
-                    {t("正在同步 Stripe 实时价目表…", "Loading live Stripe catalog…")}
-                  </span>
+                  <span>{t("正在同步 Stripe 价格…", "Loading Stripe catalog…")}</span>
                 </div>
               ) : prices.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">
-                  {t(
-                    "当前环境暂未配置可用套餐，请联系支持。",
-                    "No active plans are configured in this environment."
-                  )}
+                  {t("暂无可用套餐，请联系支持。", "No active plans available.")}
                 </p>
               ) : (
                 <>
-                  {/* Step 1: Production Style */}
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold tracking-wide text-muted-foreground uppercase">
-                        {t("1. 选择制作风格", "1. Production style")}
-                      </span>
-                      <span className="text-muted-foreground">
-                        {t("每条包含 60 秒时长", "Includes up to 60s per video")}
-                      </span>
-                    </div>
+                  {/* Step 1: Style */}
+                  <div className="flex flex-col gap-2.5">
+                    <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                      {t("1. 制作风格", "1. Production style")}
+                    </span>
 
                     <LayoutGroup id="sub-checkout-style-tabs">
                       <div
@@ -799,23 +697,10 @@ export function SubscriptionCheckoutPage() {
                       </div>
                     </LayoutGroup>
 
-                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-muted/30 px-3.5 py-2.5 text-xs">
-                      <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
-                        <span className="shrink-0 font-semibold text-foreground">
-                          {familyMeta[activeStyle].title}
-                        </span>
-                        <span
-                          className="hidden text-muted-foreground/50 sm:inline"
-                          aria-hidden="true"
-                        >
-                          ·
-                        </span>
-                        <span className="text-muted-foreground">
-                          {familyMeta[activeStyle].summary}
-                        </span>
-                      </div>
+                    <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+                      <span>{familyMeta[activeStyle].summary}</span>
                       {lowestPerVideoDollars > 0 && (
-                        <span className="shrink-0 whitespace-nowrap font-mono font-semibold text-primary tabular-nums">
+                        <span className="font-mono font-medium text-primary tabular-nums">
                           {t("低至 ", "From ")}
                           {formatDollars(
                             Math.round(lowestPerVideoDollars * 100) / 100
@@ -826,18 +711,18 @@ export function SubscriptionCheckoutPage() {
                     </div>
                   </div>
 
-                  {/* Step 2: Billing Cycle & Tier Cards */}
+                  {/* Step 2: Cycle & Quantity */}
                   <div className="flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-semibold tracking-wide text-muted-foreground uppercase">
-                        {t("2. 选择计费周期与条数", "2. Billing term & quantity")}
+                        {t("2. 周期与条数", "2. Billing & quantity")}
                       </span>
 
                       <LayoutGroup id="sub-checkout-billing-toggle">
                         <div
                           role="radiogroup"
                           aria-label={t("计费周期", "Billing term")}
-                          className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-border/80 bg-muted/60 p-0.5"
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-border/80 bg-muted/60 p-0.5"
                         >
                           {billingOptions.map((opt) => {
                             const active = billingMonths === opt.months
@@ -967,18 +852,15 @@ export function SubscriptionCheckoutPage() {
                                   <div className="flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] tabular-nums">
                                     <span className="font-mono text-muted-foreground">
                                       {item.billingMonths === 1
-                                        ? t(
-                                            `每月扣款 ${formatDollars(item.amountCents / 100)}`,
-                                            `Billed ${formatDollars(item.amountCents / 100)}/mo`
-                                          )
+                                        ? t("每月扣款", "Billed monthly")
                                         : item.billingMonths === 3
                                           ? t(
-                                              `每季扣款 ${formatDollars(item.amountCents / 100)}`,
-                                              `Billed ${formatDollars(item.amountCents / 100)}/qtr`
+                                              `每季 ${formatDollars(item.amountCents / 100)}`,
+                                              `${formatDollars(item.amountCents / 100)} / qtr`
                                             )
                                           : t(
-                                              `每年扣款 ${formatDollars(item.amountCents / 100)}`,
-                                              `Billed ${formatDollars(item.amountCents / 100)}/yr`
+                                              `每年 ${formatDollars(item.amountCents / 100)}`,
+                                              `${formatDollars(item.amountCents / 100)} / yr`
                                             )}
                                     </span>
                                     {savingCents > 0 && (
@@ -994,10 +876,7 @@ export function SubscriptionCheckoutPage() {
 
                                 <div className="relative z-10 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[0.6875rem] text-muted-foreground tabular-nums">
                                   <span className="truncate">
-                                    {t(
-                                      `本期共 ${totalCredits} 条`,
-                                      `${totalCredits} credits / term`
-                                    )}
+                                    {t(`共 ${totalCredits} 条`, `${totalCredits} credits`)}
                                   </span>
                                   <span className="shrink-0 whitespace-nowrap font-mono font-medium text-foreground tabular-nums">
                                     {formatDollars(
@@ -1013,7 +892,6 @@ export function SubscriptionCheckoutPage() {
                       </LayoutGroup>
                     )}
 
-                    {/* One-time Cinematic Trial Card */}
                     {trialPrice && (
                       <button
                         type="button"
@@ -1049,23 +927,18 @@ export function SubscriptionCheckoutPage() {
                           </span>
                           <div className="flex min-w-0 flex-col gap-0.5">
                             <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
-                              <span>
-                                {t(
-                                  "电影版新客体验单（1 条）",
-                                  "Cinematic Trial Video (1 credit)"
-                                )}
-                              </span>
+                              <span>{t("电影版新客体验", "Cinematic Trial")}</span>
                               <Badge
                                 variant="outline"
                                 className="border-brand-gold/50 bg-brand-gold/15 px-1.5 py-0 text-[0.625rem] text-amber-900"
                               >
-                                {t("新客限购 1 次 · 不自动续费", "Limit 1 · One-time")}
+                                {t("限 1 次", "One-time")}
                               </Badge>
                             </span>
                             <span className="text-xs text-muted-foreground">
                               {t(
-                                "约 60 秒电影级成片 · 不抵扣正式套餐 · 提交制作前可申请全额退款",
-                                "~60s cinematic video · Does not renew · Refundable before submission"
+                                "1 条约 60 秒电影成片 · 不续费 · 提交前可退",
+                                "1 cinematic video (~60s) · No renewal · Refundable before submission"
                               )}
                             </span>
                           </div>
@@ -1076,67 +949,27 @@ export function SubscriptionCheckoutPage() {
                       </button>
                     )}
                   </div>
-
-                  {/* Step 3: Policy & Overage Notes */}
-                  <Separator />
-                  <div className="flex flex-col gap-2.5">
-                    <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                      {t("3. 额度规则与加项说明", "3. Credits, runtime & add-ons")}
-                    </span>
-                    <div className="grid gap-2.5 rounded-xl border border-border/70 bg-muted/25 p-3.5 text-xs leading-relaxed text-muted-foreground sm:grid-cols-2">
-                      <div className="flex items-start gap-2">
-                        <Clock
-                          aria-hidden="true"
-                          className="mt-0.5 size-3.5 shrink-0 text-primary"
-                        />
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-semibold text-foreground">
-                            {t("时长与超时计费", "Runtime & overage")}
-                          </span>
-                          <span>
-                            {t(
-                              "每条视频含 60 秒；超出 60 秒部分每 30 秒（不足 30 秒按 30 秒计）加收 $10，将在提交具体视频时按估时单独核验结算。",
-                              "Up to 60s per video. Beyond 60s, $10 per additional 30s or part, billed when you submit a project."
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex items-start gap-2">
-                        <ShieldCheck
-                          aria-hidden="true"
-                          className="mt-0.5 size-3.5 shrink-0 text-primary"
-                        />
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-semibold text-foreground">
-                            {t("周期发放与顺延规则", "Rollover & delivery")}
-                          </span>
-                          <span>
-                            {t(
-                              "季付/年付当期全部额度在付款后一次发放；未用额度可在原计费期结束后顺延 3 个月，取消续费到期后清零。开始制作起 24 小时交付，不含修改。",
-                              "Full term credits unlock on payment. Unused credits roll over for 3 months after the term ends while active (forfeited on cancellation end). 24h delivery; no revisions."
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
                 </>
               )}
             </CardContent>
+
+            <CardFooter className="border-t bg-muted/20 px-6 py-3 text-xs text-muted-foreground">
+              {t(
+                "超出 60 秒按每 30 秒 $10 计费 · 未用额度顺延 3 个月 · 不含修改",
+                "Over 60s: $10/30s · Unused credits roll over 3 mo · No revisions"
+              )}
+            </CardFooter>
           </Card>
         </div>
 
-        {/* Right: Sticky Stripe Order Summary & Legal Consent Card */}
-        <Card className="shadow-xs lg:sticky lg:top-20 lg:col-span-5">
-          <CardHeader className="border-b pb-4">
+        {/* Right: Sticky Order Summary */}
+        <Card className="gap-0 py-0 shadow-xs lg:sticky lg:top-20 lg:col-span-5">
+          <CardHeader className="border-b px-6 py-4">
             <CardTitle className="text-base font-semibold">
-              <h2>{t("订单结算", "Order summary")}</h2>
+              <h2>{t("订单摘要", "Order summary")}</h2>
             </CardTitle>
             <CardDescription className="text-xs">
-              {t(
-                "美元 (USD) · Stripe 安全托管结账",
-                "US Dollars (USD) · Stripe hosted checkout"
-              )}
+              {t("USD · Stripe 安全结账", "USD · Stripe checkout")}
             </CardDescription>
             <CardAction>
               <Badge variant="secondary" className="gap-1">
@@ -1146,7 +979,7 @@ export function SubscriptionCheckoutPage() {
             </CardAction>
           </CardHeader>
 
-          <CardContent className="flex flex-col gap-4 pt-5">
+          <CardContent className="flex flex-col gap-4 px-6 py-5">
             {price ? (
               <>
                 <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-muted/25 p-3.5 text-sm">
@@ -1157,8 +990,8 @@ export function SubscriptionCheckoutPage() {
                       </span>
                       <span className="text-xs text-muted-foreground">
                         {t(
-                          `包含 ${selectedCredits} 条 1080P 成片配额（每条含 60 秒）`,
-                          `Includes ${selectedCredits} × 1080P video ${selectedCredits === 1 ? "credit" : "credits"} (up to 60s each)`
+                          `含 ${selectedCredits} 条 1080P 成片（每条 60 秒内）`,
+                          `${selectedCredits} × 1080P video ${selectedCredits === 1 ? "credit" : "credits"} (up to 60s)`
                         )}
                       </span>
                     </div>
@@ -1175,8 +1008,8 @@ export function SubscriptionCheckoutPage() {
                     <div className="flex items-center justify-between text-xs text-emerald-700">
                       <span>
                         {price.billingMonths === 12
-                          ? t("年付周期优惠", "Annual billing savings")
-                          : t("季付周期优惠", "Quarterly billing savings")}
+                          ? t("年付立省", "Annual savings")
+                          : t("季付立省", "Quarterly savings")}
                       </span>
                       <span className="font-mono font-medium tabular-nums">
                         −{formatDollars(selectedSavingCents / 100)}
@@ -1189,7 +1022,10 @@ export function SubscriptionCheckoutPage() {
                   <div className="flex items-baseline justify-between gap-2">
                     <div className="flex flex-col">
                       <span className="text-sm font-medium text-foreground">
-                        {t("应付总额（未含税）", "Total due (excl. tax)")}
+                        {t("应付总额", "Total due")}
+                        <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                          {t("（未含税）", "(excl. tax)")}
+                        </span>
                       </span>
                       <span className="text-[0.6875rem] text-muted-foreground">
                         {billingUnitLabel(price.billingMonths)}
@@ -1201,83 +1037,37 @@ export function SubscriptionCheckoutPage() {
                   </div>
                 </div>
 
-                {/* Statutory Billing / Trial Disclosure */}
-                <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
-                  <p className="text-foreground">
-                    {isTrialSelected
-                      ? trialDisclosure(price.amountCents)
-                      : renewalDisclosure(price.billingMonths, price.amountCents)}
-                  </p>
-                  <p>
-                    {t(
-                      "首次扣款与下次续费日期以 Stripe 结账页及付款确认单为准。",
-                      "The first charge and renewal dates are shown by Stripe at checkout and in your payment confirmation."
-                    )}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">
-                    <LegalDocLink to="/terms">
-                      {t("《客户协议》", "Customer Agreement")}
-                    </LegalDocLink>
-                    <span aria-hidden="true">·</span>
-                    <LegalDocLink to="/privacy">
-                      {t("《隐私政策》", "Privacy Policy")}
-                    </LegalDocLink>
-                    <span aria-hidden="true">·</span>
-                    <LegalDocLink to="/refund-policy">
-                      {t("《账单、取消与退款政策》", "Billing, Cancellation & Refund Policy")}
-                    </LegalDocLink>
-                  </div>
-                </div>
-
-                {/* Required Legal Consent Checkboxes */}
-                <div className="flex flex-col gap-2.5">
-                  <LegalCheckboxRow
-                    id="sub-checkout-agreement"
-                    checked={agreement}
-                    disabled={busy}
-                    onCheckedChange={setAgreement}
-                    className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2"
-                  >
-                    {zh && (
-                      <strong className="mr-1 font-semibold text-foreground">
-                        [客户协议与本人出镜授权确认]
-                      </strong>
-                    )}
-                    {CHECKOUT_AGREEMENT}
-                  </LegalCheckboxRow>
-
-                  {!isTrialSelected && (
-                    <LegalCheckboxRow
-                      id="sub-checkout-renewal"
-                      checked={autoRenewal}
-                      disabled={busy}
-                      onCheckedChange={setAutoRenewal}
-                      className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2"
-                    >
-                      {zh && (
-                        <strong className="mr-1 font-semibold text-foreground">
-                          [自动续费授权确认]
-                        </strong>
-                      )}
-                      {CHECKOUT_RENEWAL_CONSENT}
-                    </LegalCheckboxRow>
+                {/* Single Unified Consent Entry */}
+                <LegalCheckboxRow
+                  id="sub-checkout-unified-consent"
+                  checked={acceptedTerms}
+                  disabled={busy}
+                  onCheckedChange={setAcceptedTerms}
+                  className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5"
+                >
+                  {zh ? (
+                    <>
+                      我同意 <LegalDocLink to="/terms">《客户协议》</LegalDocLink>、
+                      <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink> 与{" "}
+                      <LegalDocLink to="/refund-policy">《账单与退款政策》</LegalDocLink>，
+                      {isTrialSelected
+                        ? `确认一次性支付 ${formatDollars(price.amountCents / 100)}（不续费，提交前可退），`
+                        : `确认每${price.billingMonths === 1 ? "月" : ` ${price.billingMonths} 个月`}按 ${formatDollars(price.amountCents / 100)} 自动续费（随时可取消），`}
+                      并自行负责口播脚本与合规披露。
+                    </>
+                  ) : (
+                    <>
+                      I agree to the{" "}
+                      <LegalDocLink to="/terms">Customer Agreement</LegalDocLink>,{" "}
+                      <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>, and{" "}
+                      <LegalDocLink to="/refund-policy">Billing &amp; Refund Policy</LegalDocLink>
+                      {isTrialSelected
+                        ? ` for this one-time ${formatDollars(price.amountCents / 100)} trial (non-renewing, refundable before submission)`
+                        : `, authorize renewal at ${formatDollars(price.amountCents / 100)} every ${price.billingMonths === 1 ? "month" : `${price.billingMonths} months`} until cancelled`}
+                      , and take responsibility for my scripts and disclosures.
+                    </>
                   )}
-
-                  <LegalCheckboxRow
-                    id="sub-checkout-scripts"
-                    checked={scripts}
-                    disabled={busy}
-                    onCheckedChange={setScripts}
-                    className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2"
-                  >
-                    {zh && (
-                      <strong className="mr-1 font-semibold text-foreground">
-                        [脚本与发布合规责任确认]
-                      </strong>
-                    )}
-                    {CHECKOUT_SCRIPTS}
-                  </LegalCheckboxRow>
-                </div>
+                </LegalCheckboxRow>
 
                 {error && (
                   <Alert variant="destructive">
@@ -1295,7 +1085,7 @@ export function SubscriptionCheckoutPage() {
                         <div>
                           <Button asChild size="xs" variant="outline">
                             <Link to={href("workspace")}>
-                              {t("前往工作台管理订阅", "Manage in Workspace")}
+                              {t("管理订阅", "Manage in Workspace")}
                             </Link>
                           </Button>
                         </div>
@@ -1314,12 +1104,12 @@ export function SubscriptionCheckoutPage() {
                   {busy ? (
                     <>
                       <Spinner data-icon="inline-start" />
-                      {t("正在打开 Stripe 安全结账…", "Opening secure checkout…")}
+                      {t("正在打开支付…", "Opening checkout…")}
                     </>
                   ) : (
                     <>
                       <LockKeyhole data-icon="inline-start" aria-hidden="true" />
-                      {t("前往 Stripe 安全支付", "Continue to secure checkout")}
+                      {t("前往安全支付", "Continue to payment")}
                     </>
                   )}
                 </Button>
@@ -1327,16 +1117,16 @@ export function SubscriptionCheckoutPage() {
             ) : (
               <p className="py-6 text-center text-xs text-muted-foreground">
                 {catalogLoading
-                  ? t("正在加载套餐摘要…", "Loading summary…")
-                  : t("请在左侧选择一个套餐方案。", "Select a plan on the left to continue.")}
+                  ? t("正在加载…", "Loading…")
+                  : t("请在左侧选择套餐。", "Select a plan on the left.")}
               </p>
             )}
           </CardContent>
 
-          <CardFooter className="justify-center border-t bg-muted/20 py-3 text-xs text-muted-foreground">
+          <CardFooter className="justify-center border-t bg-muted/20 px-6 py-3 text-xs text-muted-foreground">
             {t(
-              "付款后自动发放额度，可在工作台通过 Stripe 客户门户管理续费与账单。",
-              "Credits unlock automatically. Manage billing & renewal anytime via Stripe Portal."
+              "税费及续费日期以 Stripe 结账页为准",
+              "Taxes and renewal dates are shown at Stripe checkout"
             )}
           </CardFooter>
         </Card>
