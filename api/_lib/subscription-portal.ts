@@ -32,7 +32,7 @@ export async function handleSubscriptionPortal(req: IncomingMessage, res: Server
     const safeGroup = group.length > 1 && group.every((item, index) => !index || (item.videosPerMonth > group[index - 1].videosPerMonth && item.amountCents > group[index - 1].amountCents))
     const products = safeGroup ? await Promise.all(group.map(async (item) => {
       const price = await stripe.prices.retrieve(item.priceId)
-      return { product: typeof price.product === "string" ? price.product : price.product.id, prices: [item.priceId] }
+      return { product: typeof price.product === "string" ? price.product : price.product.id, prices: [item.priceId], adjustable_quantity: { enabled: false } }
     })) : []
     const origin = new URL(env.appPublicUrl)
     if (origin.protocol !== "https:" && !(env.isLocal && origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname))) throw new Error("invalid_billing_origin")

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -7,6 +8,12 @@ import {
   type FormEvent,
 } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
+import {
+  Elements,
+  PaymentElement as UpgradePaymentElement,
+  useElements,
+  useStripe,
+} from "@stripe/react-stripe-js"
 import {
   CheckoutElementsProvider,
   ExpressCheckoutElement,
@@ -56,6 +63,26 @@ import { useV6Studio } from "./v6-store"
 type StyleKind = "presenter" | "cinematic"
 type BillingMonths = 1 | 3 | 12
 type CheckoutSessionInit = { id: string; clientSecret: string }
+
+type ActiveSubscription = {
+  subscriptionId: string
+  key: string
+  priceId: string
+  style: StyleKind
+  videosPerMonth: number
+  billingMonths: BillingMonths
+  amountCents: number
+  currentPeriodEnd: number | null
+  cancelAt: number | null
+}
+
+type UpgradePreview = {
+  amountDueCents: number
+  extraCredits: number
+  setupClientSecret: string
+  currentPriceId: string
+  targetPriceId: string
+}
 
 const springTransition = {
   type: "spring" as const,
@@ -185,6 +212,395 @@ function PaymentFormSkeleton() {
       <Skeleton className="h-24 w-full motion-reduce:animate-none" />
       <Skeleton className="mt-auto h-11 w-full motion-reduce:animate-none" />
     </div>
+  )
+}
+
+function EmbeddedUpgradeForm({
+  preview,
+  price,
+  canSubmit,
+  returnTo,
+  setBusy,
+  retry,
+}: {
+  preview: UpgradePreview
+  price: SubscriptionCatalogPrice
+  canSubmit: boolean
+  returnTo: string
+  setBusy: (busy: boolean) => void
+  retry: () => void
+}) {
+  const { t, href, locale } = usePortal()
+  const { refresh: refreshStudio } = useV6Studio()
+  const navigate = useNavigate()
+  const stripe = useStripe()
+  const elements = useElements()
+  const [ready, setReady] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [submittingState, setSubmittingState] = useState(false)
+  const [error, setError] = useState("")
+  const submitting = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!stripe || !elements || submitting.current || !canSubmit) return
+    submitting.current = true
+    setSubmittingState(true)
+    setBusy(true)
+    setError("")
+    try {
+      const access = await readAccessToken()
+      if (!access) {
+        setError(t("请先登录后继续。", "Please sign in to continue."))
+        return
+      }
+      if (
+        returnTo.startsWith(`/${locale}/`) &&
+        !returnTo.startsWith(`/${locale}//`)
+      ) {
+        window.sessionStorage.setItem("nextgen_subscription_return", returnTo)
+      }
+
+      const setupRes = await stripe.confirmSetup({
+        elements,
+        confirmParams: {
+          return_url: `${window.location.origin}/${locale}/checkout`,
+        },
+        redirect: "if_required",
+      })
+      if (setupRes.error) {
+        setError(
+          setupRes.error.message ||
+            t(
+              "卡信息校验未通过，请检查后重试。",
+              "Could not verify payment method. Please check your card details."
+            )
+        )
+        return
+      }
+      const pmRef = setupRes.setupIntent?.payment_method
+      const paymentMethodId = typeof pmRef === "string" ? pmRef : pmRef?.id
+      if (!paymentMethodId) {
+        setError(t("未能获取支付方式，请重试。", "Missing payment method. Please retry."))
+        return
+      }
+
+      const confirmRes = await fetch("/api/stripe/subscription-checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${access}`,
+        },
+        body: JSON.stringify({
+          uiMode: "elements",
+          action: "upgrade_confirm",
+          lookupKey: price.key,
+          priceId: price.priceId,
+          amountCents: price.amountCents,
+          paymentMethodId,
+          locale,
+          consents: {
+            agreement: true,
+            scripts: true,
+            autoRenewal: true,
+          },
+        }),
+      })
+      const payload = (await confirmRes.json().catch(() => null)) as {
+        ok?: boolean
+        grantedQty?: number
+        error?: string
+        message?: string
+      } | null
+
+      if (!confirmRes.ok || !payload?.ok) {
+        if (payload?.error === "price_changed" || payload?.error === "upgrade_not_eligible") {
+          retry()
+          return
+        }
+        setError(
+          payload?.message ||
+            t(
+              "升级扣款未能完成，请检查银行卡后重试。",
+              "Upgrade payment failed. Please check your card and try again."
+            )
+        )
+        return
+      }
+
+      await refreshStudio().catch(() => undefined)
+      if (!mountedRef.current) return
+      const qty = payload.grantedQty ?? preview.extraCredits
+      toast.success(
+        t(
+          `升级成功，已立即补发 ${qty} 条视频额度`,
+          `Upgraded! ${qty} additional credits added.`
+        )
+      )
+      navigate(resolveWorkspaceCreateDestination(locale, href), { replace: true })
+    } catch {
+      if (mountedRef.current) {
+        setError(t("升级处理失败，请重试。", "Upgrade failed. Please try again."))
+      }
+    } finally {
+      if (mountedRef.current) {
+        submitting.current = false
+        setSubmittingState(false)
+        setBusy(false)
+      }
+    }
+  }
+
+  if (loadFailed) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle aria-hidden="true" />
+        <AlertDescription className="flex flex-col gap-3">
+          <span>
+            {t(
+              "暂时无法载入 Stripe 付款表单。",
+              "Couldn't load the Stripe payment form."
+            )}
+          </span>
+          <div>
+            <Button variant="outline" size="xs" type="button" onClick={retry}>
+              <RefreshCw data-icon="inline-start" aria-hidden="true" />
+              {t("重试", "Retry")}
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  return (
+    <form className="flex min-w-0 flex-col gap-3.5" onSubmit={handleSubmit}>
+      {!ready && <PaymentFormSkeleton />}
+      <UpgradePaymentElement
+        options={paymentElementOptions}
+        onReady={() => setReady(true)}
+        onLoadError={() => setLoadFailed(true)}
+      />
+      {error && (
+        <Alert variant="destructive">
+          <AlertCircle aria-hidden="true" />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      {!appRuntimeEnv.stripePublishableKey.startsWith("pk_live_") && (
+        <p className="text-xs text-muted-foreground">
+          {t(
+            "测试支付模式，请使用测试卡完成验证。",
+            "Test mode. Use a Stripe test card to complete payment."
+          )}
+        </p>
+      )}
+      <Button
+        type="submit"
+        size="lg"
+        className="min-h-11 w-full"
+        disabled={!stripe || !elements || !ready || submittingState || !canSubmit}
+      >
+        {submittingState ? (
+          <>
+            <Spinner data-icon="inline-start" />
+            {t("正在扣款并补发额度…", "Upgrading & syncing credits…")}
+          </>
+        ) : (
+          <>
+            <LockKeyhole data-icon="inline-start" aria-hidden="true" />
+            {t(
+              `确认升级并支付 ${formatDollars(preview.amountDueCents / 100)}`,
+              `Upgrade & pay ${formatDollars(preview.amountDueCents / 100)}`
+            )}
+          </>
+        )}
+      </Button>
+    </form>
+  )
+}
+
+function EmbeddedUpgradePayment({
+  price,
+  canSubmit,
+  returnTo,
+  setBusy,
+  onPreviewUpdate,
+}: {
+  price: SubscriptionCatalogPrice
+  canSubmit: boolean
+  returnTo: string
+  setBusy: (busy: boolean) => void
+  onPreviewUpdate: (preview: UpgradePreview | null) => void
+}) {
+  const { t, href, locale } = usePortal()
+  const publishableKey = appRuntimeEnv.stripePublishableKey
+  const [preview, setPreview] = useState<UpgradePreview | null>(null)
+  const [failedCode, setFailedCode] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [stripe] = useState(() =>
+    publishableKey ? loadStripe(publishableKey, { locale }) : null
+  )
+  const handlePreviewUpdate = useEffectEvent(onPreviewUpdate)
+
+  const fontSizeBase = useSyncExternalStore(
+    subscribeToViewportResize,
+    getRootFontSize,
+    () => "16px"
+  )
+  const parsedRootFontSize = Number.parseFloat(fontSizeBase) || 16
+  const stripeFontSizeBase = `${Math.max(13, Math.min(14, Math.round(parsedRootFontSize * 0.72)))}px`
+
+  useEffect(() => {
+    if (!publishableKey) return
+    const abort = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const access = await readAccessToken()
+        if (!access) {
+          if (!abort.signal.aborted) setFailedCode("signin")
+          return
+        }
+        const response = await fetch("/api/stripe/subscription-checkout", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${access}`,
+          },
+          body: JSON.stringify({
+            uiMode: "elements",
+            action: "upgrade_preview",
+            lookupKey: price.key,
+            priceId: price.priceId,
+            amountCents: price.amountCents,
+            locale,
+          }),
+          signal: abort.signal,
+        })
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as {
+            error?: string
+          } | null
+          if (!abort.signal.aborted) {
+            setFailedCode(payload?.error ?? "unavailable")
+            handlePreviewUpdate(null)
+          }
+          return
+        }
+        const result = (await response.json()) as UpgradePreview
+        if (!abort.signal.aborted) {
+          setFailedCode(null)
+          setPreview(result)
+          handlePreviewUpdate(result)
+        }
+      } catch {
+        if (!abort.signal.aborted) {
+          setFailedCode("unavailable")
+          handlePreviewUpdate(null)
+        }
+      }
+    }, 180)
+    return () => {
+      window.clearTimeout(timer)
+      abort.abort()
+    }
+  }, [publishableKey, price.key, price.priceId, price.amountCents, locale, attempt])
+
+  const elementsOptions = useMemo(
+    () =>
+      preview
+        ? {
+            clientSecret: preview.setupClientSecret,
+            appearance: {
+              ...stripeAppearance,
+              variables: {
+                ...stripeAppearance.variables,
+                fontSizeBase: stripeFontSizeBase,
+              },
+            },
+          }
+        : null,
+    [preview, stripeFontSizeBase]
+  )
+
+  function retry() {
+    setFailedCode(null)
+    setPreview(null)
+    onPreviewUpdate(null)
+    setAttempt((v) => v + 1)
+  }
+
+  if (!publishableKey || !stripe) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle aria-hidden="true" />
+        <AlertDescription>
+          {t("Stripe 公钥未配置，暂无法载入收银台。", "Stripe publishable key is not configured.")}
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  if (failedCode) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle aria-hidden="true" />
+        <AlertDescription className="flex flex-col gap-2.5">
+          <span>
+            {failedCode === "signin"
+              ? t("请先登录后继续。", "Please sign in to continue.")
+              : failedCode === "upgrade_not_eligible"
+                ? t(
+                    "当前订阅暂不支持升级到此档位，请刷新确认。",
+                    "This plan is not eligible for your current subscription."
+                  )
+                : t(
+                    "暂时无法计算升级差额，请重试。",
+                    "Could not calculate upgrade amount. Please try again."
+                  )}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {failedCode === "signin" ? (
+              <Button asChild size="xs" variant="outline">
+                <Link to={href("auth")}>{t("前往登录", "Sign in")}</Link>
+              </Button>
+            ) : (
+              <Button type="button" size="xs" variant="outline" onClick={retry}>
+                <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                {t("重试", "Retry")}
+              </Button>
+            )}
+          </div>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  if (!preview || !elementsOptions) return <PaymentFormSkeleton />
+
+  return (
+    <Elements
+      key={preview.setupClientSecret}
+      stripe={stripe}
+      options={elementsOptions}
+    >
+      <EmbeddedUpgradeForm
+        preview={preview}
+        price={price}
+        canSubmit={canSubmit}
+        returnTo={returnTo}
+        setBusy={setBusy}
+        retry={retry}
+      />
+    </Elements>
   )
 }
 
@@ -496,8 +912,6 @@ function EmbeddedSubscriptionPayment({
   const [session, setSession] = useState<CheckoutSessionInit>()
   const [failedCode, setFailedCode] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const [portalBusy, setPortalBusy] = useState(false)
-  const [portalError, setPortalError] = useState(false)
   const [stripe] = useState(() =>
     publishableKey ? loadStripe(publishableKey, { locale }) : null
   )
@@ -594,26 +1008,6 @@ function EmbeddedSubscriptionPayment({
     setAttempt((value) => value + 1)
   }
 
-  async function openBillingPortal() {
-    setPortalBusy(true)
-    setPortalError(false)
-    try {
-      const access = await readAccessToken()
-      if (!access) throw new Error("sign_in_required")
-      const response = await fetch("/api/stripe/subscription-portal", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${access}` },
-      })
-      const payload = (await response.json().catch(() => null)) as { url?: string } | null
-      if (!response.ok || !payload?.url) throw new Error("portal_unavailable")
-      window.location.assign(payload.url)
-    } catch {
-      setPortalError(true)
-    } finally {
-      setPortalBusy(false)
-    }
-  }
-
   if (!publishableKey || !stripe) {
     return (
       <Alert variant="destructive">
@@ -622,55 +1016,6 @@ function EmbeddedSubscriptionPayment({
           {t("Stripe 公钥未配置，暂无法载入收银台。", "Stripe publishable key is not configured.")}
         </AlertDescription>
       </Alert>
-    )
-  }
-
-  if (failedCode === "existing_subscription") {
-    return (
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-4 text-sm">
-        <div className="flex flex-col gap-1">
-          <span className="font-semibold text-foreground">
-            {t("当前账户已有生效订阅", "You have an active subscription")}
-          </span>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {t(
-              "订阅模式每个账户仅保留 1 份自动续费方案（避免重复扣款）。如需升级条数、更换档位或管理续费，请前往 Stripe 订阅管理。",
-              "Each account holds one active subscription to prevent duplicate billing. Upgrade, change tier, or manage renewal in Stripe Portal."
-            )}
-          </p>
-        </div>
-        {portalError && (
-          <p role="alert" className="text-xs text-destructive">
-            {t(
-              "暂时无法打开 Stripe 订阅管理，请前往工作台重试或联系支持。",
-              "Could not open Stripe Portal right now. Please try from Workspace."
-            )}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            disabled={portalBusy}
-            onClick={() => void openBillingPortal()}
-          >
-            {portalBusy ? (
-              <>
-                <Spinner data-icon="inline-start" />
-                {t("正在打开…", "Opening…")}
-              </>
-            ) : (
-              <>
-                <ExternalLink data-icon="inline-start" aria-hidden="true" />
-                {t("升级 / 管理订阅", "Upgrade / manage subscription")}
-              </>
-            )}
-          </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link to={href("workspace")}>{t("返回工作台", "Back to workspace")}</Link>
-          </Button>
-        </div>
-      </div>
     )
   }
 
@@ -742,6 +1087,9 @@ export function SubscriptionCheckoutPage() {
   const [query] = useSearchParams()
 
   const [prices, setPrices] = useState<SubscriptionCatalogPrice[]>([])
+  const [activeSubscription, setActiveSubscription] =
+    useState<ActiveSubscription | null>(null)
+  const [upgradePreview, setUpgradePreview] = useState<UpgradePreview | null>(null)
   const [catalogLoading, setCatalogLoading] = useState(true)
   const [catalogError, setCatalogError] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
@@ -752,6 +1100,7 @@ export function SubscriptionCheckoutPage() {
 
   const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [portalBusy, setPortalBusy] = useState(false)
 
   const sessionId = query.get("subscription_session")
   const cancelledCheckout = query.get("subscription_cancelled") === "1"
@@ -768,40 +1117,73 @@ export function SubscriptionCheckoutPage() {
 
   useEffect(() => {
     let active = true
-    fetch("/api/catalog/subscriptions", { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("catalog")
-        return response.json() as Promise<{ prices: SubscriptionCatalogPrice[] }>
-      })
-      .then(({ prices: loaded }) => {
+    void (async () => {
+      try {
+        const access = await readAccessToken()
+        const [catalogRes, currentRes] = await Promise.all([
+          fetch("/api/catalog/subscriptions", { cache: "no-store" }),
+          access
+            ? fetch("/api/stripe/subscription-status?current=1", {
+                headers: { Authorization: `Bearer ${access}` },
+                cache: "no-store",
+              }).catch(() => null)
+            : Promise.resolve(null),
+        ])
+        if (!catalogRes.ok) throw new Error("catalog")
+        const { prices: loaded } = (await catalogRes.json()) as {
+          prices: SubscriptionCatalogPrice[]
+        }
+        const currentPayload =
+          currentRes && currentRes.ok
+            ? ((await currentRes.json().catch(() => null)) as {
+                activeSubscription?: ActiveSubscription | null
+              } | null)
+            : null
+        const currentSub = currentPayload?.activeSubscription ?? null
         if (!active || !Array.isArray(loaded)) return
         setPrices(loaded)
+        setActiveSubscription(currentSub)
         setCatalogError(false)
         setCatalogLoading(false)
 
-        const matched = matchRequestedCatalogItem(loaded, requestedPlan)
-        const initial =
-          matched ??
-          loaded.find((item) => item.key === "nextgen_presenter_4_monthly") ??
-          loaded[0]
-
-        if (initial) {
-          setSelected(initial.key)
-          setPreferredStyle(initial.style)
-          if (
-            initial.billingMonths === 1 ||
-            initial.billingMonths === 3 ||
-            initial.billingMonths === 12
-          ) {
-            setBillingMonths(initial.billingMonths)
+        if (currentSub) {
+          const upgradeables = loaded
+            .filter(
+              (item) =>
+                item.style === currentSub.style &&
+                item.billingMonths === currentSub.billingMonths &&
+                item.videosPerMonth > currentSub.videosPerMonth
+            )
+            .sort((a, b) => a.videosPerMonth - b.videosPerMonth)
+          const matchedUpgrade = matchRequestedCatalogItem(upgradeables, requestedPlan)
+          const initialUpgrade = matchedUpgrade ?? upgradeables[0]
+          setPreferredStyle(currentSub.style)
+          setBillingMonths(currentSub.billingMonths)
+          setSelected(initialUpgrade?.key ?? "")
+        } else {
+          const matched = matchRequestedCatalogItem(loaded, requestedPlan)
+          const initial =
+            matched ??
+            loaded.find((item) => item.key === "nextgen_presenter_4_monthly") ??
+            loaded[0]
+          if (initial) {
+            setSelected(initial.key)
+            setPreferredStyle(initial.style)
+            if (
+              initial.billingMonths === 1 ||
+              initial.billingMonths === 3 ||
+              initial.billingMonths === 12
+            ) {
+              setBillingMonths(initial.billingMonths)
+            }
           }
         }
-      })
-      .catch(() => {
+      } catch {
         if (!active) return
         setCatalogError(true)
         setCatalogLoading(false)
-      })
+      }
+    })()
     return () => {
       active = false
     }
@@ -856,9 +1238,34 @@ export function SubscriptionCheckoutPage() {
     }
   }, [sessionId, locale, href, navigate, refreshStudio, t])
 
+  async function openBillingPortal() {
+    setPortalBusy(true)
+    try {
+      const access = await readAccessToken()
+      if (!access) throw new Error("sign_in_required")
+      const response = await fetch("/api/stripe/subscription-portal", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${access}` },
+      })
+      const payload = (await response.json().catch(() => null)) as { url?: string } | null
+      if (!response.ok || !payload?.url) throw new Error("portal_unavailable")
+      window.location.assign(payload.url)
+    } catch {
+      toast.error(
+        t(
+          "暂时无法打开 Stripe 订阅管理，请稍后重试。",
+          "Could not open Stripe Portal. Please try again."
+        )
+      )
+    } finally {
+      setPortalBusy(false)
+    }
+  }
+
   function selectPlanKey(nextKey: string) {
     if (busy) return
     setSelected(nextKey)
+    setUpgradePreview(null)
     const found = prices.find((item) => item.key === nextKey)
     if (found && found.billingMonths > 0) {
       setPreferredStyle(found.style)
@@ -1004,6 +1411,18 @@ export function SubscriptionCheckoutPage() {
   const trialPrice = prices.find((item) => item.billingMonths === 0)
   const recurringPrices = prices.filter((item) => item.billingMonths > 0)
 
+  const isUpgradeMode = Boolean(activeSubscription)
+  const upgradeablePrices = activeSubscription
+    ? recurringPrices
+        .filter(
+          (item) =>
+            item.style === activeSubscription.style &&
+            item.billingMonths === activeSubscription.billingMonths &&
+            item.videosPerMonth > activeSubscription.videosPerMonth
+        )
+        .sort((a, b) => a.videosPerMonth - b.videosPerMonth)
+    : []
+
   const activeStyle: StyleKind =
     price && price.billingMonths > 0 ? price.style : preferredStyle
 
@@ -1098,6 +1517,12 @@ export function SubscriptionCheckoutPage() {
       : 0
   const canSubmit = Boolean(price) && !busy && !quoteParam && acceptedTerms
 
+  function cycleLabel(months: number) {
+    if (months === 1) return t("月付", "Monthly")
+    if (months === 3) return t("季付", "Quarterly")
+    return t("年付", "Annual")
+  }
+
   function billingUnitLabel(months: number) {
     if (months === 0) return t("一次性", "One-time")
     if (months === 1) return t("每月扣款", "Billed monthly")
@@ -1113,14 +1538,14 @@ export function SubscriptionCheckoutPage() {
       item.style === "presenter"
         ? t("AI 标准口播", "AI Standard")
         : t("AI 电影口播", "AI Cinematic")
-    const cycleName =
-      item.billingMonths === 1
-        ? t("月付", "Monthly")
-        : item.billingMonths === 3
-          ? t("季付", "Quarterly")
-          : t("年付", "Annual")
-    return `${styleName} · ${item.videosPerMonth} ${t("条/月", "videos/mo")}（${cycleName}）`
+    return `${styleName} · ${item.videosPerMonth} ${t("条/月", "videos/mo")}（${cycleLabel(item.billingMonths)}）`
   }
+
+  const upgradeExtraCredits =
+    activeSubscription && price
+      ? Math.max(0, price.videosPerMonth - activeSubscription.videosPerMonth) *
+        activeSubscription.billingMonths
+      : 0
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -1136,7 +1561,7 @@ export function SubscriptionCheckoutPage() {
       </TopBar>
 
       <PageWidth className="grid max-w-6xl flex-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
-        {/* Left: Package Configurator */}
+        {/* Left: Package or Upgrade Configurator */}
         <div className="flex flex-col gap-4 lg:col-span-7">
           {quoteParam && (
             <Alert variant="destructive">
@@ -1199,19 +1624,33 @@ export function SubscriptionCheckoutPage() {
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b px-6 py-4">
               <div className="flex flex-col gap-0.5">
                 <CardTitle className="text-base font-semibold">
-                  <h1>{t("选择套餐", "Choose your plan")}</h1>
+                  <h1>
+                    {isUpgradeMode
+                      ? t("升级当前订阅", "Upgrade your plan")
+                      : t("选择套餐", "Choose your plan")}
+                  </h1>
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  {t(
-                    "每条含 60 秒 · 24 小时交付 · 无建档费",
-                    "Up to 60s/video · 24h delivery · No setup fee"
-                  )}
+                  {isUpgradeMode
+                    ? t(
+                        "仅展示当前周期可升级档位 · 按剩余时间补差额",
+                        "Showing available upgrades in your current cycle · Prorated difference"
+                      )
+                    : t(
+                        "每条含 60 秒 · 24 小时交付 · 无建档费",
+                        "Up to 60s/video · 24h delivery · No setup fee"
+                      )}
                 </CardDescription>
               </div>
               <Badge variant="secondary" className="font-medium">
-                {isTrialSelected
-                  ? t("一次性体验", "One-time")
-                  : t("自动续费", "Auto-renews")}
+                {activeSubscription
+                  ? t(
+                      `当前：${familyMeta[activeSubscription.style].shortLabel} ${activeSubscription.videosPerMonth}条/月 · ${cycleLabel(activeSubscription.billingMonths)}`,
+                      `Current: ${familyMeta[activeSubscription.style].shortLabel} ${activeSubscription.videosPerMonth}/mo · ${cycleLabel(activeSubscription.billingMonths)}`
+                    )
+                  : isTrialSelected
+                    ? t("一次性体验", "One-time")
+                    : t("自动续费", "Auto-renews")}
               </Badge>
             </CardHeader>
 
@@ -1221,6 +1660,142 @@ export function SubscriptionCheckoutPage() {
                   <Spinner className="size-4" />
                   <span>{t("正在同步 Stripe 价格…", "Loading Stripe catalog…")}</span>
                 </div>
+              ) : isUpgradeMode ? (
+                upgradeablePrices.length > 0 ? (
+                  <LayoutGroup id="sub-checkout-upgrade-tiers">
+                    <div
+                      className={cn(
+                        "grid grid-cols-1 gap-3",
+                        upgradeablePrices.length === 1
+                          ? "sm:grid-cols-1"
+                          : "sm:grid-cols-2"
+                      )}
+                    >
+                      {upgradeablePrices.map((item) => {
+                        const isSelected = selected === item.key
+                        const totalCredits = item.videosPerMonth * item.billingMonths
+                        const extraCredits =
+                          (item.videosPerMonth -
+                            (activeSubscription?.videosPerMonth ?? 0)) *
+                          item.billingMonths
+                        const perMonthDollars =
+                          item.amountCents / 100 / item.billingMonths
+                        const perVideoDollars =
+                          item.amountCents / 100 / totalCredits
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={isSelected}
+                            onClick={() => selectPlanKey(item.key)}
+                            className={cn(
+                              "relative flex min-w-0 cursor-pointer flex-col justify-between gap-3 rounded-xl border p-4 text-left transition-colors duration-200",
+                              isSelected
+                                ? "z-10 border-transparent bg-card"
+                                : "z-0 border-border bg-card hover:border-foreground/25 hover:bg-accent/25",
+                              busy && "cursor-not-allowed opacity-70"
+                            )}
+                          >
+                            {isSelected && (
+                              <motion.span
+                                layoutId="sub-checkout-upgrade-active"
+                                aria-hidden="true"
+                                transition={springTransition}
+                                className="pointer-events-none absolute inset-0 z-0 rounded-xl border border-foreground/25 bg-accent/55 shadow-xs"
+                              />
+                            )}
+                            <div className="relative z-10 flex items-center justify-between gap-2">
+                              <span className="truncate text-sm font-semibold text-foreground">
+                                {t(
+                                  `${item.videosPerMonth} 条 / 月`,
+                                  `${item.videosPerMonth} videos/mo`
+                                )}
+                              </span>
+                              <Badge
+                                variant="outline"
+                                className="shrink-0 border-emerald-300 bg-emerald-50 px-1.5 py-0 text-[0.625rem] text-emerald-800"
+                              >
+                                {t(`立即补发 +${extraCredits} 条`, `+${extraCredits} credits now`)}
+                              </Badge>
+                            </div>
+
+                            <div className="relative z-10 flex flex-col gap-1">
+                              <div className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
+                                <span className="font-mono text-2xl font-bold tracking-tight text-foreground">
+                                  {formatDollars(
+                                    Math.round(perMonthDollars * 100) / 100
+                                  )}
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                  {t("/月", "/mo")}
+                                </span>
+                              </div>
+                              <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                                {item.billingMonths === 1
+                                  ? t("每月续费额", "Monthly renewal")
+                                  : item.billingMonths === 3
+                                    ? t(
+                                        `每季 ${formatDollars(item.amountCents / 100)}`,
+                                        `${formatDollars(item.amountCents / 100)} / qtr`
+                                      )
+                                    : t(
+                                        `每年 ${formatDollars(item.amountCents / 100)}`,
+                                        `${formatDollars(item.amountCents / 100)} / yr`
+                                      )}
+                              </span>
+                            </div>
+
+                            <div className="relative z-10 flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-[0.6875rem] text-muted-foreground tabular-nums">
+                              <span className="truncate">
+                                {t(`每周期 ${totalCredits} 条`, `${totalCredits} credits / term`)}
+                              </span>
+                              <span className="shrink-0 whitespace-nowrap font-mono font-medium text-foreground tabular-nums">
+                                {formatDollars(
+                                  Math.round(perVideoDollars * 100) / 100
+                                )}
+                                {t("/条", "/vid")}
+                              </span>
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </LayoutGroup>
+                ) : (
+                  <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/25 p-4 text-sm">
+                    <span className="font-semibold text-foreground">
+                      {t(
+                        `当前已是该周期最高档位（${activeSubscription?.videosPerMonth} 条/月）`,
+                        `You are on the highest tier (${activeSubscription?.videosPerMonth} videos/mo)`
+                      )}
+                    </span>
+                    <p className="text-xs text-muted-foreground">
+                      {t(
+                        "如需变更计费周期、管理付款方式或取消续费，请前往 Stripe 订阅管理。",
+                        "Manage billing cycle, payment methods, or cancellation in Stripe Portal."
+                      )}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={portalBusy}
+                        onClick={() => void openBillingPortal()}
+                      >
+                        {portalBusy ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <ExternalLink data-icon="inline-start" aria-hidden="true" />
+                        )}
+                        {t("管理订阅", "Manage subscription")}
+                      </Button>
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={href("workspace")}>{t("返回工作台", "Workspace")}</Link>
+                      </Button>
+                    </div>
+                  </div>
+                )
               ) : prices.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">
                   {t("暂无可用套餐，请联系支持。", "No active plans available.")}
@@ -1548,10 +2123,15 @@ export function SubscriptionCheckoutPage() {
             </CardContent>
 
             <CardFooter className="border-t bg-muted/20 px-6 py-3 text-xs text-muted-foreground">
-              {t(
-                "超出 60 秒按每 30 秒 $10 计费 · 未用额度顺延 3 个月 · 不含修改",
-                "Over 60s: $10/30s · Unused credits roll over 3 mo · No revisions"
-              )}
+              {isUpgradeMode
+                ? t(
+                    "升级立即生效并补发差额额度 · 后续周期按新档位自动续费",
+                    "Upgrade applies immediately with prorated credits · Renews at new tier"
+                  )
+                : t(
+                    "超出 60 秒按每 30 秒 $10 计费 · 未用额度顺延 3 个月 · 不含修改",
+                    "Over 60s: $10/30s · Unused credits roll over 3 mo · No revisions"
+                  )}
             </CardFooter>
           </Card>
         </div>
@@ -1560,7 +2140,11 @@ export function SubscriptionCheckoutPage() {
         <Card className="gap-0 py-0 shadow-xs lg:sticky lg:top-20 lg:col-span-5">
           <CardHeader className="border-b px-6 py-4">
             <CardTitle className="text-base font-semibold">
-              <h2>{t("订单摘要", "Order summary")}</h2>
+              <h2>
+                {isUpgradeMode
+                  ? t("升级结算", "Upgrade summary")
+                  : t("订单摘要", "Order summary")}
+              </h2>
             </CardTitle>
             <CardDescription className="text-xs">
               {t("USD · 安全加密结账", "USD · Encrypted checkout")}
@@ -1574,7 +2158,110 @@ export function SubscriptionCheckoutPage() {
           </CardHeader>
 
           <CardContent className="flex flex-col gap-4 px-6 py-5">
-            {price ? (
+            {isUpgradeMode && activeSubscription ? (
+              price ? (
+                <>
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-muted/25 p-3.5 text-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="font-semibold text-foreground">
+                          {t(
+                            `${activeSubscription.videosPerMonth} 条/月 → ${price.videosPerMonth} 条/月`,
+                            `${activeSubscription.videosPerMonth}/mo → ${price.videosPerMonth}/mo`
+                          )}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {familyMeta[price.style].shortLabel} ·{" "}
+                          {cycleLabel(price.billingMonths)}
+                        </span>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className="shrink-0 border-emerald-300 bg-emerald-50 font-mono text-xs text-emerald-800"
+                      >
+                        {t(`+${upgradeExtraCredits} 条`, `+${upgradeExtraCredits} credits`)}
+                      </Badge>
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>{t("下个续费周期起", "Next renewal rate")}</span>
+                      <span className="font-mono font-medium text-foreground tabular-nums">
+                        {formatDollars(price.amountCents / 100)} ·{" "}
+                        {cycleLabel(price.billingMonths)}
+                      </span>
+                    </div>
+
+                    <Separator className="my-0.5" />
+
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="flex flex-col">
+                        <span className="text-sm font-medium text-foreground">
+                          {t("本次应付差额", "Prorated due today")}
+                          <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                            {t("（未含税）", "(excl. tax)")}
+                          </span>
+                        </span>
+                        <span className="text-[0.6875rem] text-muted-foreground">
+                          {t("按剩余周期实时折算", "Calculated for remaining term")}
+                        </span>
+                      </div>
+                      <strong className="font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums">
+                        {upgradePreview
+                          ? formatDollars(upgradePreview.amountDueCents / 100)
+                          : "—"}
+                      </strong>
+                    </div>
+                  </div>
+
+                  <LegalCheckboxRow
+                    id="sub-checkout-upgrade-consent"
+                    checked={acceptedTerms}
+                    disabled={busy}
+                    onCheckedChange={setAcceptedTerms}
+                    className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5"
+                  >
+                    {zh ? (
+                      <>
+                        我同意 <LegalDocLink to="/terms">《客户协议》</LegalDocLink>、
+                        <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink> 与{" "}
+                        <LegalDocLink to="/refund-policy">《账单与退款政策》</LegalDocLink>，
+                        确认补差额升级至 {price.videosPerMonth} 条/月（下期起按{" "}
+                        {formatDollars(price.amountCents / 100)} 自动续费），并自行负责口播脚本与合规披露。
+                      </>
+                    ) : (
+                      <>
+                        I agree to the{" "}
+                        <LegalDocLink to="/terms">Customer Agreement</LegalDocLink>,{" "}
+                        <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>, and{" "}
+                        <LegalDocLink to="/refund-policy">Billing &amp; Refund Policy</LegalDocLink>
+                        , authorize this prorated upgrade and renewal at{" "}
+                        {formatDollars(price.amountCents / 100)} every{" "}
+                        {price.billingMonths === 1 ? "month" : `${price.billingMonths} months`}
+                        , and take responsibility for my scripts and disclosures.
+                      </>
+                    )}
+                  </LegalCheckboxRow>
+
+                  <EmbeddedUpgradePayment
+                    key={`upgrade:${locale}:${price.key}:${price.priceId}`}
+                    price={price}
+                    canSubmit={canSubmit}
+                    returnTo={returnTo}
+                    setBusy={setBusy}
+                    onPreviewUpdate={setUpgradePreview}
+                  />
+                </>
+              ) : (
+                <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/25 p-4 text-xs text-muted-foreground">
+                  <span>
+                    {t(
+                      "当前已是最高档位。如需降级或管理续费，请前往 Stripe 门户。",
+                      "Already on highest tier. Open Stripe Portal to downgrade or manage renewal."
+                    )}
+                  </span>
+                </div>
+              )
+            ) : price ? (
               <>
                 <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-muted/25 p-3.5 text-sm">
                   <div className="flex items-start justify-between gap-2">

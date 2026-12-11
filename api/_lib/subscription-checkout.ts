@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
 import { resolveRuntimeEnv, type ResolvedRuntimeEnv } from "./env.js"
 import { readSubscriptionCatalog } from "./stripe-catalog.js"
+import { handleStripeSubscriptionEvent } from "./stripe-subscription-events.js"
 import { CHECKOUT_AGREEMENT, CHECKOUT_SCRIPTS, CHECKOUT_RENEWAL_CONSENT, CHECKOUT_TERMS_VERSION, renewalDisclosure, trialDisclosure } from "./subscription-disclosures.js"
 
 type Req = IncomingMessage & { body?: unknown }
@@ -106,6 +107,46 @@ function buildAcceptancePayload(
   }
 }
 
+async function resolveActiveUpgradeTarget(
+  stripe: Stripe,
+  db: SupabaseClient,
+  userId: string,
+  lookupKey: string,
+  expectedPriceId: string,
+  expectedAmountCents: number
+) {
+  const catalog = await readSubscriptionCatalog(stripe)
+  const targetPrice = catalog.find((item) => item.key === lookupKey)
+  if (!targetPrice || targetPrice.billingMonths === 0) throw new Error("price_unavailable")
+  if (targetPrice.priceId !== expectedPriceId || targetPrice.amountCents !== expectedAmountCents) {
+    throw new Error("price_changed")
+  }
+  const { data: customer, error } = await db
+    .from("stripe_billing_customers")
+    .select("stripe_customer_id")
+    .eq("user_id", userId)
+    .maybeSingle()
+  if (error || !customer?.stripe_customer_id) throw new Error("upgrade_not_eligible")
+  const customerId = String(customer.stripe_customer_id)
+  const subs = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 100 })
+  const activeSub = subs.data.find((sub) =>
+    ["active", "trialing", "past_due", "unpaid", "incomplete", "paused"].includes(sub.status) &&
+    sub.metadata.nextgen_subscription === "1" &&
+    sub.metadata.nextgen_user_id === userId &&
+    sub.items.data.length === 1
+  )
+  if (!activeSub) throw new Error("upgrade_not_eligible")
+  const subItem = activeSub.items.data[0]
+  const currentPlan = catalog.find((entry) => entry.priceId === subItem.price.id && entry.billingMonths > 0)
+  if (!currentPlan ||
+      currentPlan.style !== targetPrice.style ||
+      currentPlan.billingMonths !== targetPrice.billingMonths ||
+      targetPrice.videosPerMonth <= currentPlan.videosPerMonth) {
+    throw new Error("upgrade_not_eligible")
+  }
+  return { customerId, sub: activeSub, subItem, currentPlan, targetPrice }
+}
+
 export async function handleSubscriptionCheckout(
   req: Req, res: ServerResponse, runtime: ResolvedRuntimeEnv
 ) {
@@ -122,21 +163,28 @@ export async function handleSubscriptionCheckout(
   let input: Record<string, unknown>
   try { input = await readBody(req) } catch { send(res, 400, { error: "invalid_request" }); return }
   const uiMode = input.uiMode === "elements" ? "elements" : "hosted"
-  const action = uiMode === "elements" && input.action === "accept" ? "accept" : "prepare"
+  const rawAction = uiMode === "elements" && typeof input.action === "string" ? input.action : "prepare"
+  const action = (["prepare", "accept", "upgrade_preview", "upgrade_confirm"] as const).includes(rawAction as "prepare")
+    ? (rawAction as "prepare" | "accept" | "upgrade_preview" | "upgrade_confirm")
+    : "prepare"
   const lookupKey = typeof input.lookupKey === "string" ? input.lookupKey : ""
   const expectedPriceId = typeof input.priceId === "string" ? input.priceId : ""
   const expectedAmountCents = typeof input.amountCents === "number" ? input.amountCents : null
   const expectedSessionId = typeof input.sessionId === "string" ? input.sessionId : ""
+  const paymentMethodId = typeof input.paymentMethodId === "string" ? input.paymentMethodId : ""
   const locale = input.locale === "zh" ? "zh" : "en"
   const accepted = input.consents && typeof input.consents === "object" ? input.consents as Record<string, unknown> : {}
   const trial = lookupKey === "nextgen_trial_once"
 
-  const requiresConsents = uiMode === "hosted" || action === "accept"
+  const requiresConsents = uiMode === "hosted" || action === "accept" || action === "upgrade_confirm"
   const consentsValid = accepted.agreement === true && accepted.scripts === true && (trial || accepted.autoRenewal === true)
+  const isUpgradeAction = action === "upgrade_preview" || action === "upgrade_confirm"
   if (!/^nextgen_(?:trial_once|(?:presenter|cinematic)_\d+_(?:monthly|quarterly|yearly))$/.test(lookupKey) ||
       !/^price_[A-Za-z0-9]+$/.test(expectedPriceId) || !Number.isSafeInteger(expectedAmountCents) ||
+      (isUpgradeAction && trial) ||
       (requiresConsents && !consentsValid) ||
-      (action === "accept" && !/^cs_(?:test|live)_[A-Za-z0-9]+$/.test(expectedSessionId))) {
+      (action === "accept" && !/^cs_(?:test|live)_[A-Za-z0-9]+$/.test(expectedSessionId)) ||
+      (action === "upgrade_confirm" && !/^pm_[A-Za-z0-9]+$/.test(paymentMethodId))) {
     send(res, 400, { error: "invalid_selection_or_consents" }); return
   }
 
@@ -151,6 +199,101 @@ export async function handleSubscriptionCheckout(
   const db = createClient(runtime.supabaseUrl, runtime.supabaseServiceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
   const stripe = new Stripe(runtime.stripeSecretKey, { timeout: 15000, maxNetworkRetries: 1 })
   const kind = trial ? "trial" : "subscription"
+
+  if (action === "upgrade_preview") {
+    try {
+      const ctx = await resolveActiveUpgradeTarget(stripe, db, user.id, lookupKey, expectedPriceId, expectedAmountCents as number)
+      const preview = await stripe.invoices.createPreview({
+        customer: ctx.customerId,
+        subscription: ctx.sub.id,
+        subscription_details: {
+          items: [{ id: ctx.subItem.id, price: ctx.targetPrice.priceId }],
+          proration_behavior: "always_invoice",
+        },
+      })
+      const setupIntent = await stripe.setupIntents.create({
+        customer: ctx.customerId,
+        allowed_payment_method_types: ["card"],
+        usage: "off_session",
+        metadata: {
+          nextgen_upgrade: "1",
+          nextgen_user_id: user.id,
+          nextgen_subscription_id: ctx.sub.id,
+          nextgen_target_price_id: ctx.targetPrice.priceId,
+        },
+      })
+      if (!setupIntent.client_secret) throw new Error("setup_intent_failed")
+      const extraCredits = (ctx.targetPrice.videosPerMonth - ctx.currentPlan.videosPerMonth) * ctx.targetPrice.billingMonths
+      send(res, 200, {
+        amountDueCents: Math.max(0, preview.amount_due),
+        extraCredits,
+        setupClientSecret: setupIntent.client_secret,
+        currentPriceId: ctx.currentPlan.priceId,
+        targetPriceId: ctx.targetPrice.priceId,
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "upgrade_preview_failed"
+      console.error("[subscription-checkout:upgrade_preview]", message)
+      const conflictErrors = new Set(["price_changed", "upgrade_not_eligible"])
+      send(res, message === "price_unavailable" ? 400 : conflictErrors.has(message) ? 409 : 503, {
+        error: message === "price_unavailable" || conflictErrors.has(message) ? message : "checkout_unavailable",
+      })
+    }
+    return
+  }
+
+  if (action === "upgrade_confirm") {
+    try {
+      const ctx = await resolveActiveUpgradeTarget(stripe, db, user.id, lookupKey, expectedPriceId, expectedAmountCents as number)
+      const updated = await stripe.subscriptions.update(ctx.sub.id, {
+        items: [{ id: ctx.subItem.id, price: ctx.targetPrice.priceId }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "error_if_incomplete",
+        default_payment_method: paymentMethodId,
+        expand: ["latest_invoice"],
+      })
+      const latestInvoice = updated.latest_invoice
+      const invoiceId = typeof latestInvoice === "string" ? latestInvoice : latestInvoice?.id
+      if (!invoiceId) throw new Error("upgrade_invoice_missing")
+      const acceptance = await db.from("stripe_checkout_acceptances").upsert({
+        stripe_checkout_session_id: `upgrade:${invoiceId}`,
+        user_id: user.id,
+        price_id: ctx.targetPrice.priceId,
+        terms_version: CHECKOUT_TERMS_VERSION,
+        ip_address: process.env.VERCEL ? (String(req.headers["x-vercel-forwarded-for"] || "").split(",")[0].trim() || null) : null,
+        disclosures: {
+          ...buildAcceptancePayload(locale, false, lookupKey, ctx.targetPrice),
+          upgradeFromPriceId: ctx.currentPlan.priceId,
+          upgradeFromLookupKey: ctx.currentPlan.key,
+          stripeSubscriptionId: ctx.sub.id,
+          stripeInvoiceId: invoiceId,
+        },
+      }, { onConflict: "stripe_checkout_session_id" })
+      if (acceptance.error) {
+        console.error("[subscription-checkout:upgrade_confirm] acceptance log warning:", acceptance.error.message)
+      }
+      await handleStripeSubscriptionEvent(
+        { id: `evt_upgrade_${invoiceId}`, type: "invoice.paid", data: { object: { id: invoiceId } } } as unknown as Stripe.Event,
+        stripe,
+        db
+      )
+      const grantedQty = (ctx.targetPrice.videosPerMonth - ctx.currentPlan.videosPerMonth) * ctx.targetPrice.billingMonths
+      send(res, 200, { ok: true, invoiceId, grantedQty })
+    } catch (error) {
+      const stripeType = typeof error === "object" && error !== null && "type" in error ? String((error as { type?: unknown }).type) : ""
+      if (stripeType === "StripeCardError") {
+        send(res, 402, { error: "payment_failed", message: error instanceof Error ? error.message : "Payment failed" })
+        return
+      }
+      const message = error instanceof Error ? error.message : "upgrade_confirm_failed"
+      console.error("[subscription-checkout:upgrade_confirm]", message)
+      const conflictErrors = new Set(["price_changed", "upgrade_not_eligible"])
+      send(res, message === "price_unavailable" ? 400 : conflictErrors.has(message) ? 409 : 503, {
+        error: message === "price_unavailable" || conflictErrors.has(message) ? message : "checkout_unavailable",
+      })
+    }
+    return
+  }
 
   if (action === "accept") {
     try {

@@ -73,3 +73,33 @@ test("elements prepare action rejects invalid catalog keys before touching Strip
   assert.equal(res.statusCode, 400)
   assert.equal(res.body.error, "invalid_selection_or_consents")
 })
+test("elements upgrade_confirm requires legal consents and a paymentMethodId", async () => {
+  const resMissingConsents = response()
+  await handleSubscriptionCheckout({method:"POST",headers:{authorization:"Bearer fake"},body:{
+    uiMode:"elements", action:"upgrade_confirm",
+    lookupKey:"nextgen_presenter_8_quarterly", priceId:"price_123", amountCents:80700,
+    paymentMethodId:"pm_test_123",
+    consents:{agreement:true,scripts:true,autoRenewal:false},
+  }},resMissingConsents,{...runtime,subscriptionsEnabled:true})
+  assert.equal(resMissingConsents.statusCode, 400)
+  assert.equal(resMissingConsents.body.error, "invalid_selection_or_consents")
+
+  const resBadPm = response()
+  await handleSubscriptionCheckout({method:"POST",headers:{authorization:"Bearer fake"},body:{
+    uiMode:"elements", action:"upgrade_confirm",
+    lookupKey:"nextgen_presenter_8_quarterly", priceId:"price_123", amountCents:80700,
+    paymentMethodId:"invalid_pm",
+    consents:{agreement:true,scripts:true,autoRenewal:true},
+  }},resBadPm,{...runtime,subscriptionsEnabled:true})
+  assert.equal(resBadPm.statusCode, 400)
+  assert.equal(resBadPm.body.error, "invalid_selection_or_consents")
+})
+test("elements upgrade_preview rejects trial plans before touching Stripe", async () => {
+  const res = response()
+  await handleSubscriptionCheckout({method:"POST",headers:{authorization:"Bearer fake"},body:{
+    uiMode:"elements", action:"upgrade_preview",
+    lookupKey:"nextgen_trial_once", priceId:"price_123", amountCents:3900,
+  }},res,{...runtime,subscriptionsEnabled:true})
+  assert.equal(res.statusCode, 400)
+  assert.equal(res.body.error, "invalid_selection_or_consents")
+})
