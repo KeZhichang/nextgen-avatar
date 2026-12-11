@@ -26,7 +26,7 @@ npm run lint
 npm run build
 ```
 
-- 客户端和后台共用相对字号。1280 CSS px 起，桌面字号按各断点的原基准放大 25%；更窄的窗口按原比例显示。Stripe Elements 通过 Appearance API 同步页面基准字号。后台任务队列和额度台账的标签按文字分配宽度，窄屏可换行。
+- 客户端和后台共用相对字号。1280 CSS px 起，桌面字号按各断点的原基准放大 25%；更窄的窗口按原比例显示。订阅与升级支付表单通过 Stripe Appearance API 按页面字号适配，最小 16px；结算价格读取期间显示品牌过渡页，读取失败可重试。后台任务队列和额度台账的标签按文字分配宽度，窄屏可换行。
 - 常用入口为 `/en`、`/zh/auth`、`/zh/checkout?plan=ent`、`/zh/workspace` 和 `/zh/admin-orders`。客户工作台和后台可进入同一笔订单的聊天、审核和制作页面。
 - 本地演示可从 `/zh/content-planner` 和 `/zh/academy` 查看内容计划和学院题库。联调真实 AI 时需运行 `/api/content-planner`、配置模型密钥，并在 V6 迁移完成后应用 `202612060001_content_planner_mvp.sql`。
 - AI 模型配置的时长、语速与 Skill 设置还需应用 `202612070001_planner_skill_constraints.sql`；完整配置写入失败时应检查报错和迁移状态，再保存并重新进入验证。

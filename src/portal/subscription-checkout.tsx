@@ -38,6 +38,7 @@ import { cn } from "cn"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { BrandLoader } from "@/components/ui/brand-loader"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -103,20 +104,16 @@ const stripeAppearance: Appearance = {
       '"Manrope Variable", "PingFang SC", "Noto Sans SC", system-ui, sans-serif',
     spacingUnit: "3px",
     borderRadius: "8px",
-    fontSizeSm: "12px",
-    fontSizeXs: "11px",
   },
   rules: {
-    ".Label": { fontSize: "12px", fontWeight: "500", marginBottom: "4px" },
+    ".Label": { fontWeight: "500", marginBottom: "4px" },
     ".Input": {
-      fontSize: "13.5px",
       padding: "8px 10px",
       border: "1px solid #cac8c0",
       boxShadow: "none",
     },
-    ".Tab": { fontSize: "13px", padding: "8px 12px" },
-    ".CheckboxLabel": { fontSize: "12px" },
-    ".TermsText": { fontSize: "11px", lineHeight: "1.45" },
+    ".Tab": { padding: "8px 12px" },
+    ".TermsText": { lineHeight: "1.45" },
   },
 }
 
@@ -147,8 +144,9 @@ function subscribeToViewportResize(onResize: () => void) {
   return () => window.removeEventListener("resize", onResize)
 }
 
-function getRootFontSize() {
-  return getComputedStyle(document.documentElement).fontSize
+function getStripeFontSize() {
+  const rootSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  return `${Math.max(16, Math.round(rootSize * 0.85))}px`
 }
 
 async function readAccessToken() {
@@ -453,12 +451,9 @@ function EmbeddedUpgradePayment({
 
   const fontSizeBase = useSyncExternalStore(
     subscribeToViewportResize,
-    getRootFontSize,
+    getStripeFontSize,
     () => "16px"
   )
-  const parsedRootFontSize = Number.parseFloat(fontSizeBase) || 16
-  const stripeFontSizeBase = `${Math.max(13, Math.min(14, Math.round(parsedRootFontSize * 0.72)))}px`
-
   useEffect(() => {
     if (!publishableKey) return
     const abort = new AbortController()
@@ -523,12 +518,12 @@ function EmbeddedUpgradePayment({
               ...stripeAppearance,
               variables: {
                 ...stripeAppearance.variables,
-                fontSizeBase: stripeFontSizeBase,
+                fontSizeBase,
               },
             },
           }
         : null,
-    [preview, stripeFontSizeBase]
+    [preview, fontSizeBase]
   )
 
   function retry() {
@@ -917,11 +912,9 @@ function EmbeddedSubscriptionPayment({
   )
   const fontSizeBase = useSyncExternalStore(
     subscribeToViewportResize,
-    getRootFontSize,
+    getStripeFontSize,
     () => "16px"
   )
-  const parsedRootFontSize = Number.parseFloat(fontSizeBase) || 16
-  const stripeFontSizeBase = `${Math.max(13, Math.min(14, Math.round(parsedRootFontSize * 0.72)))}px`
 
   useEffect(() => {
     if (!publishableKey) return
@@ -993,13 +986,13 @@ function EmbeddedSubscriptionPayment({
                 ...stripeAppearance,
                 variables: {
                   ...stripeAppearance.variables,
-                  fontSizeBase: stripeFontSizeBase,
+                  fontSizeBase,
                 },
               },
             },
           }
         : null,
-    [session, stripeFontSizeBase]
+    [session, fontSizeBase]
   )
 
   function retry() {
@@ -1140,7 +1133,8 @@ export function SubscriptionCheckoutPage() {
               } | null)
             : null
         const currentSub = currentPayload?.activeSubscription ?? null
-        if (!active || !Array.isArray(loaded)) return
+        if (!Array.isArray(loaded)) throw new Error("invalid_catalog")
+        if (!active) return
         setPrices(loaded)
         setActiveSubscription(currentSub)
         setCatalogError(false)
@@ -1408,6 +1402,16 @@ export function SubscriptionCheckoutPage() {
     )
   }
 
+  if (catalogLoading) {
+    return (
+      <BrandLoader
+        loading
+        label={t("正在准备结算", "Preparing checkout")}
+        caption={t("正在准备结算", "Preparing checkout")}
+      />
+    )
+  }
+
   const trialPrice = prices.find((item) => item.billingMonths === 0)
   const recurringPrices = prices.filter((item) => item.billingMonths > 0)
 
@@ -1655,12 +1659,7 @@ export function SubscriptionCheckoutPage() {
             </CardHeader>
 
             <CardContent className="flex flex-col gap-5 px-6 py-5">
-              {catalogLoading ? (
-                <div className="flex items-center justify-center gap-2.5 py-12 text-sm text-muted-foreground">
-                  <Spinner className="size-4" />
-                  <span>{t("正在同步 Stripe 价格…", "Loading Stripe catalog…")}</span>
-                </div>
-              ) : isUpgradeMode ? (
+              {isUpgradeMode ? (
                 upgradeablePrices.length > 0 ? (
                   <LayoutGroup id="sub-checkout-upgrade-tiers">
                     <div
@@ -2359,9 +2358,7 @@ export function SubscriptionCheckoutPage() {
               </>
             ) : (
               <p className="py-6 text-center text-xs text-muted-foreground">
-                {catalogLoading
-                  ? t("正在加载…", "Loading…")
-                  : t("请在左侧选择套餐。", "Select a plan on the left.")}
+                {t("请在左侧选择套餐。", "Select a plan on the left.")}
               </p>
             )}
           </CardContent>
