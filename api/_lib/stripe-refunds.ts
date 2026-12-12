@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type Stripe from "stripe"
 import { recordPaidAddon } from "./subscription-addon-events.js"
+import { recordPaidQuote } from "./quote-checkout.js"
 
 /** Reconcile succeeded refunds only. Never initiate a refund from a webhook. */
 export async function handleStripeRefundEvent(event: Stripe.Event, stripe: Stripe, db: SupabaseClient): Promise<boolean> {
@@ -18,10 +19,15 @@ export async function handleStripeRefundEvent(event: Stripe.Event, stripe: Strip
   for await (const refund of stripe.refunds.list({ charge: chargeId, limit: 100 })) if (refund.status === "succeeded") refunded += refund.amount
   if (refunded > charge.amount) throw new Error("invalid_refund_total")
 
-  let kind: "trial" | "addon" | "invoice" | undefined
+  let kind: "trial" | "addon" | "invoice" | "quote" | undefined
   let objectId: string | undefined
   let userId: string | undefined
   for await (const session of stripe.checkout.sessions.list({ payment_intent: payment, limit: 100 })) {
+    if (session.metadata?.purpose === "nextgen_quote") {
+      await recordPaidQuote(session, db)
+      kind = "quote"; objectId = session.id; userId = session.metadata.user_id
+      break
+    }
     if (session.metadata?.purpose === "nextgen_project_addon") {
       if (!session.metadata.user_id || session.client_reference_id !== session.metadata.user_id) throw new Error("invalid_refund_owner")
       await recordPaidAddon(session, db)

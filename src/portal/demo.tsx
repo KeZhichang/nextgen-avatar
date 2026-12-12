@@ -2366,6 +2366,15 @@ export function DemoProvider({ children }: { children: ReactNode }) {
       status: "open",
       createdAt: new Date().toISOString(),
     }
+    const live = getLiveDbUser()
+    if (!live && supabaseConfigured) return false
+    if (live) {
+      try {
+        await saveCustomQuoteInDb(live.sb, live.user.id, quote)
+      } catch {
+        return false
+      }
+    }
     setData((current) => ({
       ...current,
       customQuotes: [
@@ -2373,14 +2382,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         ...current.customQuotes.filter((item) => item.id !== quote.id),
       ],
     }))
-    const live = getLiveDbUser()
-    if (!live) return true
-    try {
-      await saveCustomQuoteInDb(live.sb, live.user.id, quote)
-      return true
-    } catch {
-      return false
-    }
+    return true
   }
 
   async function toggleTeamRolePermission(

@@ -1581,21 +1581,22 @@ export function CustomQuotesView() {
   const { t, href } = usePortal()
   const { data, saveCustomQuote } = useDemo()
 
-  const [quoteEmail, setQuoteEmail] = useState("michael@eduscale.io")
-  const [quoteProject, setQuoteProject] = useState("EduScale Q4 Course Series")
+  const [quoteEmail, setQuoteEmail] = useState("")
+  const [quoteProject, setQuoteProject] = useState("")
   const [quoteCount, setQuoteCount] = useState("10")
-  const [quoteAmount, setQuoteAmount] = useState("1250")
-  const [quoteRef, setQuoteRef] = useState(
-    data.customQuotes[0]?.id ?? "QUOTE-9021"
-  )
+  const [quoteAmount, setQuoteAmount] = useState("")
+  const [saved, setSaved] = useState<{ id: string; draft: string } | null>(null)
+  const [saving, setSaving] = useState(false)
+  const draft = JSON.stringify([quoteEmail, quoteProject, quoteCount, quoteAmount])
+  const quoteRef = saved?.draft === draft ? saved.id : ""
   const [copiedKey, setCopiedKey] = useState("")
   const [quotePage, setQuotePage] = useState(1)
   const [quotePageSize, setQuotePageSize] = useState(10)
 
   const countNum = Math.max(1, Math.floor(Number(quoteCount) || 10))
-  const amountNum = Math.max(1, Number(quoteAmount) || 1250)
+  const amountNum = Number(quoteAmount) || 0
   const unitPrice = amountNum / countNum
-  const displayProject = quoteProject.trim() || quoteEmail.trim() || quoteRef
+  const displayProject = quoteProject.trim() || t("定制报价", "Custom quote")
 
   const quoteTotalPages = Math.max(1, Math.ceil(data.customQuotes.length / quotePageSize))
   const safeQuotePage = Math.min(Math.max(1, quotePage), quoteTotalPages)
@@ -1604,53 +1605,35 @@ export function CustomQuotesView() {
     safeQuotePage * quotePageSize
   )
 
-  function buildPath(item: {
-    id: string
-    amountDollars: number
-    videoCount: number
-    projectName: string
-  }) {
-    return href("auth", {
-      quote: item.id,
-      amount: String(item.amountDollars),
-      quota: String(item.videoCount),
-      project: item.projectName,
-      redirect: "checkout",
-    })
+  function buildPath(item: { id: string }) {
+    return href("checkout", { quote: item.id })
   }
 
-  const activePath = buildPath({
-    id: quoteRef,
-    amountDollars: amountNum,
-    videoCount: countNum,
-    projectName: displayProject,
-  })
-  const activeUrl = portalBrowserUrl(activePath)
+  const activePath = quoteRef ? buildPath({ id: quoteRef }) : ""
+  const activeUrl = activePath ? portalBrowserUrl(activePath) : ""
 
-  function generateQuote(event: FormEvent<HTMLFormElement>) {
+  async function generateQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const nextRef = "QUOTE-" + Math.floor(1000 + Math.random() * 9000)
-    setQuoteRef(nextRef)
-    void saveCustomQuote({
-      id: nextRef,
-      clientEmail: quoteEmail.trim(),
-      projectName: displayProject,
-      videoCount: countNum,
-      amountDollars: amountNum,
-    }).then((ok) => {
-      if (ok) {
-        toast.success(
-          t(
-            `定制报价 #${nextRef} 已生成并入库。`,
-            `Custom quote #${nextRef} created.`
-          )
-        )
-      } else {
-        toast.error(
-          t("保存定制报价失败，请稍后重试。", "Could not save custom quote.")
-        )
-      }
-    })
+    if (saving || quoteRef || !quoteProject.trim() || amountNum < 1) return
+    const nextRef = "QUOTE-" + crypto.randomUUID().replaceAll("-", "")
+    setSaving(true)
+    try {
+      const ok = await saveCustomQuote({
+        id: nextRef,
+        clientEmail: quoteEmail.trim().toLowerCase(),
+        projectName: displayProject,
+        videoCount: countNum,
+        amountDollars: amountNum,
+      })
+      if (!ok) throw new Error("save_failed")
+      setSaved({ id: nextRef, draft })
+      setQuotePage(1)
+      toast.success(t("报价已保存，付款链接已生成。", "Quote saved. Payment link ready."))
+    } catch {
+      toast.error(t("保存定制报价失败，请稍后重试。", "Could not save custom quote."))
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function copyUrl(key: string, url: string) {
@@ -1702,8 +1685,8 @@ export function CustomQuotesView() {
             </CardTitle>
             <CardDescription className="text-xs">
               {t(
-                "生成独立美元付款链接，支付后自动建单。",
-                "Issue a USD payment link; paid quotes auto-create orders."
+                "一次性收款，支付后自动建单并发放标准口播额度。",
+                "One-time USD payment. Automatically creates an order and grants standard video credits."
               )}
             </CardDescription>
           </CardHeader>
@@ -1800,22 +1783,22 @@ export function CustomQuotesView() {
                   </div>
                   <FieldDescription>
                     {t(
-                      `折合单条约 ${formatDollars(Math.round(unitPrice * 100) / 100)} / 条 · 支持信用卡、Apple Pay 与 ACH 银行转账`,
-                      `Effective rate ${formatDollars(Math.round(unitPrice * 100) / 100)} / video · Card, Apple Pay & ACH supported`
+                      `折合单条约 ${formatDollars(Math.round(unitPrice * 100) / 100)} / 条`,
+                      `Effective rate ${formatDollars(Math.round(unitPrice * 100) / 100)} / video`
                     )}
                   </FieldDescription>
                 </Field>
               </FieldGroup>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                <Button type="submit">
+                <Button type="submit" disabled={saving || Boolean(quoteRef) || !quoteProject.trim()}>
                   <Link2 data-icon="inline-start" aria-hidden="true" />
                   {t("生成并保存付款链接", "Generate payment link")}
                 </Button>
-                <ActionLink variant="outline" to={activePath}>
+                {activePath && <ActionLink variant="outline" to={activePath}>
                   <ExternalLink data-icon="inline-start" aria-hidden="true" />
                   {t("打开结算预览", "Open checkout preview")}
-                </ActionLink>
+                </ActionLink>}
               </div>
             </form>
           </CardContent>
@@ -1848,7 +1831,7 @@ export function CustomQuotesView() {
                     <span className="mt-0.5 text-[0.625rem] font-medium tracking-wide text-white/75">
                       {t(
                         "by 2301 Pictures · 专属定制报价单",
-                        "by 2301 Pictures · Cinematic Custom"
+                        "by 2301 Pictures · Custom Quote"
                       )}
                     </span>
                   </div>
@@ -1857,7 +1840,7 @@ export function CustomQuotesView() {
                   variant="outline"
                   className="shrink-0 border-white/25 bg-white/10 font-mono text-xs text-white backdrop-blur-xs"
                 >
-                  #{quoteRef}
+                  {quoteRef ? "#" + quoteRef.slice(-8).toUpperCase() : t("未保存", "Draft")}
                 </Badge>
               </div>
 
@@ -1934,7 +1917,7 @@ export function CustomQuotesView() {
 
               {/* Scannable @diceui/qr-code Payment QR */}
               <div className="flex shrink-0 flex-col items-center gap-1.5">
-                <QRCode
+                {activeUrl && <QRCode
                   value={activeUrl}
                   size={104}
                   margin={1}
@@ -1960,7 +1943,7 @@ export function CustomQuotesView() {
                       {t("保存二维码", "Save QR")}
                     </Button>
                   </QRCodeDownload>
-                </QRCode>
+                </QRCode>}
               </div>
             </div>
 
@@ -1969,6 +1952,7 @@ export function CustomQuotesView() {
                 <InputGroupInput
                   readOnly
                   value={activeUrl}
+                  placeholder={t("保存后生成付款链接", "Save to generate a link")}
                   aria-label={t("专属付款链接", "Custom payment URL")}
                   className="font-mono text-xs text-muted-foreground"
                 />
@@ -1977,6 +1961,7 @@ export function CustomQuotesView() {
                     type="button"
                     size="xs"
                     variant="ghost"
+                    disabled={!activeUrl}
                     onClick={() => void copyUrl("preview", activeUrl)}
                   >
                     {copiedKey === "preview" ? (
@@ -1991,9 +1976,9 @@ export function CustomQuotesView() {
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span className="flex items-center gap-1.5">
                   <CreditCard className="size-3.5" aria-hidden="true" />
-                  Card · Apple Pay · ACH
+                  Stripe Checkout
                 </span>
-                <span>{t("扫码或点链接均可付款", "Scan QR or open link")}</span>
+                <span>{activeUrl && t("扫码或点链接均可付款", "Scan QR or open link")}</span>
               </div>
             </div>
           </CardContent>

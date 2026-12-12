@@ -2,6 +2,57 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { recordPaidAddon } from "../api/_lib/subscription-addon-events.ts"
 import { handleStripeRefundEvent } from "../api/_lib/stripe-refunds.ts"
+import { quoteSessionParams, recordPaidQuote } from "../api/_lib/quote-checkout.ts"
+import { quoteCopy } from "../api/_lib/subscription-disclosures.ts"
+
+const quote = { id: "QUOTE-example", title: "Example", amountCents: 100, videoCount: 3 }
+const quoteParams = quoteSessionParams(quote, { id: "buyer", email: "buyer@example.com" },
+  "https://example.com/app", "zh", 1900000000)
+const quotePayment = { ...quoteParams, id: "cs_test_quote", payment_status: "paid",
+  amount_total: 100, currency: "usd", payment_intent: "pi_test_quote" }
+
+test("a custom quote is charged once for the total, not once per credit", () => {
+  assert.equal(quoteParams.mode, "payment")
+  assert.equal(quoteParams.line_items[0].quantity, 1)
+  assert.equal(quoteParams.line_items[0].price_data.unit_amount, 100)
+  assert.equal(quoteParams.line_items[0].price_data.recurring, undefined)
+  assert.equal(quoteParams.subscription_data, undefined)
+  assert.equal(quoteParams.metadata.video_count, "3")
+  assert.equal(quoteParams.cancel_url, "https://example.com/app/zh/checkout?quote=QUOTE-example")
+  for (const locale of ["zh", "en"]) {
+    const copy = quoteCopy(locale, 100, 3)
+    assert.equal(copy.renewalConsentText, null)
+    assert.doesNotMatch(copy.purchaseDisclosure, /trial|体验/i)
+    assert.match(copy.purchaseDisclosure, /\$1\.00/)
+  }
+})
+
+test("only a paid quote with matching owner and currency reaches the grant transaction", async () => {
+  const calls = []
+  const db = { rpc: async (name, args) => { calls.push({ name, args }); return { data: "order" } } }
+  for (const invalid of [{ currency: "eur" }, { payment_status: "unpaid" }, { mode: "subscription" },
+    { payment_intent: null }, { client_reference_id: "another" }]) {
+    await assert.rejects(recordPaidQuote({ ...quotePayment, ...invalid }, db), /invalid_quote_payment/)
+  }
+  assert.equal(calls.length, 0)
+  await recordPaidQuote(quotePayment, db)
+  assert.equal(calls[0].name, "record_paid_quote")
+  assert.equal(calls[0].args.p_count, 3)
+  assert.equal(calls[0].args.p_amount, 100)
+})
+
+test("a quote refund arriving before the checkout event reconciles fulfillment first", async () => {
+  const { stripe } = fixture()
+  stripe.checkout.sessions.list = () => iterable([quotePayment])
+  stripe.charges.retrieve = async () => ({ id: "ch_quote", payment_intent: quotePayment.payment_intent, amount: 100, currency: "usd" })
+  stripe.refunds.list = () => iterable([{ status: "succeeded", amount: 100 }])
+  const calls = []
+  const db = { rpc: async (name, args) => { calls.push({ name, args }); return { data: "order" } } }
+  await handleStripeRefundEvent({ type: "charge.refunded", data: { object: { id: "ch_quote" } } }, stripe, db)
+  assert.deepEqual(calls.map(item => item.name), ["record_paid_quote", "record_stripe_refund"])
+  assert.equal(calls[1].args.p_kind, "quote")
+  assert.equal(calls[1].args.p_object, quotePayment.id)
+})
 
 const iterable = (items) => ({ async *[Symbol.asyncIterator]() { yield* items } })
 function fixture() {

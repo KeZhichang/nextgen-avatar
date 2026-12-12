@@ -56,6 +56,7 @@ import { appRuntimeEnv } from "@/lib/app-env"
 import { portalBrowserUrl } from "@/lib/portal-path"
 import { getSupabaseClient } from "@/lib/supabase"
 import type { SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
+import type { QuoteDetails } from "../../api/_lib/quote-checkout"
 import { formatDollars, useDemo, usePortal } from "./demo"
 import { BackLink, PageWidth, TopBar } from "./layout"
 import { CheckoutConsentRows } from "./checkout-consents"
@@ -1067,7 +1068,111 @@ function EmbeddedSubscriptionPayment({
   )
 }
 
+async function requestQuote(id: string, body: Record<string, unknown>) {
+  const access = await readAccessToken()
+  if (!access) throw new Error("sign_in_required")
+  const response = await fetch("/api/stripe/subscription-checkout", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${access}` },
+    body: JSON.stringify({ ...body, quoteId: id }),
+  })
+  const payload = await response.json()
+  if (!response.ok) throw new Error(payload.error)
+  return payload
+}
+
+function QuoteCheckout({ id }: { id: string }) {
+  const { t, href, locale } = usePortal()
+  const { authUser } = useDemo()
+  const [quote, setQuote] = useState<QuoteDetails | null>(null)
+  const [consents, setConsents] = useState(EMPTY_CONSENTS)
+  const [problem, setProblem] = useState("")
+  const [busy, setBusy] = useState(false)
+  const approved = confirmedConsents(consents, true)
+
+  useEffect(() => {
+    let active = true
+    void requestQuote(id, { action: "quote_details" })
+      .then((result: QuoteDetails) => { if (active) setQuote(result) })
+      .catch(error => { if (active) setProblem(error.message || "unavailable") })
+    return () => { active = false }
+  }, [id])
+
+  async function pay() {
+    if (!quote || !approved || busy) return
+    setBusy(true)
+    try {
+      const result = await requestQuote(id, {
+        action: "quote_pay", locale, consents: approved,
+        amountCents: quote.amountCents, videoCount: quote.videoCount,
+      })
+      if (!result.url) throw new Error("unavailable")
+      window.location.assign(result.url)
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message || "unavailable" : "unavailable")
+      setBusy(false)
+    }
+  }
+
+  const messages: Record<string, string> = {
+    already_paid: t("这份报价已付款，请到工作台查看订单。", "This quote has been paid. View your order in Workspace."),
+    quote_closed: t("报价已失效或即将过期，请联系团队重新报价。", "This quote has closed or is expiring. Request a new link."),
+    quote_in_progress: t("这份报价正在结算中，请稍后刷新。", "Payment is in progress. Refresh shortly."),
+    quote_unavailable: t("未找到可用报价，请确认登录邮箱或联系团队重新生成链接。", "Check your account email or request a new quote link."),
+    invalid_quote: t("报价链接无效，请联系团队。", "Invalid quote link. Contact the studio."),
+    sign_in_required: t("请使用已验证的账号登录。", "Sign in with a verified account."),
+  }
+  const title = t("定制报价", "Custom quote")
+  return (
+    <div className="flex min-h-dvh flex-col">
+      <TopBar title={title}>
+        <BackLink to={href("workspace")}>{t("返回工作台", "Back to workspace")}</BackLink>
+        <span className="hidden text-xs text-muted-foreground lg:inline">{authUser?.email}</span>
+      </TopBar>
+      <PageWidth className="max-w-2xl flex-1">
+        <Card>
+          <CardHeader>
+            <CardTitle>{quote?.title || title}</CardTitle>
+            <CardDescription>{t("一次性付款 · 不自动续费", "One-time payment · No automatic renewal")}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            {problem ? (
+              <Alert variant="destructive">
+                <AlertCircle aria-hidden="true" />
+                <AlertDescription>{messages[problem] ?? t("暂时无法结算，请刷新后重试。", "Unable to check out. Refresh to retry.")}</AlertDescription>
+              </Alert>
+            ) : quote ? (
+              <>
+                <div className="flex items-center justify-between gap-4">
+                  <span>{t(`标准口播 · ${quote.videoCount} 条`, `Standard videos × ${quote.videoCount}`)}</span>
+                  <strong className="font-mono text-xl">USD {formatDollars(quote.amountCents / 100)}</strong>
+                </div>
+                <CheckoutConsentRows price={{ amountCents: quote.amountCents, quoteCount: quote.videoCount }}
+                  value={consents} onChange={setConsents} disabled={busy} />
+                <Button disabled={busy || !approved} onClick={() => void pay()}>
+                  {busy ? <Spinner /> : <LockKeyhole aria-hidden="true" />}
+                  {t("前往 Stripe 支付", "Pay with Stripe")} {formatDollars(quote.amountCents / 100)}
+                </Button>
+              </>
+            ) : <Spinner className="mx-auto" />}
+          </CardContent>
+        </Card>
+      </PageWidth>
+      <LegalFooter className="mt-auto" />
+    </div>
+  )
+}
+
 export function SubscriptionCheckoutPage() {
+  const [query] = useSearchParams()
+  const quoteId = query.get("quote")
+  const { authUser } = useDemo()
+  const { locale } = usePortal()
+  if (quoteId !== null) return <QuoteCheckout key={`${authUser?.id}:${locale}:${quoteId}`} id={quoteId} />
+  return <PlanCheckout />
+}
+
+function PlanCheckout() {
   const { t, href, locale } = usePortal()
   const { data, authUser } = useDemo()
   const { refresh: refreshStudio } = useV6Studio()
@@ -1092,7 +1197,6 @@ export function SubscriptionCheckoutPage() {
 
   const sessionId = query.get("subscription_session")
   const cancelledCheckout = query.get("subscription_cancelled") === "1"
-  const quoteParam = query.get("quote")
   const requestedPlan = query.get("plan") ?? ""
   const returnTo = query.get("returnTo") ?? ""
 
@@ -1104,6 +1208,7 @@ export function SubscriptionCheckoutPage() {
   const accountEmail = data.account.email || authUser?.email || ""
 
   useEffect(() => {
+    if (sessionId) return
     let active = true
     void (async () => {
       try {
@@ -1177,7 +1282,7 @@ export function SubscriptionCheckoutPage() {
     return () => {
       active = false
     }
-  }, [requestedPlan, reloadNonce])
+  }, [requestedPlan, reloadNonce, sessionId])
 
   useEffect(() => {
     if (!sessionId) return
@@ -1515,7 +1620,7 @@ export function SubscriptionCheckoutPage() {
     price && price.billingMonths > 1
       ? (getMonthlyBaseline(price)?.amountCents ?? 0) * price.billingMonths
       : 0
-  const approvedConsents = price && !busy && !quoteParam ? confirmedConsents(consents, isTrialSelected) : null
+  const approvedConsents = price && !busy ? confirmedConsents(consents, isTrialSelected) : null
 
   function cycleLabel(months: number) {
     if (months === 1) return t("月付", "Monthly")
@@ -1563,21 +1668,6 @@ export function SubscriptionCheckoutPage() {
       <PageWidth className="grid max-w-6xl flex-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
         {/* Left: Package or Upgrade Configurator */}
         <div className="flex flex-col gap-4 lg:col-span-7">
-          {quoteParam && (
-            <Alert variant="destructive">
-              <AlertCircle aria-hidden="true" />
-              <AlertTitle>
-                {t("定制报价暂不支持自助订阅", "Custom quotes unavailable here")}
-              </AlertTitle>
-              <AlertDescription>
-                {t(
-                  "定制报价需联系团队单独开票结算。",
-                  "Contact our studio team to complete a custom quote."
-                )}
-              </AlertDescription>
-            </Alert>
-          )}
-
           {cancelledCheckout && (
             <Alert className="border-amber-300/70 bg-amber-50/70 text-amber-950">
               <AlertCircle aria-hidden="true" className="text-amber-700" />

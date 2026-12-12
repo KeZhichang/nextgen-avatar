@@ -5,6 +5,7 @@ import Stripe from "stripe"
 import { resolveRuntimeEnv } from "../_lib/env.js"
 import { handleStripeRefundEvent } from "../_lib/stripe-refunds.js"
 import { recordPaidAddon } from "../_lib/subscription-addon-events.js"
+import { recordPaidQuote } from "../_lib/quote-checkout.js"
 import { handleStripeSubscriptionEvent, handleStripeTrialEvent } from "../_lib/stripe-subscription-events.js"
 import {
   checkoutPaymentExpansion,
@@ -120,6 +121,13 @@ export async function handleStripeWebhook(
     const session = await stripe.checkout.sessions.retrieve(event.data.object.id, {
       expand: checkoutPaymentExpansion,
     })
+    if (session.metadata?.purpose === "nextgen_quote" && session.livemode === runtimeEnv.isProduction &&
+        session.payment_status === "paid") {
+      const db = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
+      const orderId = await recordPaidQuote(session, db)
+      sendJson(res, 200, { received: true, orderId })
+      return
+    }
     if (runtimeEnv.subscriptionsEnabled && session.livemode === runtimeEnv.isProduction && session.metadata?.purpose === "nextgen_project_addon") {
       const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })
       await recordPaidAddon(session, sb)

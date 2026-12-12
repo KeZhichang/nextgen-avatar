@@ -46,6 +46,8 @@ node scripts/sync-stripe-pricing.mjs --live --apply --allow-live
 - **接口与安全护栏**：`api/stripe/subscription.ts` 与 `vercel.json` 将 `subscription-addons`、`subscription-checkout`、`subscription-portal`、`subscription-status` 聚合到同一无服务器路由内（满足 Vercel Hobby 函数数限制）；`api/_lib/subscription-addons.ts`、`api/_lib/subscription-addon-events.ts` 与迁移 `202612110003_stripe_billing_safeguards.sql` 在服务端按数据库草稿重算加项差额并绑定支付记录；`202612110004_stripe_project_lock.sql` 锁定已提交项目的规格与额度预留；`api/_lib/stripe-refunds.ts` 与后台 `v6-refund-review.tsx` 接入退款事件与人工审核。
 - **测试站验证进度**：测试 Stripe 账户的 19 个价格及 `scripts/test-stripe-testmode.mjs` 季度首购/升级/续费/降级/取消额度计算已通过，单元测试 `npm run test:stripe-subscriptions` 22/22 通过；测试站 `nextgen-avatar.vercel.app` 已配置 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST=true` 部署进入完整端到端验收（需确认测试库已应用 `202612110004_stripe_project_lock.sql`）。
 
+定制报价使用单独的一次性 Stripe Checkout，服务端按报价编号读取金额、条数和收件人。付款链接不包含可用于定价的金额参数，不占用订阅的结算名额。
+
 **生产库已迁移，官网与 Stripe 价格已同步，后台仅展示 Stripe 价目表。** 真实支付仍需验收。
 
 1. 测试站在 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST=true` 下完成端到端验收：页面下单到 Stripe Checkout、Webhook 回调（首购/加项/续费/升级/降级/取消/退款）、数据库发放与扣减、账单门户管理及后台退款审核。

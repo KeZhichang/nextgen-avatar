@@ -56,7 +56,9 @@ export async function handleSubscriptionStatus(req: IncomingMessage, res: Server
       })
     }
     const session = await stripe.checkout.sessions.retrieve(id)
-    if (session.livemode !== env.isProduction || session.client_reference_id !== auth.data.user.id || session.metadata?.nextgen_subscription !== "1") return send(404, { error: "not_found" })
+    const isQuote = session.metadata?.purpose === "nextgen_quote" && session.mode === "payment"
+    if (session.livemode !== env.isProduction || session.client_reference_id !== auth.data.user.id ||
+        (!isQuote && session.metadata?.nextgen_subscription !== "1")) return send(404, { error: "not_found" })
     if (session.status === "expired") return send(200, { state: "expired" })
     if (session.payment_status !== "paid") return send(200, { state: "pending" })
     const db = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } })

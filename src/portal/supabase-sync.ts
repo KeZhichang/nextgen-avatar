@@ -864,7 +864,7 @@ export async function saveCustomQuoteInDb(
     amountDollars: number
   }
 ) {
-  const { error } = await sb.from("custom_quotes").upsert(
+  const { error } = await sb.from("custom_quotes").insert(
     {
       id: quote.id,
       client_email: quote.clientEmail.includes("@") ? quote.clientEmail : null,
@@ -873,8 +873,7 @@ export async function saveCustomQuoteInDb(
       amount_cents: dollarsToCents(quote.amountDollars),
       status: "open",
       created_by: userId,
-    },
-    { onConflict: "id" }
+    }
   )
   if (error) throw error
 }

@@ -1,4 +1,4 @@
-import { checkoutCopy, FORFEITURE, type CheckoutConsents } from "../../api/_lib/subscription-disclosures"
+import { checkoutCopy, FORFEITURE, quoteCopy, type CheckoutConsents } from "../../api/_lib/subscription-disclosures"
 import type { SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
 import { usePortal } from "./demo"
 import { LegalCheckboxRow, LegalDocLink } from "./legal/legal-components"
@@ -19,14 +19,15 @@ function linkedAgreement(text: string) {
 }
 
 export function CheckoutConsentRows({ price, value, onChange, disabled }: {
-  price: SubscriptionCatalogPrice
+  price: SubscriptionCatalogPrice | { amountCents: number; quoteCount: number }
   value: CheckoutConsents
   onChange: (value: CheckoutConsents) => void
   disabled: boolean
 }) {
   const { locale, t } = usePortal()
-  const { billingMonths: months, amountCents } = price
-  const copy = checkoutCopy(locale, months, amountCents)
+  const copy = "quoteCount" in price
+    ? quoteCopy(locale, price.amountCents, price.quoteCount)
+    : checkoutCopy(locale, price.billingMonths, price.amountCents)
   const forfeiture = FORFEITURE[locale]
   const [before, after] = copy.purchaseDisclosure.split(forfeiture)
 

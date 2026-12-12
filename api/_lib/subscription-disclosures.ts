@@ -6,6 +6,16 @@ export const CHECKOUT_RENEWAL_CONSENT = "I agree that my plan will renew automat
 export type CheckoutConsents = { agreement: boolean; autoRenewal: boolean; scripts: boolean }
 export const EMPTY_CONSENTS: CheckoutConsents = { agreement: false, autoRenewal: false, scripts: false }
 
+export function quoteCopy(locale: "zh" | "en", amountCents: number, count: number) {
+  const amount = `$${(amountCents / 100).toFixed(2)}`
+  return {
+    ...checkoutCopy(locale, 0, amountCents),
+    purchaseDisclosure: locale === "zh"
+      ? `一次性支付 ${amount}，到账 ${count} 条标准口播额度，不自动续费。`
+      : `One-time payment of ${amount} for ${count} standard video credits. No automatic renewal.`,
+  }
+}
+
 // A one-time purchase has no recurring authorization, even if the user previously selected a plan.
 export function confirmedConsents(input: unknown, trial: boolean): CheckoutConsents | null {
   if (!input || typeof input !== "object") return null

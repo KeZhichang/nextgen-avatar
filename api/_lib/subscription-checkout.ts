@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
 import { publicAppBase } from "./app-url.js"
+import { handleQuoteCheckout } from "./quote-checkout.js"
 import { resolveRuntimeEnv, type ResolvedRuntimeEnv } from "./env.js"
 import { readSubscriptionCatalog } from "./stripe-catalog.js"
 import { handleStripeSubscriptionEvent } from "./stripe-subscription-events.js"
@@ -54,7 +55,8 @@ async function releaseStalePendingAttempts(stripe: Stripe, db: SupabaseClient, u
     .select("kind,token,stripe_checkout_session_id,updated_at")
     .eq("user_id", userId)
     .eq("status", "pending")
-  if (error || !Array.isArray(pendingRows) || pendingRows.length === 0) return
+  if (error) throw new Error("billing_attempt_read_failed")
+  if (!Array.isArray(pendingRows) || pendingRows.length === 0) return
 
   for (const row of pendingRows) {
     const existingSessionId = typeof row.stripe_checkout_session_id === "string" ? row.stripe_checkout_session_id : ""
@@ -165,6 +167,10 @@ export async function handleSubscriptionCheckout(
 
   let input: Record<string, unknown>
   try { input = await readBody(req) } catch { send(res, 400, { error: "invalid_request" }); return }
+  if ("quoteId" in input) {
+    await handleQuoteCheckout(input, token, req.headers, runtime, (status, body) => send(res, status, body))
+    return
+  }
   const uiMode = input.uiMode === "elements" ? "elements" : "hosted"
   const rawAction = uiMode === "elements" && typeof input.action === "string" ? input.action : "prepare"
   const action = (["prepare", "accept", "upgrade_preview", "upgrade_confirm"] as const).includes(rawAction as "prepare")
