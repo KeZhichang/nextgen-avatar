@@ -58,7 +58,9 @@ import { getSupabaseClient } from "@/lib/supabase"
 import type { SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
 import { formatDollars, useDemo, usePortal } from "./demo"
 import { BackLink, PageWidth, TopBar } from "./layout"
-import { LegalCheckboxRow, LegalDocLink, LegalFooter } from "./legal/legal-components"
+import { CheckoutConsentRows } from "./checkout-consents"
+import { confirmedConsents, EMPTY_CONSENTS, type CheckoutConsents } from "../../api/_lib/subscription-disclosures"
+import { LegalFooter } from "./legal/legal-components"
 import { AppMorphIcon, checkoutPlanMorphIcons } from "./morph-icons"
 import { useV6Studio } from "./v6-store"
 
@@ -217,14 +219,14 @@ function PaymentFormSkeleton() {
 function EmbeddedUpgradeForm({
   preview,
   price,
-  canSubmit,
+  approvedConsents,
   returnTo,
   setBusy,
   retry,
 }: {
   preview: UpgradePreview
   price: SubscriptionCatalogPrice
-  canSubmit: boolean
+  approvedConsents: CheckoutConsents | null
   returnTo: string
   setBusy: (busy: boolean) => void
   retry: () => void
@@ -250,7 +252,7 @@ function EmbeddedUpgradeForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!stripe || !elements || submitting.current || !canSubmit) return
+    if (!stripe || !elements || submitting.current || !approvedConsents) return
     submitting.current = true
     setSubmittingState(true)
     setBusy(true)
@@ -306,11 +308,7 @@ function EmbeddedUpgradeForm({
           amountCents: price.amountCents,
           paymentMethodId,
           locale,
-          consents: {
-            agreement: true,
-            scripts: true,
-            autoRenewal: true,
-          },
+          consents: approvedConsents,
         }),
       })
       const payload = (await confirmRes.json().catch(() => null)) as {
@@ -406,7 +404,7 @@ function EmbeddedUpgradeForm({
         type="submit"
         size="lg"
         className="min-h-11 w-full"
-        disabled={!stripe || !elements || !ready || submittingState || !canSubmit}
+        disabled={!stripe || !elements || !ready || submittingState || !approvedConsents}
       >
         {submittingState ? (
           <>
@@ -429,13 +427,13 @@ function EmbeddedUpgradeForm({
 
 function EmbeddedUpgradePayment({
   price,
-  canSubmit,
+  approvedConsents,
   returnTo,
   setBusy,
   onPreviewUpdate,
 }: {
   price: SubscriptionCatalogPrice
-  canSubmit: boolean
+  approvedConsents: CheckoutConsents | null
   returnTo: string
   setBusy: (busy: boolean) => void
   onPreviewUpdate: (preview: UpgradePreview | null) => void
@@ -591,7 +589,7 @@ function EmbeddedUpgradePayment({
       <EmbeddedUpgradeForm
         preview={preview}
         price={price}
-        canSubmit={canSubmit}
+        approvedConsents={approvedConsents}
         returnTo={returnTo}
         setBusy={setBusy}
         retry={retry}
@@ -603,14 +601,14 @@ function EmbeddedUpgradePayment({
 function EmbeddedSubscriptionForm({
   session,
   price,
-  canSubmit,
+  approvedConsents,
   returnTo,
   setBusy,
   retry,
 }: {
   session: CheckoutSessionInit
   price: SubscriptionCatalogPrice
-  canSubmit: boolean
+  approvedConsents: CheckoutConsents | null
   returnTo: string
   setBusy: (busy: boolean) => void
   retry: () => void
@@ -683,7 +681,7 @@ function EmbeddedSubscriptionForm({
   }
 
   async function confirm(wallet?: StripeExpressCheckoutElementConfirmEvent) {
-    if (result.type !== "success" || submitting.current || !canSubmit) return
+    if (result.type !== "success" || submitting.current || !approvedConsents) return
     submitting.current = true
     setSubmittingState(true)
     setBusy(true)
@@ -700,7 +698,6 @@ function EmbeddedSubscriptionForm({
       ) {
         window.sessionStorage.setItem("nextgen_subscription_return", returnTo)
       }
-      const isTrial = price.billingMonths === 0
       const acceptRes = await fetch("/api/stripe/subscription-checkout", {
         method: "POST",
         headers: {
@@ -715,11 +712,7 @@ function EmbeddedSubscriptionForm({
           priceId: price.priceId,
           amountCents: price.amountCents,
           locale,
-          consents: {
-            agreement: true,
-            scripts: true,
-            autoRenewal: isTrial ? false : true,
-          },
+          consents: approvedConsents,
         }),
       })
       if (!acceptRes.ok) {
@@ -808,6 +801,7 @@ function EmbeddedSubscriptionForm({
           walletVisible ? "" : "pointer-events-none absolute inset-x-0 h-0 overflow-hidden"
         }
         aria-hidden={!walletVisible}
+        inert={!approvedConsents}
       >
         <ExpressCheckoutElement
           options={expressCheckoutOptions}
@@ -842,7 +836,7 @@ function EmbeddedSubscriptionForm({
         type="submit"
         size="lg"
         className="min-h-11 w-full"
-        disabled={!ready || submittingState || !canSubmit}
+        disabled={!ready || submittingState || !approvedConsents}
       >
         {syncStage !== "idle" ? (
           <>
@@ -894,12 +888,12 @@ function EmbeddedSubscriptionForm({
 
 function EmbeddedSubscriptionPayment({
   price,
-  canSubmit,
+  approvedConsents,
   returnTo,
   setBusy,
 }: {
   price: SubscriptionCatalogPrice
-  canSubmit: boolean
+  approvedConsents: CheckoutConsents | null
   returnTo: string
   setBusy: (busy: boolean) => void
 }) {
@@ -1064,7 +1058,7 @@ function EmbeddedSubscriptionPayment({
       <EmbeddedSubscriptionForm
         session={session}
         price={price}
-        canSubmit={canSubmit}
+        approvedConsents={approvedConsents}
         returnTo={returnTo}
         setBusy={setBusy}
         retry={retry}
@@ -1074,7 +1068,7 @@ function EmbeddedSubscriptionPayment({
 }
 
 export function SubscriptionCheckoutPage() {
-  const { t, zh, href, locale } = usePortal()
+  const { t, href, locale } = usePortal()
   const { data, authUser } = useDemo()
   const { refresh: refreshStudio } = useV6Studio()
   const navigate = useNavigate()
@@ -1092,7 +1086,7 @@ export function SubscriptionCheckoutPage() {
   const [preferredStyle, setPreferredStyle] = useState<StyleKind>("presenter")
   const [billingMonths, setBillingMonths] = useState<BillingMonths>(1)
 
-  const [acceptedTerms, setAcceptedTerms] = useState(false)
+  const [consents, setConsents] = useState(EMPTY_CONSENTS)
   const [busy, setBusy] = useState(false)
   const [portalBusy, setPortalBusy] = useState(false)
 
@@ -1136,6 +1130,7 @@ export function SubscriptionCheckoutPage() {
         const currentSub = currentPayload?.activeSubscription ?? null
         if (!Array.isArray(loaded)) throw new Error("invalid_catalog")
         if (!active) return
+        setConsents(EMPTY_CONSENTS)
         setPrices(loaded)
         setActiveSubscription(currentSub)
         setCatalogError(false)
@@ -1272,7 +1267,7 @@ export function SubscriptionCheckoutPage() {
         setBillingMonths(found.billingMonths)
       }
     }
-    setAcceptedTerms(false)
+    setConsents(EMPTY_CONSENTS)
   }
 
   function selectStyle(nextStyle: StyleKind) {
@@ -1295,7 +1290,7 @@ export function SubscriptionCheckoutPage() {
     if (target) {
       setSelected(target.key)
     }
-    setAcceptedTerms(false)
+    setConsents(EMPTY_CONSENTS)
   }
 
   function selectBilling(nextMonths: BillingMonths) {
@@ -1318,7 +1313,7 @@ export function SubscriptionCheckoutPage() {
     if (target) {
       setSelected(target.key)
     }
-    setAcceptedTerms(false)
+    setConsents(EMPTY_CONSENTS)
   }
 
   if (sessionId) {
@@ -1520,7 +1515,7 @@ export function SubscriptionCheckoutPage() {
     price && price.billingMonths > 1
       ? (getMonthlyBaseline(price)?.amountCents ?? 0) * price.billingMonths
       : 0
-  const canSubmit = Boolean(price) && !busy && !quoteParam && acceptedTerms
+  const approvedConsents = price && !busy && !quoteParam ? confirmedConsents(consents, isTrialSelected) : null
 
   function cycleLabel(months: number) {
     if (months === 1) return t("月付", "Monthly")
@@ -2213,39 +2208,18 @@ export function SubscriptionCheckoutPage() {
                     </div>
                   </div>
 
-                  <LegalCheckboxRow
-                    id="sub-checkout-upgrade-consent"
-                    checked={acceptedTerms}
+                  <CheckoutConsentRows
+                    key={price.priceId}
+                    price={price}
+                    value={consents}
+                    onChange={setConsents}
                     disabled={busy}
-                    onCheckedChange={setAcceptedTerms}
-                    className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5"
-                  >
-                    {zh ? (
-                      <>
-                        我同意 <LegalDocLink to="/terms">《客户协议》</LegalDocLink>、
-                        <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink> 与{" "}
-                        <LegalDocLink to="/refund-policy">《账单与退款政策》</LegalDocLink>，
-                        确认补差额升级至 {price.videosPerMonth} 条/月（下期起按{" "}
-                        {formatDollars(price.amountCents / 100)} 自动续费），并自行负责口播脚本与合规披露。
-                      </>
-                    ) : (
-                      <>
-                        I agree to the{" "}
-                        <LegalDocLink to="/terms">Customer Agreement</LegalDocLink>,{" "}
-                        <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>, and{" "}
-                        <LegalDocLink to="/refund-policy">Billing &amp; Refund Policy</LegalDocLink>
-                        , authorize this prorated upgrade and renewal at{" "}
-                        {formatDollars(price.amountCents / 100)} every{" "}
-                        {price.billingMonths === 1 ? "month" : `${price.billingMonths} months`}
-                        , and take responsibility for my scripts and disclosures.
-                      </>
-                    )}
-                  </LegalCheckboxRow>
+                  />
 
                   <EmbeddedUpgradePayment
                     key={`upgrade:${locale}:${price.key}:${price.priceId}`}
                     price={price}
-                    canSubmit={canSubmit}
+                    approvedConsents={approvedConsents}
                     returnTo={returnTo}
                     setBusy={setBusy}
                     onPreviewUpdate={setUpgradePreview}
@@ -2318,41 +2292,18 @@ export function SubscriptionCheckoutPage() {
                   </div>
                 </div>
 
-                <LegalCheckboxRow
-                  id="sub-checkout-unified-consent"
-                  checked={acceptedTerms}
+                <CheckoutConsentRows
+                  key={price.priceId}
+                  price={price}
+                  value={consents}
+                  onChange={setConsents}
                   disabled={busy}
-                  onCheckedChange={setAcceptedTerms}
-                  className="rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5"
-                >
-                  {zh ? (
-                    <>
-                      我同意 <LegalDocLink to="/terms">《客户协议》</LegalDocLink>、
-                      <LegalDocLink to="/privacy">《隐私政策》</LegalDocLink> 与{" "}
-                      <LegalDocLink to="/refund-policy">《账单与退款政策》</LegalDocLink>，
-                      {isTrialSelected
-                        ? `确认一次性支付 ${formatDollars(price.amountCents / 100)}（不续费，提交前可退），`
-                        : `确认每${price.billingMonths === 1 ? "月" : ` ${price.billingMonths} 个月`}按 ${formatDollars(price.amountCents / 100)} 自动续费（随时可取消），`}
-                      并自行负责口播脚本与合规披露。
-                    </>
-                  ) : (
-                    <>
-                      I agree to the{" "}
-                      <LegalDocLink to="/terms">Customer Agreement</LegalDocLink>,{" "}
-                      <LegalDocLink to="/privacy">Privacy Policy</LegalDocLink>, and{" "}
-                      <LegalDocLink to="/refund-policy">Billing &amp; Refund Policy</LegalDocLink>
-                      {isTrialSelected
-                        ? ` for this one-time ${formatDollars(price.amountCents / 100)} trial (non-renewing, refundable before submission)`
-                        : `, authorize renewal at ${formatDollars(price.amountCents / 100)} every ${price.billingMonths === 1 ? "month" : `${price.billingMonths} months`} until cancelled`}
-                      , and take responsibility for my scripts and disclosures.
-                    </>
-                  )}
-                </LegalCheckboxRow>
+                />
 
                 <EmbeddedSubscriptionPayment
                   key={`${locale}:${price.key}:${price.priceId}:${price.amountCents}`}
                   price={price}
-                  canSubmit={canSubmit}
+                  approvedConsents={approvedConsents}
                   returnTo={returnTo}
                   setBusy={setBusy}
                 />

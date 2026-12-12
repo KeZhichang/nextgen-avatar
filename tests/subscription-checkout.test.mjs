@@ -1,6 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { handleSubscriptionCheckout } from "../api/_lib/subscription-checkout.ts"
+import {
+  checkoutCopy, confirmedConsents, EMPTY_CONSENTS, FORFEITURE,
+} from "../api/_lib/subscription-disclosures.ts"
 
 function response() {
   return { headers: {}, setHeader(k,v) { this.headers[k]=v }, end(body) { this.body=JSON.parse(body) } }
@@ -10,6 +13,48 @@ const runtime = {
   supabaseUrl: "https://example.invalid", supabaseAnonKey: "anonymous-placeholder",
   supabaseServiceRoleKey: "service-placeholder", stripeWebhookSecret: "whsec_placeholder",
 }
+test("each required checkbox is independent and trial orders never authorize renewal", () => {
+  assert.deepEqual(EMPTY_CONSENTS, { agreement: false, autoRenewal: false, scripts: false })
+  for (let bits = 0; bits < 8; bits++) {
+    const value = { agreement: !!(bits & 1), autoRenewal: !!(bits & 2), scripts: !!(bits & 4) }
+    assert.deepEqual(confirmedConsents(value, false), bits === 7 ? value : null)
+    assert.deepEqual(confirmedConsents(value, true), bits === 5 ? value : null)
+  }
+  assert.deepEqual(confirmedConsents({ agreement: true, scripts: true }, true),
+    { agreement: true, scripts: true, autoRenewal: false })
+  assert.equal(confirmedConsents({ agreement: true, scripts: "true", autoRenewal: true }, false), null)
+})
+
+test("checkout renders and records the selected language, full term and one-time trial", () => {
+  for (const lang of ["en", "zh"]) {
+    const recurring = checkoutCopy(lang, 3, 50700)
+    assert.match(recurring.agreementText, /23\.3.*30.*info@2301pictures\.com.*23\.4/)
+    assert.match(recurring.scriptsText, /AI/)
+    assert.ok(recurring.renewalConsentText)
+    assert.match(recurring.purchaseDisclosure, /3.*\$507\.00/)
+    assert.ok(recurring.purchaseDisclosure.includes(FORFEITURE[lang]))
+    const trial = checkoutCopy(lang, 0, 3900)
+    assert.equal(trial.renewalConsentText, null)
+    assert.equal(trial.agreementText, recurring.agreementText)
+    assert.equal(trial.scriptsText, recurring.scriptsText)
+    assert.match(trial.purchaseDisclosure, /\$39\.00/)
+  }
+})
+
+test("payment and upgrade endpoints reject each missing consent before any external call", async () => {
+  for (const action of ["accept", "upgrade_confirm"]) {
+    for (const field of ["agreement", "autoRenewal", "scripts"]) {
+      const res = response()
+      await handleSubscriptionCheckout({ method: "POST", headers: { authorization: "Bearer fake" }, body: {
+        uiMode: "elements", action, sessionId: "cs_test_123", paymentMethodId: "pm_test_123",
+        lookupKey: "nextgen_presenter_4_quarterly", priceId: "price_123", amountCents: 50700,
+        consents: { agreement: true, autoRenewal: true, scripts: true, [field]: false },
+      } }, res, { ...runtime, subscriptionsEnabled: true })
+      assert.equal(res.statusCode, 400)
+      assert.equal(res.body.error, "invalid_selection_or_consents")
+    }
+  }
+})
 test("subscription checkout is disabled by default", async () => {
   const res = response()
   await handleSubscriptionCheckout({method:"POST",headers:{}}, res, runtime)

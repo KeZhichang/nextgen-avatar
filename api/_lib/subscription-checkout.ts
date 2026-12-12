@@ -5,7 +5,7 @@ import { publicAppBase } from "./app-url.js"
 import { resolveRuntimeEnv, type ResolvedRuntimeEnv } from "./env.js"
 import { readSubscriptionCatalog } from "./stripe-catalog.js"
 import { handleStripeSubscriptionEvent } from "./stripe-subscription-events.js"
-import { CHECKOUT_AGREEMENT, CHECKOUT_SCRIPTS, CHECKOUT_RENEWAL_CONSENT, CHECKOUT_TERMS_VERSION, renewalDisclosure, trialDisclosure } from "./subscription-disclosures.js"
+import { checkoutCopy, confirmedConsents, CHECKOUT_TERMS_VERSION, type CheckoutConsents } from "./subscription-disclosures.js"
 
 type Req = IncomingMessage & { body?: unknown }
 
@@ -94,15 +94,17 @@ async function releaseStalePendingAttempts(stripe: Stripe, db: SupabaseClient, u
 
 function buildAcceptancePayload(
   locale: "zh" | "en",
-  trial: boolean,
+  consents: CheckoutConsents | null,
+  userAgent: string | undefined,
   lookupKey: string,
   price: { amountCents: number; billingMonths: number; videosPerMonth: number; style: "presenter" | "cinematic" }
 ) {
+  if (!consents) throw new Error("missing_checkout_consents")
   return {
-    locale, agreement: true, scripts: true, autoRenewal: !trial,
-    agreementText: CHECKOUT_AGREEMENT, scriptsText: CHECKOUT_SCRIPTS,
-    renewalConsentText: trial ? null : CHECKOUT_RENEWAL_CONSENT,
-    purchaseDisclosure: trial ? trialDisclosure(price.amountCents) : renewalDisclosure(price.billingMonths, price.amountCents),
+    locale, ...consents,
+    ...checkoutCopy(locale, price.billingMonths, price.amountCents),
+    userAgent: userAgent?.slice(0, 1024) || null,
+    document: "NextGenAvatar Customer Agreement, Schedule 3",
     lookupKey, amountCents: price.amountCents, billingMonths: price.billingMonths,
     videosPerMonth: price.videosPerMonth, style: price.style,
   }
@@ -174,16 +176,15 @@ export async function handleSubscriptionCheckout(
   const expectedSessionId = typeof input.sessionId === "string" ? input.sessionId : ""
   const paymentMethodId = typeof input.paymentMethodId === "string" ? input.paymentMethodId : ""
   const locale = input.locale === "zh" ? "zh" : "en"
-  const accepted = input.consents && typeof input.consents === "object" ? input.consents as Record<string, unknown> : {}
   const trial = lookupKey === "nextgen_trial_once"
 
   const requiresConsents = uiMode === "hosted" || action === "accept" || action === "upgrade_confirm"
-  const consentsValid = accepted.agreement === true && accepted.scripts === true && (trial || accepted.autoRenewal === true)
+  const consents = confirmedConsents(input.consents, trial)
   const isUpgradeAction = action === "upgrade_preview" || action === "upgrade_confirm"
   if (!/^nextgen_(?:trial_once|(?:presenter|cinematic)_\d+_(?:monthly|quarterly|yearly))$/.test(lookupKey) ||
       !/^price_[A-Za-z0-9]+$/.test(expectedPriceId) || !Number.isSafeInteger(expectedAmountCents) ||
       (isUpgradeAction && trial) ||
-      (requiresConsents && !consentsValid) ||
+      (requiresConsents && !consents) ||
       (action === "accept" && !/^cs_(?:test|live)_[A-Za-z0-9]+$/.test(expectedSessionId)) ||
       (action === "upgrade_confirm" && !/^pm_[A-Za-z0-9]+$/.test(paymentMethodId))) {
     send(res, 400, { error: "invalid_selection_or_consents" }); return
@@ -246,6 +247,23 @@ export async function handleSubscriptionCheckout(
   if (action === "upgrade_confirm") {
     try {
       const ctx = await resolveActiveUpgradeTarget(stripe, db, user.id, lookupKey, expectedPriceId, expectedAmountCents as number)
+      // Persist consent before Stripe can charge the upgrade. Attach its invoice once known.
+      const acceptanceId = `upgrade:${crypto.randomUUID()}`
+      const disclosures = {
+        ...buildAcceptancePayload(locale, consents, req.headers["user-agent"], lookupKey, ctx.targetPrice),
+        upgradeFromPriceId: ctx.currentPlan.priceId,
+        upgradeFromLookupKey: ctx.currentPlan.key,
+        stripeSubscriptionId: ctx.sub.id,
+      }
+      const acceptance = await db.from("stripe_checkout_acceptances").insert({
+        stripe_checkout_session_id: acceptanceId,
+        user_id: user.id,
+        price_id: ctx.targetPrice.priceId,
+        terms_version: CHECKOUT_TERMS_VERSION,
+        ip_address: process.env.VERCEL ? (String(req.headers["x-vercel-forwarded-for"] || "").split(",")[0].trim() || null) : null,
+        disclosures,
+      })
+      if (acceptance.error) throw new Error("checkout_acceptance_save_failed")
       const updated = await stripe.subscriptions.update(ctx.sub.id, {
         items: [{ id: ctx.subItem.id, price: ctx.targetPrice.priceId }],
         proration_behavior: "always_invoice",
@@ -256,23 +274,11 @@ export async function handleSubscriptionCheckout(
       const latestInvoice = updated.latest_invoice
       const invoiceId = typeof latestInvoice === "string" ? latestInvoice : latestInvoice?.id
       if (!invoiceId) throw new Error("upgrade_invoice_missing")
-      const acceptance = await db.from("stripe_checkout_acceptances").upsert({
+      const linked = await db.from("stripe_checkout_acceptances").update({
         stripe_checkout_session_id: `upgrade:${invoiceId}`,
-        user_id: user.id,
-        price_id: ctx.targetPrice.priceId,
-        terms_version: CHECKOUT_TERMS_VERSION,
-        ip_address: process.env.VERCEL ? (String(req.headers["x-vercel-forwarded-for"] || "").split(",")[0].trim() || null) : null,
-        disclosures: {
-          ...buildAcceptancePayload(locale, false, lookupKey, ctx.targetPrice),
-          upgradeFromPriceId: ctx.currentPlan.priceId,
-          upgradeFromLookupKey: ctx.currentPlan.key,
-          stripeSubscriptionId: ctx.sub.id,
-          stripeInvoiceId: invoiceId,
-        },
-      }, { onConflict: "stripe_checkout_session_id" })
-      if (acceptance.error) {
-        console.error("[subscription-checkout:upgrade_confirm] acceptance log warning:", acceptance.error.message)
-      }
+        disclosures: { ...disclosures, stripeInvoiceId: invoiceId },
+      }).eq("stripe_checkout_session_id", acceptanceId)
+      if (linked.error) console.error("[subscription-checkout:upgrade_confirm] invoice link failed:", linked.error.message)
       await handleStripeSubscriptionEvent(
         { id: `evt_upgrade_${invoiceId}`, type: "invoice.paid", data: { object: { id: invoiceId } } } as unknown as Stripe.Event,
         stripe,
@@ -318,11 +324,12 @@ export async function handleSubscriptionCheckout(
       }
       const record = await db.from("stripe_checkout_acceptances").upsert({
         stripe_checkout_session_id: expectedSessionId,
+        accepted_at: new Date().toISOString(),
         user_id: user.id,
         price_id: price.priceId,
         terms_version: CHECKOUT_TERMS_VERSION,
         ip_address: process.env.VERCEL ? (String(req.headers["x-vercel-forwarded-for"] || "").split(",")[0].trim() || null) : null,
-        disclosures: buildAcceptancePayload(locale, trial, lookupKey, price),
+        disclosures: buildAcceptancePayload(locale, consents, req.headers["user-agent"], lookupKey, price),
       }, { onConflict: "stripe_checkout_session_id" })
       if (record.error) throw new Error("checkout_acceptance_save_failed")
       send(res, 200, { ok: true })
@@ -402,7 +409,7 @@ export async function handleSubscriptionCheckout(
       stripe_checkout_session_id: session.id, user_id: user.id, price_id: price.priceId,
       terms_version: CHECKOUT_TERMS_VERSION,
       ip_address: process.env.VERCEL ? (String(req.headers["x-vercel-forwarded-for"] || "").split(",")[0].trim() || null) : null,
-      disclosures: buildAcceptancePayload(locale, trial, lookupKey, price),
+      disclosures: buildAcceptancePayload(locale, consents, req.headers["user-agent"], lookupKey, price),
     })
     if (record.error) throw new Error("checkout_acceptance_save_failed")
     send(res, 200, { url: session.url })

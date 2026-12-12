@@ -40,7 +40,7 @@ node scripts/sync-stripe-pricing.mjs --live --apply --allow-live
 
 ## 当前开发与测试状态
 
-新结算页、Checkout、客户账单门户、订阅付款事件、额度台账、服务端加项核验、已提交项目防篡改锁定及退款 Webhook/后台复核均已实现，使用 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST` 控制测试站开关（生产开关仍保持关闭）。当前结算页合并勾选，客户清单要求订阅分别勾选协议、自动续费、内容责任，体验单只需要协议与内容责任，正式开放前须完成适配。升级与降级入口限制在同风格、同计费周期，升级按差额发放，降级安排在下个周期。取消续费通过 Stripe 客户门户执行，旧的本地取消标记不会用于新订阅。
+新结算页、Checkout、客户账单门户、订阅付款事件、额度台账、服务端加项核验、已提交项目防篡改锁定及退款 Webhook/后台复核均已实现，使用 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST` 控制测试站开关（生产开关仍保持关闭）。订阅和升级分别勾选协议、自动续费、内容责任，体验单只需协议与内容责任。服务端校验后在 `stripe_checkout_acceptances` 留存勾选状态和对应文案。升级与降级入口限制在同风格、同计费周期，升级按差额发放，降级安排在下个周期。取消续费通过 Stripe 客户门户执行，旧的本地取消标记不会用于新订阅。
 
 已完成与待验收进展：
 - **接口与安全护栏**：`api/stripe/subscription.ts` 与 `vercel.json` 将 `subscription-addons`、`subscription-checkout`、`subscription-portal`、`subscription-status` 聚合到同一无服务器路由内（满足 Vercel Hobby 函数数限制）；`api/_lib/subscription-addons.ts`、`api/_lib/subscription-addon-events.ts` 与迁移 `202612110003_stripe_billing_safeguards.sql` 在服务端按数据库草稿重算加项差额并绑定支付记录；`202612110004_stripe_project_lock.sql` 锁定已提交项目的规格与额度预留；`api/_lib/stripe-refunds.ts` 与后台 `v6-refund-review.tsx` 接入退款事件与人工审核。
