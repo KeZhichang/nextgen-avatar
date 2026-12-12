@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Plugin } from "vite"
 
 import { handleEmailNotificationRequest } from "../api/notifications/email.ts"
+import { handleTeamInvite } from "../api/notifications/team-invite.ts"
 
 export function emailNotificationsPlugin(
   env: Record<string, string | undefined>
@@ -20,12 +21,17 @@ export function emailNotificationsPlugin(
     })
   }
 
+  const invite = (req: IncomingMessage, res: ServerResponse) => {
+    void handleTeamInvite(req, res, mergedEnv)
+  }
   return {
     name: "nextgen-email-notifications",
     configureServer(server) {
+      server.middlewares.use("/api/notifications/team-invite", invite)
       server.middlewares.use("/api/notifications/email", mount)
     },
     configurePreviewServer(server) {
+      server.middlewares.use("/api/notifications/team-invite", invite)
       server.middlewares.use("/api/notifications/email", mount)
     },
   }

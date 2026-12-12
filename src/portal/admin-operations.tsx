@@ -197,6 +197,16 @@ function discountPercent(price: number, regular?: number): number | null {
 }
 
 export function PricingCatalogView() {
+  return (
+    <>
+      <StripeCatalogPanel />
+      {/* 套餐价格统一在 Stripe 维护，保留旧编辑器供历史版本使用。 */}
+      {/* <LegacyPricingEditor /> */}
+    </>
+  )
+}
+
+export function LegacyPricingEditor() {
   const { t, zh } = usePortal()
   const { data, saveCatalog } = useDemo()
 
@@ -580,7 +590,6 @@ export function PricingCatalogView() {
 
   return (
     <div className="flex flex-col gap-5">
-      <StripeCatalogPanel />
       {/* Product catalog tabs + toolbar */}
       <Tabs
         value={catalogTab}

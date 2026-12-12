@@ -60,7 +60,7 @@ export function StripeCatalogPanel() {
       <CardContent className="space-y-3">
         {!appRuntimeEnv.subscriptionsEnabled && <Alert>
           <AlertCircle aria-hidden="true" />
-          <AlertDescription>{t("新版价格和订阅流程尚未启用；当前客户结算仍使用下方原价目表。", "The new subscription flow is not yet enabled; customer checkout still uses the existing catalog below.")}</AlertDescription>
+          <AlertDescription>{t("当前环境尚未开放订阅购买。", "Subscription purchases are disabled in this environment.")}</AlertDescription>
         </Alert>}
         {error ? (
           <Alert variant="destructive"><AlertTitle>{t("无法读取 Stripe 价目表", "Could not load Stripe catalog")}</AlertTitle><AlertDescription>{t("请检查当前环境的 Stripe 服务端配置后重试。", "Check this environment's Stripe server configuration and retry.")}</AlertDescription></Alert>

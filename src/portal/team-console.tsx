@@ -1,4 +1,5 @@
-import { useState, type FormEvent, type ReactNode } from "react"
+import { useEffect, useState, type FormEvent, type ReactNode } from "react"
+import { getSupabaseClient } from "@/lib/supabase"
 import {
   Navigate,
   Outlet,
@@ -238,7 +239,7 @@ function TeamConsoleShell() {
           <h1>{t("制作工作台", "Studio workbench")}</h1>
         )
       case "pricing":
-        return <h1>{t("套餐与加项定价", "Package pricing & add-ons")}</h1>
+        return <h1>{t("套餐与定价", "Pricing")}</h1>
       case "quote":
         return <h1>{t("定制报价链接", "Custom quote link")}</h1>
       case "clients":
@@ -406,7 +407,21 @@ export function TeamConsoleLayout({
   return <>{children}</>
 }
 
+function inviteRequest(token: string, password?: string) {
+  return fetch("/api/notifications/team-invite", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  })
+}
+
 export function AdminLoginPage() {
+  const { hash } = useLocation()
+  const token = new URLSearchParams(hash.slice(1)).get("invite") ?? ""
+  return <TeamLoginForm key={token} token={token} />
+}
+
+function TeamLoginForm({ token }: { token: string }) {
   const { t, zh, href, locale } = usePortal()
   const { data } = useDemo()
   const {
@@ -419,7 +434,7 @@ export function AdminLoginPage() {
   const navigate = useNavigate()
   const demoMembers =
     data.teamMembers.length > 0 ? data.teamMembers : defaultTeamMembers
-  const showDemoTeam = !isLiveSupabase || demoExperienceEnabled
+  const showDemoTeam = !token && (!isLiveSupabase || demoExperienceEnabled)
   const [email, setEmail] = useState(() =>
     showDemoTeam ? (demoMembers[0]?.email ?? "") : ""
   )
@@ -429,6 +444,26 @@ export function AdminLoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const [inviteState, setInviteState] = useState<"loading" | "new" | "existing" | "expired" | "failed">("loading")
+  const [repeatPassword, setRepeatPassword] = useState("")
+  const creating = Boolean(token) && inviteState === "new"
+  const inviteReady = !token || creating || inviteState === "existing"
+  useEffect(() => {
+    if (!token) return
+    let active = true
+    void inviteRequest(token).then(async response => {
+      if (!response.ok) {
+        if (active) setInviteState([400, 410].includes(response.status) ? "expired" : "failed")
+        return
+      }
+      const info = await response.json()
+      if (active) {
+        setEmail(info.email)
+        setInviteState(info.registered ? "existing" : "new")
+      }
+    }).catch(() => { if (active) setInviteState("failed") })
+    return () => { active = false }
+  }, [token])
 
   const rawRedirect = query.get("redirect")
   const targetUrl =
@@ -436,7 +471,7 @@ export function AdminLoginPage() {
       ? rawRedirect
       : href("admin-orders")
 
-  if (isAuthenticated) {
+  if (isAuthenticated && !token) {
     return <Navigate to={targetUrl} replace />
   }
 
@@ -489,12 +524,12 @@ export function AdminLoginPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError("")
-    if (submitting) return
+    if (submitting || !inviteReady || (token && !isLiveSupabase)) return
 
     if (isLiveSupabase) {
       const normalized = email.trim().toLowerCase()
       const matchedDemo =
-        demoExperienceEnabled && password === demoTeamPassword
+        !token && demoExperienceEnabled && password === demoTeamPassword
           ? demoMembers.find((item) => item.email.toLowerCase() === normalized)
           : undefined
       if (matchedDemo) {
@@ -503,9 +538,32 @@ export function AdminLoginPage() {
       }
       setSubmitting(true)
       try {
-        const res = await signInTeamWithPassword(email.trim(), password)
+        if (creating) {
+          if (password !== repeatPassword) {
+            setError(t("两次输入的密码不一致。", "Passwords do not match."))
+            return
+          }
+          const created = await inviteRequest(token, password)
+          if (created.status === 410) { setInviteState("expired"); return }
+          if (created.status === 409) {
+            setInviteState("existing")
+            setPassword("")
+            setError(t("此邮箱已有账号，请使用原密码。", "Use the existing password for this email."))
+            return
+          }
+          if (!created.ok) {
+            setError(created.status === 422
+              ? t("请换用更强的密码，至少 10 个字符，最多 72 字节。", "Choose a stronger password (10+ characters, up to 72 bytes).")
+              : t("暂时无法创建账号，请稍后重试。", "Unable to create the account. Try again later."))
+            return
+          }
+          setInviteState("existing")
+        }
+        const res = await signInTeamWithPassword(email.trim(), password, token || undefined)
         if (!res.ok) {
-          if (res.reason === "not_team_member") {
+          if (res.reason === "invalid_invite") {
+            setInviteState("expired")
+          } else if (res.reason === "not_team_member") {
             setError(
               t(
                 "该账号未被分配后台管理权限，请联系管理员。",
@@ -531,6 +589,8 @@ export function AdminLoginPage() {
         }
         toast.success(t("已登录制作管理后台", "Signed in to Studio Console"))
         void navigate(targetUrl, { replace: true })
+      } catch {
+        setError(t("登录失败，请稍后重试。", "Sign-in failed. Please retry."))
       } finally {
         setSubmitting(false)
       }
@@ -608,12 +668,17 @@ export function AdminLoginPage() {
         <Card className="w-full max-w-md shadow-xs">
           <CardHeader className="gap-1.5 text-center">
             <CardTitle className="text-lg font-semibold tracking-tight">
-              <h1>{t("工作人员登录", "Studio Console sign in")}</h1>
+              <h1>{token ? t("加入制作团队", "Join the studio team") : t("工作人员登录", "Studio Console sign in")}</h1>
             </CardTitle>
           </CardHeader>
 
           <CardContent className="flex flex-col gap-5">
-            <form onSubmit={(event) => void submit(event)}>
+            {!inviteReady ? (
+              inviteState === "loading" ? <Spinner className="mx-auto" /> :
+                <Alert><AlertDescription>{inviteState === "expired"
+                  ? t("邀请已失效或已使用，请联系管理员重新生成链接。", "Invitation expired or already used. Request a new link from your administrator.")
+                  : t("暂时无法读取邀请，请刷新重试。", "Cannot load invitation. Please refresh.")}</AlertDescription></Alert>
+            ) : <form onSubmit={(event) => void submit(event)}>
               <FieldGroup className="gap-4">
                 <Field>
                   <FieldLabel htmlFor="team-login-email">
@@ -625,6 +690,7 @@ export function AdminLoginPage() {
                     </InputGroupAddon>
                     <InputGroupInput
                       id="team-login-email"
+                      readOnly={Boolean(token)}
                       type="email"
                       autoComplete="email"
                       value={email}
@@ -639,7 +705,8 @@ export function AdminLoginPage() {
 
                 <Field>
                   <FieldLabel htmlFor="team-login-password">
-                    {t("密码", "Password")}
+                    {creating ? t("设置密码（至少 10 个字符）", "Set password (10+ characters)") :
+                      token ? t("已有账号密码", "Existing account password") : t("密码", "Password")}
                   </FieldLabel>
                   <InputGroup className="h-9">
                     <InputGroupAddon>
@@ -648,13 +715,13 @@ export function AdminLoginPage() {
                     <InputGroupInput
                       id="team-login-password"
                       type={showPassword ? "text" : "password"}
-                      autoComplete="current-password"
+                      autoComplete={creating ? "new-password" : "current-password"}
                       value={password}
                       onChange={(event) => {
                         setPassword(event.target.value)
                         setError("")
                       }}
-                      minLength={6}
+                      minLength={creating ? 10 : 6}
                       required
                     />
                     <InputGroupAddon align="inline-end">
@@ -677,6 +744,13 @@ export function AdminLoginPage() {
                   </InputGroup>
                 </Field>
 
+                {creating && (
+                  <Field>
+                    <FieldLabel htmlFor="team-repeat-password">{t("确认密码", "Confirm password")}</FieldLabel>
+                    <Input id="team-repeat-password" type="password" autoComplete="new-password" required
+                      value={repeatPassword} onChange={event => setRepeatPassword(event.target.value)} />
+                  </Field>
+                )}
                 {error && (
                   <Alert variant="destructive">
                     <AlertDescription>{error}</AlertDescription>
@@ -696,12 +770,12 @@ export function AdminLoginPage() {
                   )}
                   {submitting
                     ? t("正在验证身份…", "Signing in…")
-                    : t("登录管理后台", "Sign in")}
+                    : token ? t("加入团队并登录", "Join team and sign in") : t("登录管理后台", "Sign in")}
                 </Button>
               </FieldGroup>
-            </form>
+            </form>}
 
-            {isTestEnvironment && isLiveSupabase && demoExperienceEnabled && (
+            {!token && isTestEnvironment && isLiveSupabase && demoExperienceEnabled && (
               <>
                 <div className="flex items-center gap-3 text-xs text-muted-foreground">
                   <Separator className="min-w-0 flex-1" />
@@ -827,6 +901,7 @@ export function AdminPermissionsPage() {
   const {
     data,
     isLiveSupabase,
+    authUser,
     toggleTeamRolePermission,
     resetTeamRolePermissions,
     addTeamMember,
@@ -837,6 +912,9 @@ export function AdminPermissionsPage() {
   const tab = query.get("tab") === "members" ? "members" : "roles"
 
   const [addOpen, setAddOpen] = useState(false)
+  const [invitation, setInvitation] = useState<{ email: string; url: string } | null>(null)
+  const [inviting, setInviting] = useState(false)
+  const liveTeam = isLiveSupabase && Boolean(authUser && !authUser.isDemo && authUser.id === member?.userId)
   const [newName, setNewName] = useState("")
   const [newEmail, setNewEmail] = useState("")
   const [newRoleId, setNewRoleId] = useState<TeamRoleId>("producer")
@@ -959,22 +1037,40 @@ export function AdminPermissionsPage() {
     })
   }
 
+  async function generateInvite(email: string) {
+    setInviting(true)
+    try {
+      const result = await getSupabaseClient()?.rpc("issue_team_invite", { p_email: email })
+      if (!result?.data || result.error) throw new Error("invite_failed")
+      const base = new URL(import.meta.env.BASE_URL, window.location.origin)
+      const url = new URL(href("admin/login").slice(1), base)
+      url.hash = "invite=" + result.data
+      setInvitation({ email, url: url.toString() })
+    } catch {
+      toast.error(t("链接生成失败，请刷新成员列表后重试。", "Could not generate link. Refresh members and retry."))
+    } finally {
+      setInviting(false)
+    }
+  }
+
   async function addMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const cleanName = newName.trim()
     const cleanEmail = newEmail.trim().toLowerCase()
-    if (!cleanName || !cleanEmail) return
+    if (!cleanName || !cleanEmail || inviting) return
     if (
       data.teamMembers.some((item) => item.email.toLowerCase() === cleanEmail)
     ) {
       toast.error(t("该工作邮箱已存在。", "This work email already exists."))
       return
     }
+    setInviting(true)
     const ok = await addTeamMember({
       name: cleanName,
       email: cleanEmail,
       roleId: newRoleId,
     })
+    setInviting(false)
     if (!ok) {
       toast.error(
         t("创建成员失败，请检查权限后重试。", "Could not create team member.")
@@ -985,14 +1081,8 @@ export function AdminPermissionsPage() {
     setNewEmail("")
     setNewRoleId("producer")
     setAddOpen(false)
-    toast.success(
-      isLiveSupabase
-        ? t(
-            `已添加成员 ${cleanName}，对方用该邮箱注册后将自动绑定后台权限。`,
-            `Added ${cleanName}. Permissions bind automatically once they sign up with this email.`
-          )
-        : t(`已创建成员 ${cleanName}。`, `Added ${cleanName}.`)
-    )
+    if (liveTeam) await generateInvite(cleanEmail)
+    else toast.success(t(`已创建演示成员 ${cleanName}。`, `Added demo member ${cleanName}.`))
   }
 
   const normalizedMemberQuery = memberQuery.trim().toLowerCase()
@@ -1038,6 +1128,30 @@ export function AdminPermissionsPage() {
       heading={<h1>{t("权限与成员", "Roles & access")}</h1>}
     >
       <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-3.5 py-4 sm:px-8 sm:py-6">
+        <Dialog open={Boolean(invitation)} onOpenChange={open => { if (!open) setInvitation(null) }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>{t("团队邀请链接", "Team invitation link")}</DialogTitle>
+              <DialogDescription>
+                {t(`请私下发送给 ${invitation?.email}。链接仅可使用一次，24 小时内有效。`,
+                  `Share privately with ${invitation?.email}. Valid once for 24 hours.`)}
+              </DialogDescription>
+            </DialogHeader>
+            <Input aria-label={t("邀请链接", "Invitation link")} readOnly value={invitation?.url ?? ""}
+              onFocus={event => event.target.select()} />
+            <DialogFooter>
+              <Button onClick={async () => {
+                if (!invitation) return
+                try {
+                  await navigator.clipboard.writeText(invitation.url)
+                  toast.success(t("链接已复制", "Link copied"))
+                } catch {
+                  toast.error(t("请手动复制上面的链接。", "Copy the link above manually."))
+                }
+              }}>{t("复制链接", "Copy link")}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <Tabs value={tab} onValueChange={setTab} className="gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <TabsList>
@@ -1099,8 +1213,8 @@ export function AdminPermissionsPage() {
                     </DialogTitle>
                     <DialogDescription>
                       {t(
-                        "创建后可使用该工作邮箱登录后台。",
-                        "Members sign in via the console login page."
+                        liveTeam ? "生成链接后请私下转发给成员，系统不会发送邮件。" : "演示成员仅供本地预览。",
+                        liveTeam ? "Share the link privately. No email is sent." : "Demo members are for preview only."
                       )}
                     </DialogDescription>
                   </DialogHeader>
@@ -1165,8 +1279,8 @@ export function AdminPermissionsPage() {
                           {t("取消", "Cancel")}
                         </Button>
                       </DialogClose>
-                      <Button type="submit">
-                        {t("创建账号", "Create account")}
+                      <Button type="submit" disabled={inviting}>
+                        {liveTeam ? t("生成邀请链接", "Generate invite link") : t("创建成员", "Add member")}
                       </Button>
                     </DialogFooter>
                   </form>
@@ -1444,9 +1558,9 @@ export function AdminPermissionsPage() {
                                           : "text-muted-foreground"
                                       }
                                     >
-                                      {item.active
-                                        ? t("已启用", "Active")
-                                        : t("已停用", "Disabled")}
+                                      {!item.active ? t("已停用", "Disabled")
+                                        : liveTeam && !item.userId ? t("待加入", "Pending")
+                                        : t("已启用", "Active")}
                                     </span>
                                   </span>
                                 </TableCell>
@@ -1505,6 +1619,11 @@ export function AdminPermissionsPage() {
                                         </DropdownMenuGroup>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuGroup>
+                                          {liveTeam && item.active && !item.userId && (
+                                            <DropdownMenuItem disabled={inviting} onSelect={() => void generateInvite(item.email)}>
+                                              {t("重新生成邀请链接", "Regenerate invite link")}
+                                            </DropdownMenuItem>
+                                          )}
                                           <DropdownMenuItem
                                             variant={
                                               item.active

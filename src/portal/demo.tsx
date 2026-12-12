@@ -864,7 +864,8 @@ type DemoContextValue = {
   sendPasswordReset: (email: string, redirectTo: string) => Promise<AuthResult>
   signInTeamWithPassword: (
     email: string,
-    password: string
+    password: string,
+    inviteToken?: string
   ) => Promise<AuthResult>
   signInDemoClient: (email?: string, name?: string) => void
   signInDemoTeam: (memberId: string) => boolean
@@ -1715,7 +1716,8 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
   async function signInTeamWithPassword(
     email: string,
-    password: string
+    password: string,
+    inviteToken?: string
   ): Promise<AuthResult> {
     const sb = getSupabaseClient()
     if (!sb) return { ok: false, reason: "not_configured" }
@@ -1731,6 +1733,14 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         return { ok: false, reason: "invalid_credentials" }
       }
 
+      if (inviteToken) {
+        const claim = await sb.rpc("accept_team_invite", { p_token: inviteToken })
+        if (claim.error || !claim.data) {
+          await sb.auth.signOut({ scope: "local" })
+          clearAuthTransition()
+          return { ok: false, reason: "invalid_invite" }
+        }
+      }
       const { data: memberRows } = await sb
         .from("team_members")
         .select("id, active")

@@ -580,6 +580,8 @@ export interface Database {
       }
     }
     Functions: {
+      issue_team_invite: { Args: { p_email: string }; Returns: string }
+      accept_team_invite: { Args: { p_token: string }; Returns: boolean }
       record_draft_authorization: {
         Args: { p_project_id: string; p_video_file_id: string | null; p_signer_name: string; p_accepted: boolean; p_terms_version: string; p_locale: string }
         Returns: string | null

@@ -40,18 +40,18 @@ node scripts/sync-stripe-pricing.mjs --live --apply --allow-live
 
 ## 当前开发与测试状态
 
-新结算页、Checkout、客户账单门户、订阅付款事件、额度台账、服务端加项核验、已提交项目防篡改锁定及退款 Webhook/后台复核均已实现，使用 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST` 控制测试站开关（生产开关仍保持关闭）。订阅和升级分别勾选协议、自动续费、内容责任，体验单只需协议与内容责任。服务端校验后在 `stripe_checkout_acceptances` 留存勾选状态和对应文案。升级与降级入口限制在同风格、同计费周期，升级按差额发放，降级安排在下个周期。取消续费通过 Stripe 客户门户执行，旧的本地取消标记不会用于新订阅。
+新结算页、Checkout、客户账单门户、订阅付款事件、额度台账、服务端加项核验、已提交项目防篡改锁定及退款 Webhook/后台复核均已实现，使用 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST` 控制测试站开关，生产开关为 `STRIPE_SUBSCRIPTIONS_ENABLED_PROD`。订阅和升级分别勾选协议、自动续费、内容责任，体验单只需协议与内容责任。服务端校验后在 `stripe_checkout_acceptances` 留存勾选状态和对应文案。升级与降级入口限制在同风格、同计费周期，升级按差额发放，降级安排在下个周期。取消续费通过 Stripe 客户门户执行，旧的本地取消标记不会用于新订阅。
 
 已完成与待验收进展：
 - **接口与安全护栏**：`api/stripe/subscription.ts` 与 `vercel.json` 将 `subscription-addons`、`subscription-checkout`、`subscription-portal`、`subscription-status` 聚合到同一无服务器路由内（满足 Vercel Hobby 函数数限制）；`api/_lib/subscription-addons.ts`、`api/_lib/subscription-addon-events.ts` 与迁移 `202612110003_stripe_billing_safeguards.sql` 在服务端按数据库草稿重算加项差额并绑定支付记录；`202612110004_stripe_project_lock.sql` 锁定已提交项目的规格与额度预留；`api/_lib/stripe-refunds.ts` 与后台 `v6-refund-review.tsx` 接入退款事件与人工审核。
 - **测试站验证进度**：测试 Stripe 账户的 19 个价格及 `scripts/test-stripe-testmode.mjs` 季度首购/升级/续费/降级/取消额度计算已通过，单元测试 `npm run test:stripe-subscriptions` 22/22 通过；测试站 `nextgen-avatar.vercel.app` 已配置 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST=true` 部署进入完整端到端验收（需确认测试库已应用 `202612110004_stripe_project_lock.sql`）。
 
-**生产库尚未迁移，生产 Stripe 尚未初始化，生产环境订阅开关保持关闭。** 切换生产前必须完成：
+**生产库已迁移，官网与 Stripe 价格已同步，后台仅展示 Stripe 价目表。** 真实支付仍需验收。
 
 1. 测试站在 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST=true` 下完成端到端验收：页面下单到 Stripe Checkout、Webhook 回调（首购/加项/续费/升级/降级/取消/退款）、数据库发放与扣减、账单门户管理及后台退款审核。
 2. 生产环境切换到 live 前，单独核对并验证生产 `SUPABASE_SERVICE_ROLE_KEY_PROD`、`STRIPE_SECRET_KEY_PROD`、`VITE_STRIPE_PUBLISHABLE_KEY_PROD`、`STRIPE_WEBHOOK_SECRET_PROD` 与生产 Webhook 事件订阅，严禁混用测试密钥。
 3. 核对税费、续费确认邮件及提醒，以及客户协议要求的确认内容和留存期限。
-4. 客户确认旧单条、混合套餐、脚本附加服务和既有订阅的迁移方案后，再在生产库按顺序执行迁移、运行 `node scripts/sync-stripe-pricing.mjs --live --apply --allow-live` 并开启生产开关；官网旧价格仍需同步。
+4. 用正式订单核对支付、额度、取消及退款记录，保留真实签名回调验收结果。
 
 测试站使用 Vercel 的 Production 环境部署，但应用环境为 staging，读取 `_TEST` 变量及测试 Stripe/Supabase。示例环境变量不包含任何密钥。
 

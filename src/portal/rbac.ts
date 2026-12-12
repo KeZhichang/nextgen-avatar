@@ -74,10 +74,10 @@ export const allPermissions: PermissionMeta[] = [
   {
     key: "settings:pricing",
     group: "operations",
-    zh: "套餐与加项定价",
-    en: "Package & add-on pricing",
-    descZh: "配置套餐条数、首购/续购价与可选加项价格",
-    descEn: "Manage package credits, renewal pricing, and add-ons",
+    zh: "套餐与定价",
+    en: "Pricing",
+    descZh: "查看 Stripe 套餐价目表",
+    descEn: "View the Stripe pricing catalog",
   },
   {
     key: "settings:quotes",

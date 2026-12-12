@@ -1538,7 +1538,7 @@ export function AdminSettingsPage() {
       {
         id: "pricing",
         permission: "settings:pricing",
-        label: t("套餐与加项定价", "Package pricing & add-ons"),
+        label: t("套餐与定价", "Pricing"),
       },
       {
         id: "quote",
