@@ -44,7 +44,7 @@ npm run build
 ## 待联调
 
 - **正式数据库迁移**：已完成 13 项 V6、授权、策划和订阅结构迁移并核验，保留原账号。[迁移记录与待办](docs/production-supabase-migration-review.md)。正式站的 `/api/catalog/pricing` 从 Stripe 读取 19 项价格，按月展示、整期扣款，读取失败返回 503。
-- **官网路径拼接**：官网已代理 `/app/` 和工作台 API，登录与套餐跳转已验证。工作台构建使用 `VITE_PORTAL_BASE_PATH=/app`，正式服务使用 `APP_PUBLIC_URL_PROD=https://www.nextgenavatar.com/app`。客户配合事项见[正式上线确认单](docs/customer-launch-checklist.md)。
+- **官网路径拼接**：官网已代理 `/app/` 和工作台 API，登录与套餐跳转已验证。工作台通过 `/app/favicon.png` 提供标签页图标。工作台构建使用 `VITE_PORTAL_BASE_PATH=/app`，正式服务使用 `APP_PUBLIC_URL_PROD=https://www.nextgenavatar.com/app`。[上线确认单](docs/customer-launch-checklist.md)供内部准备口头交接使用。
 - **正式工作台项目**：客户 Vercel 团队的 `nextgenavatar-portal` 已配置 Supabase、Stripe、R2、AI、语音及定时任务密钥，复用现有 R2 桶。订阅开关仍关闭，Stripe 回调已启用验签，真实投递与邮件仍待验收。见[上线交接清单](docs/launch-handoff.md)。
 - 订阅和升级需独立勾选协议、自动续费、内容责任，体验单仅需协议和内容责任。切换套餐后需重新确认，服务端校验并记录每项授权。
 - **收款保护**：正式环境禁止创建旧版结算，订阅未开启时展示暂不可购买；测试/正式订阅均通过现行 Stripe 套餐入口结算。

@@ -24,6 +24,10 @@
   ],
   "rewrites": [
     {
+      "source": "/app/favicon.png",
+      "destination": "/favicon.png"
+    },
+    {
       "source": "/app/assets/:path*",
       "destination": "/assets/:path*"
     },
