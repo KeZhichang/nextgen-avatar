@@ -2693,6 +2693,9 @@ export function useTeamAuth() {
 
   return {
     member,
+    memberAvatarUrl: authUser && member?.userId === authUser.id
+      ? data.account.avatarUrl || authUser.avatarUrl
+      : undefined,
     roleConfig,
     isAuthenticated: Boolean(member),
     isLiveSupabase,

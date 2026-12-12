@@ -111,7 +111,6 @@ import {
   demoExperienceEnabled,
   demoTeamPassword,
   isTestEnvironment,
-  studioImage,
   testEnvAccounts,
   useDemo,
   usePortal,
@@ -185,7 +184,7 @@ function resolveActiveNav(pathname: string, tab: string | null): TeamNavKey {
 
 function TeamConsoleShell() {
   const { t, zh, href } = usePortal()
-  const { member, roleConfig, can, signOutTeam } = useTeamAuth()
+  const { member, memberAvatarUrl, roleConfig, can, signOutTeam } = useTeamAuth()
   const { projects } = useV6Studio()
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -378,7 +377,7 @@ function TeamConsoleShell() {
             ? roleConfig.zh
             : roleConfig.en
           : t("团队成员", "Team member"),
-        image: studioImage,
+        image: memberAvatarUrl,
       }}
       heading={heading}
       actions={null}

@@ -550,12 +550,17 @@ export function V6ContentAcademyPage() {
     return matchRecommendedProfession(materials, userProfileHints)
   }, [materials, userProfileHints])
 
+  const availableIndustries = useMemo(() => {
+    if (!materials) return []
+    const populated = new Set(materials.professions.map((p) => p.industryId))
+    return materials.industries.filter((industry) => populated.has(industry.id))
+  }, [materials])
+
   const effectiveIndustryId =
-    userPickedIndustry ?? recommendedProfession?.industryId ?? "all"
+    userPickedIndustry ?? recommendedProfession?.industryId ?? availableIndustries[0]?.id
 
   const industryProfessions = useMemo(() => {
     if (!materials) return []
-    if (effectiveIndustryId === "all") return materials.professions
     return materials.professions.filter(
       (p) => p.industryId === effectiveIndustryId
     )
@@ -729,15 +734,12 @@ export function V6ContentAcademyPage() {
                     setTopicPage(1)
                   }}
                 >
-                  <SelectTrigger className="w-auto min-w-[140px] bg-card">
+                  <SelectTrigger aria-label={t("选择行业", "Industry")} className="w-auto min-w-[140px] bg-card">
                     <SelectValue placeholder={t("选择行业", "Industry")} />
                   </SelectTrigger>
                   <SelectContent className="w-max min-w-(--radix-select-trigger-width)">
                     <SelectGroup>
-                      <SelectItem value="all" className="whitespace-nowrap">
-                        {t("全部行业", "All industries")}
-                      </SelectItem>
-                      {materials.industries.map((ind) => (
+                      {availableIndustries.map((ind) => (
                         <SelectItem
                           key={ind.id}
                           value={ind.id}
@@ -759,7 +761,7 @@ export function V6ContentAcademyPage() {
                     setTopicPage(1)
                   }}
                 >
-                  <SelectTrigger className="w-auto min-w-[160px] bg-card">
+                  <SelectTrigger aria-label={t("选择职业", "Profession")} className="w-auto min-w-[160px] bg-card">
                     <SelectValue placeholder={t("选择职业", "Profession")} />
                   </SelectTrigger>
                   <SelectContent className="w-max min-w-(--radix-select-trigger-width)">
@@ -792,8 +794,8 @@ export function V6ContentAcademyPage() {
                   </EmptyTitle>
                   <EmptyDescription>
                     {t(
-                      "请切换行业分类查看对应口播选题。",
-                      "Switch industry to browse available scripts."
+                      "请稍后重新加载题库。",
+                      "Please try reloading the library later."
                     )}
                   </EmptyDescription>
                 </EmptyHeader>
@@ -802,11 +804,13 @@ export function V6ContentAcademyPage() {
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      setUserPickedIndustry("all")
+                      setUserPickedIndustry(null)
                       setUserPickedProfessionId(null)
+                      cachedAcademyMaterials = null
+                      void retryLoadMaterials()
                     }}
                   >
-                    {t("查看全部行业", "Show all industries")}
+                    {t("重新加载", "Reload")}
                   </Button>
                 </EmptyContent>
               </Empty>

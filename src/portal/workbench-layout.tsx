@@ -58,7 +58,7 @@ type WorkbenchLayoutProps = {
   navigationLabel: string
   items?: WorkbenchNavItem[]
   groups?: WorkbenchNavGroup[]
-  account: { name: string; detail: string; image: string }
+  account: { name: string; detail: string; image?: string }
   accountActions?: ReactNode
   brandTo?: string
   showHomeLink?: boolean
