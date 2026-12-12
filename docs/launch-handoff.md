@@ -1,14 +1,18 @@
 # NextGen Avatar 正式上线交接
 
-## 客户集中处理
+## 2026-12-12 部署核验
 
-1. 在客户自己的 [Resend Domains](https://resend.com/domains) 中检查或添加 `nextgenavatar.com`。在 Cloudflare 按 Resend 实际提供的名称、类型和值添加发信记录，保留原有收信 MX 记录。确认发件域名为 Verified，现有 API Key 允许该域名发信。也可邀请开发人员以 Member 身份加入，由双方分工。
-2. 指定用于接收注册验证、重置密码和业务通知的验收邮箱，确认发件人 `NextGen Avatar <support@nextgenavatar.com>` 和客户支持邮箱有人维护。请勿通过聊天发送密码或密钥。
-3. 确认正式工作台的首批管理员名单、支付验收时间和收款开启时间。核对结算页的订阅同意方式与最终条款是否一致，再安排真实支付验收。
+客户需要处理的事项见[客户上线确认单](customer-launch-checklist.md)。交接前无需发送任何密钥。
+
+- [官网提交](https://github.com/ethanlulu123/nextgenavatar/commit/6bff36762cf64aa8e6fad2dcfd9bb79b03e38937) 已在正式域名生效。浏览器确认首页登录和标准版每月 8 条季付的套餐跳转，登录后回跳参数保留。营销页 Vue 模板及样式未修改。
+- [工作台提交](https://github.com/KeZhichang/nextgen-avatar/commit/d3942a6) 的 32 项测试通过。官网价格接口和生产 Stripe 的 19 项金额及整期额度一致。Webhook 能拒绝缺失或无效签名，尚未验证真实签名事件。
+- Supabase Site URL 已改为 `https://www.nextgenavatar.com/app/`。现有允许列表包含官网，也仍包含旧测试站，最终上线前复核。Google 授权请求可跳到账号选择页，尚未完成真实用户登录。正式库保留 1 个已绑定用户的在用团队账号。
+- R2 允许官网来源的 GET 和 PUT 预检。没有上传用户文件、发送邮件或发起扣款。
 
 ## 开发侧联调
 
-- 使用已验证的客户发件域名。分别验证 Vercel 业务通知和 Supabase Auth 自定义 SMTP、确认邮件与密码重置模板。检查邮件链接回到官网 `/app/`，关闭认证邮件链接追踪。
+- 客户发件域名通过验证后，分别验证 Vercel 业务通知和 Supabase Auth。当前 Supabase 免费项目使用默认发信服务，管理 API 拒绝了模板修改。配置自定义 SMTP 后再安装 [注册验证](../supabase/templates/confirmation.html) 和 [密码重置](../supabase/templates/recovery.html) 模板。关闭认证邮件链接追踪，验证邮件链接回到官网 `/app/`，再完成设置密码与登录。
+- 正式开放付款前对照客户 12 月 10 日清单第 5 节及 Schedule 3 复核结算页。同意协议、自动续费和内容责任目前合并勾选，客户文件要求分开勾选并留存记录。体验单不要求授权自动续费。还需核对续费、取消、额度失效和退款提示。
 - 验证官网登录、Google 回调、套餐选择和工作台的生产环境标识。工作台正式地址为 `https://www.nextgenavatar.com/app/`，订阅 Webhook 固定使用 `https://nextgenavatar-portal.vercel.app/api/stripe/webhook`。
 - 在约定窗口检查有效签名投递、付款后整期额度、重复事件、取消和退款处理。未完成验收前保持正式订阅收款关闭。旧结算入口始终关闭。
 - 当前复用测试 R2 桶，检查访问权限与正式对象路径。确认交付后移除不再需要的临时令牌和团队访问权限。

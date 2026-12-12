@@ -29,10 +29,10 @@ npm run build
 - 客户端和后台共用相对字号。1280 CSS px 起，桌面字号按各断点的原基准放大 25%；更窄的窗口按原比例显示。订阅与升级支付表单通过 Stripe Appearance API 按页面字号适配，最小 16px；结算价格读取期间显示品牌过渡页，读取失败可重试。后台任务队列和额度台账的标签按文字分配宽度，窄屏可换行。
 - 常用入口为 `/en`、`/zh/auth`、`/zh/checkout?plan=ent`、`/zh/workspace` 和 `/zh/admin-orders`。客户工作台和后台可进入同一笔订单的聊天、审核和制作页面。
 - 本地演示可从 `/zh/content-planner` 和 `/zh/academy` 查看内容计划和学院题库。联调真实 AI 时需运行 `/api/content-planner`、配置模型密钥，并在 V6 迁移完成后应用 `202612060001_content_planner_mvp.sql`。
-- AI 模型配置的时长、语速与 Skill 设置还需应用 `202612070001_planner_skill_constraints.sql`；完整配置写入失败时应检查报错和迁移状态，再保存并重新进入验证。
+- 正式库已应用 AI 模型的时长、语速与 Skill 设置迁移 `202612070001_planner_skill_constraints.sql`。未保存定制 Skill 时使用内置提示词。
 - 本地 `VITE_DATA_MODE=mock` 且未配置服务端密钥时，AI 配置只保存在服务内存中，重启后重置；真实持久保存需要对应环境的服务端密钥和数据库迁移。
 - 线上测试环境的演示客户入口使用已初始化的 Supabase 测试客户账号；历史浏览器演示会话刷新后切换至该账号，本地演示草稿不会自动迁移。
-- 新建视频的风格选择仅显示标准版和电影版文字说明，后台演示视频配置入口暂时隐藏，配置和素材保留。上线前仍需依次应用 `202612040001_video_creation_workflow.sql`、`202612040002_video_style_preview_uploads.sql` 和 `202612040003_avatar_draft_media.sql`，第三条为形象草稿素材配置私有读取和上传权限。
+- 新建视频的风格选择仅显示标准版和电影版文字说明，后台演示视频配置入口暂时隐藏，配置和素材保留。正式库已应用视频创建、风格预览和形象草稿素材迁移。
 - 测试环境可点击新建视频顶部步骤条直接预览各环节；提交时仍须完成全部必填资料、授权和额度校验。正式环境按原有步骤顺序操作。
 - 测试站已开启 `STRIPE_SUBSCRIPTIONS_ENABLED_TEST=true` 进入新订阅、加项服务端核验、项目提交锁定与退款审核端到端验收。生产库已完成迁移，正式订阅收款仍关闭，详见 [新版价目与接入进度](docs/stripe-20261210-pricing.md)。
 - 人工调账在「客户管理 → 选中客户 → 额度管理」，可赠送标准口播或电影级额度，也可按来源订单增减同类视频额度。余额与流水在同一事务写入，订单调整沿用原有效期。发布时在上述迁移之后执行 `202612040004_admin_credit_adjustments.sql`。
@@ -44,7 +44,7 @@ npm run build
 ## 待联调
 
 - **正式数据库迁移**：已完成 13 项 V6、授权、策划和订阅结构迁移并核验，保留原账号。[迁移记录与待办](docs/production-supabase-migration-review.md)。正式站的 `/api/catalog/pricing` 从 Stripe 读取 19 项价格，按月展示、整期扣款，读取失败返回 503。
-- **官网路径拼接**：工作台支持通过 `VITE_PORTAL_BASE_PATH=/app` 构建；服务端将 `APP_PUBLIC_URL_PROD` 配置为含 `/app` 的正式地址，营销站需代理对应路径。正式付款回调、登录及价格对接须在预览环境联调。
+- **官网路径拼接**：官网已代理 `/app/` 和工作台 API，登录与套餐跳转已验证。工作台构建使用 `VITE_PORTAL_BASE_PATH=/app`，正式服务使用 `APP_PUBLIC_URL_PROD=https://www.nextgenavatar.com/app`。客户配合事项见[正式上线确认单](docs/customer-launch-checklist.md)。
 - **正式工作台项目**：客户 Vercel 团队的 `nextgenavatar-portal` 已配置 Supabase、Stripe、R2、AI、语音及定时任务密钥，复用现有 R2 桶。订阅开关仍关闭，Stripe 回调已启用验签，真实投递与邮件仍待验收。见[上线交接清单](docs/launch-handoff.md)。
 - **收款保护**：正式环境禁止创建旧版结算，订阅未开启时展示暂不可购买；测试/正式订阅均通过现行 Stripe 套餐入口结算。
 - **V6 测试站**使用 `nextgen-avatar.vercel.app`。逐项验收真实账号与权限隔离、持久上传、视频提交、候选图确认、台词确认、交付和修改。[V6 验收标准](../NextGen_Avatar_V6版本需求/NextGen_Avatar_客户平台用户流程与开发需求_V6.md#12-开发要求与验收)
