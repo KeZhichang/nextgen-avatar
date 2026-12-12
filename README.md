@@ -48,7 +48,7 @@ npm run build
 - **官网路径拼接**：官网已代理 `/app/` 和工作台 API，登录与套餐跳转已验证。工作台通过 `/app/favicon.png` 提供标签页图标。工作台构建使用 `VITE_PORTAL_BASE_PATH=/app`，正式服务使用 `APP_PUBLIC_URL_PROD=https://www.nextgenavatar.com/app`。[上线确认单](docs/customer-launch-checklist.md)供内部准备口头交接使用。
 - **正式工作台项目**：客户 Vercel 团队的 `nextgenavatar-portal` 已配置 Supabase、Stripe、R2、AI、语音及定时任务密钥，复用现有 R2 桶。Stripe 回调已启用验签，真实投递与邮件仍待验收。见[上线交接清单](docs/launch-handoff.md)。
 - 定制报价保存后才生成专属链接，付款页按后台金额一次性收款。Stripe 确认付款后自动建单并发放约定条数的标准口播额度，不创建订阅。
-- 订阅和升级需独立勾选协议、自动续费、内容责任，体验单仅需协议和内容责任。切换套餐后需重新确认，服务端校验并记录每项授权。
+- 结算页点击简短条款可查看全文。订阅与升级显示扣款摘要，需分别同意协议、自动续费和内容责任，体验和定制报价仅需协议与内容责任。切换套餐后需重新确认，服务端记录短文案和完整条款。
 - **收款保护**：正式环境禁止创建旧版结算，订阅未开启时展示暂不可购买；测试/正式订阅均通过现行 Stripe 套餐入口结算。
 - **V6 测试站**使用 `nextgen-avatar.vercel.app`。逐项验收真实账号与权限隔离、持久上传、视频提交、候选图确认、台词确认、交付和修改。[V6 验收标准](../NextGen_Avatar_V6版本需求/NextGen_Avatar_客户平台用户流程与开发需求_V6.md#12-开发要求与验收)
 - **邮箱认证**本地 Supabase 已开启邮箱确认。托管环境发布新版时，分别在测试及生产 Supabase 项目启用 Confirm email，配置以 NextGen Avatar 为发件人的 [Resend SMTP](https://resend.com/docs/send-with-smtp)，关闭认证邮件链接追踪，并安装 [注册验证](supabase/templates/confirmation.html) 和 [密码重置](supabase/templates/recovery.html) 模板。项目的 Site URL 设为对应门户域名，保留现有 Google 跳转白名单。

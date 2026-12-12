@@ -32,9 +32,15 @@ export const FORFEITURE = {
 
 export function checkoutCopy(locale: "en" | "zh", months: number, amountCents: number) {
   const trial = months === 0
+  const amount = `$${(amountCents / 100).toFixed(2)}`
   if (locale === "zh") {
-    const amount = `$${(amountCents / 100).toFixed(2)}`
     return {
+      labels: {
+        agreement: "我同意《客户协议》并知悉《隐私政策》",
+        autoRenewal: trial ? null : "我同意自动续费并授权定期扣款",
+        scripts: "我同意承担脚本与发布责任",
+      },
+      renewalSummary: trial ? null : `每${months === 1 ? "月" : `${months} 个月`}自动扣款 ${amount}（另加适用税费），直至取消。可在续费前到账单页取消。`,
       agreementText: "我同意 NextGenAvatar《客户协议》，包括第 23.3 条有约束力的个人仲裁（可在 30 天内发邮件至 info@2301pictures.com 选择退出）及第 23.4 条单独的集体诉讼权利放弃，并知悉《隐私政策》。我本人出镜，须在采集照片或录音前亲自签署肖像、声音与生物识别授权并录制授权视频。",
       renewalConsentText: trial ? null : "我同意按上述条款自动续费，授权定期扣款，直至我取消。",
       scriptsText: "我撰写并确认全部脚本（含 AI 生成内容），NextGenAvatar 不审核。我对内容及发布负全责，遵守法律、平台和行业规定，并按要求添加 AI 等披露或标识，包括必要的视频内标注。",
@@ -44,6 +50,12 @@ export function checkoutCopy(locale: "en" | "zh", months: number, amountCents: n
     }
   }
   return {
+    labels: {
+      agreement: "I agree to the Customer Agreement and acknowledge the Privacy Policy",
+      autoRenewal: trial ? null : "I agree to automatic renewal and recurring charges",
+      scripts: "I accept responsibility for scripts and publication",
+    },
+    renewalSummary: trial ? null : `Renews at ${amount} plus tax every ${months === 1 ? "month" : `${months} months`} until canceled. Cancel in Billing before renewal.`,
     agreementText: CHECKOUT_AGREEMENT,
     renewalConsentText: trial ? null : CHECKOUT_RENEWAL_CONSENT,
     scriptsText: CHECKOUT_SCRIPTS,
