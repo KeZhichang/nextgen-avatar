@@ -202,6 +202,20 @@ function ExternalPathRedirect({ target }: { target: string }) {
   )
 }
 
+function CheckoutEntry() {
+  const { t, href } = usePortal()
+  if (appRuntimeEnv.subscriptionsEnabled) return <SubscriptionCheckoutPage />
+  if (appRuntimeEnv.appEnv !== "production") return <CheckoutPage />
+  return (
+    <PageWidth>
+      <div className="py-16 text-center">
+        <p>{t("订阅购买暂未开放，请稍后再试。", "Subscription purchases are not available yet. Please try again later.")}</p>
+        <ActionLink to={href("workspace")}>{t("返回工作台", "Return to workspace")}</ActionLink>
+      </div>
+    </PageWidth>
+  )
+}
+
 function LocaleLayout() {
   const { locale } = useParams()
   const { pathname } = useLocation()
@@ -413,7 +427,7 @@ function PortalErrorBoundary({ children }: { children: ReactNode }) {
 
 export function PortalApp() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL}>
       <TooltipProvider delayDuration={300}>
         <DemoProvider>
           <V6StudioProvider>
@@ -454,7 +468,7 @@ export function PortalApp() {
                 />
                 <Route path="auth" element={<AuthPage />} />
                 <Route element={<RequireClientAuth />}>
-                  <Route path="checkout" element={appRuntimeEnv.subscriptionsEnabled ? <SubscriptionCheckoutPage /> : <CheckoutPage />} />
+                  <Route path="checkout" element={<CheckoutEntry />} />
                   <Route path="create" element={<V6CreateWizardPage />} />
                   <Route element={<ClientConsoleShell />}>
                     <Route path="workspace" element={<WorkspacePage />} />

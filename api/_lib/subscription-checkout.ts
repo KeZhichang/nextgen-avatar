@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
+import { publicAppBase } from "./app-url.js"
 import { resolveRuntimeEnv, type ResolvedRuntimeEnv } from "./env.js"
 import { readSubscriptionCatalog } from "./stripe-catalog.js"
 import { handleStripeSubscriptionEvent } from "./stripe-subscription-events.js"
@@ -360,10 +361,7 @@ export async function handleSubscriptionCheckout(
         }
       }
     }
-    const origin = new URL(runtime.appPublicUrl)
-    if (origin.protocol !== "https:" && !(runtime.isLocal && origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname))) {
-      throw new Error("invalid_checkout_origin")
-    }
+    const appBase = publicAppBase(runtime.appPublicUrl, runtime.isLocal)
     const metadata = { nextgen_subscription: "1", nextgen_user_id: user.id, nextgen_checkout_kind: kind, nextgen_reservation: reservation }
     const session = await stripe.checkout.sessions.create({
       mode: trial ? "payment" : "subscription",
@@ -375,10 +373,10 @@ export async function handleSubscriptionCheckout(
       line_items: [{ price: price.priceId, quantity: 1 }],
       expires_at: Math.floor(Date.now() / 1000) + 30 * 60 + 10,
       ...(uiMode === "elements"
-        ? { return_url: `${origin.origin}/${locale}/checkout?subscription_session={CHECKOUT_SESSION_ID}` }
+        ? { return_url: `${appBase}/${locale}/checkout?subscription_session={CHECKOUT_SESSION_ID}` }
         : {
-            success_url: `${origin.origin}/${locale}/checkout?subscription_session={CHECKOUT_SESSION_ID}`,
-            cancel_url: `${origin.origin}/${locale}/checkout?subscription_cancelled=1`,
+            success_url: `${appBase}/${locale}/checkout?subscription_session={CHECKOUT_SESSION_ID}`,
+            cancel_url: `${appBase}/${locale}/checkout?subscription_cancelled=1`,
           }),
       metadata,
       ...(!trial ? { subscription_data: { metadata } } : {}),

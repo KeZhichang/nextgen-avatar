@@ -22,6 +22,11 @@ export default defineConfig(({ mode }) => {
   }
 
   const runtimeEnv = resolveRuntimeEnv(mergedEnv, { viteMode: mode })
+  const configuredBase = (mergedEnv.VITE_PORTAL_BASE_PATH || "/").trim()
+  if (!/^\/(?:[A-Za-z0-9_-]+\/?)*$/.test(configuredBase)) {
+    throw new Error("VITE_PORTAL_BASE_PATH must be an absolute path such as /app/")
+  }
+  const base = configuredBase === "/" ? "/" : `${configuredBase.replace(/\/+$/, "")}/`
   console.info(formatRuntimeEnvSummary(runtimeEnv))
   if (runtimeEnv.stripePublishableKeyError) {
     console.warn(
@@ -35,6 +40,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
+  base,
   define: {
     __APP_RUNTIME_ENV__: JSON.stringify(runtimeEnv.client),
   },

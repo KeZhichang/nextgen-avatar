@@ -53,6 +53,7 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { appRuntimeEnv } from "@/lib/app-env"
+import { portalBrowserUrl } from "@/lib/portal-path"
 import { getSupabaseClient } from "@/lib/supabase"
 import type { SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
 import { formatDollars, useDemo, usePortal } from "./demo"
@@ -270,7 +271,7 @@ function EmbeddedUpgradeForm({
       const setupRes = await stripe.confirmSetup({
         elements,
         confirmParams: {
-          return_url: `${window.location.origin}/${locale}/checkout`,
+          return_url: portalBrowserUrl(`/${locale}/checkout`),
         },
         redirect: "if_required",
       })

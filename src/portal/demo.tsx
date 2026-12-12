@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next"
 import { useParams } from "react-router"
 
 import { appRuntimeEnv } from "@/lib/app-env"
+import { withPortalBase } from "@/lib/portal-path"
 import { getSupabaseClient, supabaseConfigured } from "@/lib/supabase"
 import { isLocale } from "./i18n"
 import {
@@ -1082,7 +1083,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
         if (!token) return
         const locale =
           typeof window !== "undefined" &&
-          window.location.pathname.startsWith("/zh")
+          window.location.pathname.startsWith(withPortalBase("/zh"))
             ? "zh"
             : "en"
         return fetch("/api/notifications/email", {

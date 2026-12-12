@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
+import { publicAppBase } from "./app-url.js"
 import { resolveRuntimeEnv } from "./env.js"
 import { recordPaidAddon } from "./subscription-addon-events.js"
 
@@ -57,13 +58,12 @@ export async function handleSubscriptionAddons(req: Req, res: ServerResponse, ru
     const quote = reserved.data as { token?: string; dueCents?: number }
     if (!quote.token || !quote.dueCents) return send(200, { state: "paid", ...quote })
     reservation = quote.token
-    const origin = new URL(env.appPublicUrl)
-    if (origin.protocol !== "https:" && !(env.isLocal && origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname))) throw new Error("invalid_origin")
+    const appBase = publicAppBase(env.appPublicUrl, env.isLocal)
     const locale = input.locale === "zh" ? "zh" : "en"
     const session = await stripe.checkout.sessions.create({
       mode: "payment", locale, client_reference_id: user.id, customer_email: user.email, allowed_payment_method_types: ["card"],
-      success_url: `${origin.origin}/${locale}/create?draft=${encodeURIComponent(projectId)}&step=7&addon_paid={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin.origin}/${locale}/create?draft=${encodeURIComponent(projectId)}&step=7`,
+      success_url: `${appBase}/${locale}/create?draft=${encodeURIComponent(projectId)}&step=7&addon_paid={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appBase}/${locale}/create?draft=${encodeURIComponent(projectId)}&step=7`,
       expires_at: Math.floor(Date.now()/1000)+1810,
       metadata: { purpose: "nextgen_project_addon", project_id: projectId, user_id: user.id, token: reservation },
       line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: quote.dueCents, product_data: { name: "Project add-on balance" } } }],

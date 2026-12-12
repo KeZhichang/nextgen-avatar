@@ -42,6 +42,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { portalBrowserUrl } from "@/lib/portal-path"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CheckoutPayment } from "./checkout-payment"
 import {
@@ -240,7 +241,7 @@ function AuthForm({ destination }: { destination: string }) {
         locale,
       })
     }
-    const target = new URL(destination, window.location.origin).href
+    const target = portalBrowserUrl(destination)
     const res = await signInWithGoogle(target)
     if (!res.ok) {
       toast.info(
@@ -294,7 +295,7 @@ function AuthForm({ destination }: { destination: string }) {
     setRegistrationSent(false)
 
     function emailActionUrl(action: "confirm" | "reset") {
-      const target = new URL(href("auth"), window.location.origin)
+      const target = new URL(portalBrowserUrl(href("auth")))
       if (action === "confirm") target.search = query.toString()
       target.searchParams.delete("mode")
       target.searchParams.set("email_action", action)

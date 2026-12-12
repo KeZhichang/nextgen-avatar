@@ -1,5 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "outputDirectory": "dist",
   "functions": {
     "api/content-planner/index.ts": {
       "maxDuration": 60
@@ -21,6 +23,26 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/app/assets/:path*",
+      "destination": "/assets/:path*"
+    },
+    {
+      "source": "/app/portal-media/:path*",
+      "destination": "/portal-media/:path*"
+    },
+    {
+      "source": "/app/marketing/:path*",
+      "destination": "/marketing/:path*"
+    },
+    {
+      "source": "/app/models/:path*",
+      "destination": "/models/:path*"
+    },
+    {
+      "source": "/app/examples/:path*",
+      "destination": "/examples/:path*"
+    },
     {
       "source": "/api/stripe/subscription-addons",
       "destination": "/api/stripe/subscription?action=addons"

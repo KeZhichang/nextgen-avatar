@@ -112,7 +112,7 @@ export async function handleCheckoutSession(
 ) {
   // Legacy package and addon checkout accepts client-provided amounts. It must
   // never remain available as a bypass when Stripe catalog subscriptions run.
-  if (runtimeEnv.subscriptionsEnabled && req.method === "POST") {
+  if ((runtimeEnv.isProduction || runtimeEnv.subscriptionsEnabled) && req.method === "POST") {
     sendJson(res, 410, { error: "legacy_checkout_disabled" })
     return
   }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
+import { publicAppBase } from "./app-url.js"
 import { resolveRuntimeEnv } from "./env.js"
 import { readSubscriptionCatalog } from "./stripe-catalog.js"
 
@@ -34,8 +35,7 @@ export async function handleSubscriptionPortal(req: IncomingMessage, res: Server
       const price = await stripe.prices.retrieve(item.priceId)
       return { product: typeof price.product === "string" ? price.product : price.product.id, prices: [item.priceId], adjustable_quantity: { enabled: false } }
     })) : []
-    const origin = new URL(env.appPublicUrl)
-    if (origin.protocol !== "https:" && !(env.isLocal && origin.protocol === "http:" && ["localhost", "127.0.0.1"].includes(origin.hostname))) throw new Error("invalid_billing_origin")
+    const appBase = publicAppBase(env.appPublicUrl, env.isLocal)
     const configParams: Stripe.BillingPortal.ConfigurationCreateParams = {
       business_profile: { headline: "Manage your NextGenAvatar subscription" },
       features: {
@@ -74,7 +74,7 @@ export async function handleSubscriptionPortal(req: IncomingMessage, res: Server
       update.schedule_at_period_end.conditions.length === 1 && update.schedule_at_period_end.conditions[0].type === "decreasing_item_amount" &&
       actualProducts.every((p) => !p.adjustable_quantity.enabled) && normalized(actualProducts) === normalized(products)
     if (!checked.active || !cancel.enabled || cancel.mode !== "at_period_end" || cancel.proration_behavior !== "none" || !validUpdate) throw new Error("unsafe_portal_configuration")
-    const session = await stripe.billingPortal.sessions.create({ customer: customer.stripe_customer_id, configuration: configuration.id, return_url: `${origin.origin}/en/workspace?tab=billing` })
+    const session = await stripe.billingPortal.sessions.create({ customer: customer.stripe_customer_id, configuration: configuration.id, return_url: `${appBase}/en/workspace?tab=billing` })
     if (!session.url) throw new Error("portal_url_missing")
     return send(200, { url: session.url })
   } catch (err) {

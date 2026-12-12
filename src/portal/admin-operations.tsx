@@ -21,6 +21,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "cn"
+import { portalBrowserUrl } from "@/lib/portal-path"
 
 import {
   AlertDialog,
@@ -418,7 +419,7 @@ export function PricingCatalogView() {
   }
 
   function copyCheckoutPath(planId: string) {
-    const path = `${window.location.origin}/checkout/${planId}`
+    const path = portalBrowserUrl(`/checkout/${planId}`)
     void navigator.clipboard?.writeText(path).then(
       () => toast.success(t(`已复制结账链接 /checkout/${planId}`, `Copied /checkout/${planId}`)),
       () => toast.info(path)
@@ -1615,7 +1616,7 @@ export function CustomQuotesView() {
     videoCount: countNum,
     projectName: displayProject,
   })
-  const activeUrl = new URL(activePath, window.location.origin).href
+  const activeUrl = portalBrowserUrl(activePath)
 
   function generateQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -2026,7 +2027,7 @@ export function CustomQuotesView() {
               <TableBody>
                 {pagedQuotes.map((item) => {
                   const rowPath = buildPath(item)
-                  const rowUrl = new URL(rowPath, window.location.origin).href
+                  const rowUrl = portalBrowserUrl(rowPath)
                   return (
                     <TableRow key={item.id}>
                       <TableCell className="px-5 font-mono text-xs font-semibold">

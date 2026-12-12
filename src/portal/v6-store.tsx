@@ -11,6 +11,7 @@ import {
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 import { getSupabaseClient } from "@/lib/supabase"
+import { withPortalBase } from "@/lib/portal-path"
 import { useDemo } from "./demo"
 import { createDemoProjectScenarios, demoFinalVideo } from "./v6-demo-scenarios"
 import {
@@ -1113,7 +1114,7 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
           if (!token) return
           const locale =
             typeof window !== "undefined" &&
-            window.location.pathname.startsWith("/zh")
+            window.location.pathname.startsWith(withPortalBase("/zh"))
               ? "zh"
               : "en"
           return fetch("/api/notifications/email", {
