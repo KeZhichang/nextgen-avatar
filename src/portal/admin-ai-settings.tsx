@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react"
+import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type FormEvent } from "react"
 import {
   AlertCircle,
   Check,
@@ -349,6 +349,14 @@ function formatSavedTime(iso: string | null | undefined, zh: boolean): string {
 }
 
 function settingsLoadErrorMessage(code: string | undefined, zh: boolean): string {
+  if (code === "admin_session_required") {
+    return zh
+      ? "未获取到管理员配置，请重新登录管理员账号后再试。"
+      : "Admin settings were not returned. Sign in again as an administrator."
+  }
+  if (code === "network_error") {
+    return zh ? "无法连接配置服务，请刷新重试。" : "Could not reach the settings service. Refresh to retry."
+  }
   if (code === "settings_storage_unavailable") {
     return zh
       ? "服务端未读取到当前环境的 Supabase service-role 密钥，请检查配置并重启服务。页面显示的可能是本地缓存。"
@@ -377,7 +385,7 @@ export function AdminAiSettingsView() {
   )
   const [defaultSkillPrompt, setDefaultSkillPrompt] = useState("")
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const dirtyRef = useRef(false)
+  const [refreshCount, setRefreshCount] = useState(0)
   const [keyAvailability, setKeyAvailability] = useState<
     Record<PlannerAiProviderId, boolean>
   >({
@@ -391,7 +399,8 @@ export function AdminAiSettingsView() {
   const [recentUsage, setRecentUsage] = useState<UsageLogRow[]>([])
   const [usagePage, setUsagePage] = useState(1)
   const [usagePageSize, setUsagePageSize] = useState(10)
-  const [loading, setLoading] = useState(false)
+  const [loadedSource, setLoadedSource] = useState<boolean | null>(null)
+  const loading = loadedSource !== isLiveSupabase
   const [saving, setSaving] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -414,9 +423,7 @@ export function AdminAiSettingsView() {
     JSON.stringify(toPacingInputs(config.pacing))
   const isDirty = currentSnapshot !== savedSnapshot || hasPacingInputDiff
 
-  useEffect(() => {
-    dirtyRef.current = isDirty
-  }, [isDirty])
+  const saveBlocked = loading || saving || isReadOnly || Boolean(loadError)
 
   useEffect(() => {
     if (!justSaved) return
@@ -424,94 +431,38 @@ export function AdminAiSettingsView() {
     return () => window.clearTimeout(timer)
   }, [justSaved])
 
-  async function performFetchConfig() {
-    setLoading(true)
+  const notifyRefreshed = useEffectEvent(() => {
+    toast.success(t("已同步最新配置", "Synced latest settings"))
+  })
+
+  function refreshSettings() {
+    setLoadedSource(null)
     setLoadError(null)
     setSaveError(null)
-    try {
-      const token = isLiveSupabase ? await getAccessToken() : null
-      const res = await fetch("/api/content-planner", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ action: "get_config" }),
-      })
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { code?: string }
-        const errMsg = settingsLoadErrorMessage(data.code, zh)
-        setLoadError(errMsg)
-        toast.error(errMsg)
-        return
-      }
-      const payload = (await res.json()) as {
-        config?: PlannerAiSettingsState
-        skill?: PlannerSkillConfig
-        defaultSkillPrompt?: string
-        keyAvailability?: Record<PlannerAiProviderId, boolean>
-        recentUsage?: UsageLogRow[]
-        storageMode?: "memory"
-      }
-      setStorageMode(payload.storageMode === "memory" ? "memory" : null)
-      const nextConfig: PlannerAiSettingsState = payload.config
-        ? {
-            ...DEFAULT_STATE,
-            ...payload.config,
-            pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
-          }
-        : config
-      const nextSkill: PlannerSkillConfig = payload.skill
-        ? {
-            ...DEFAULT_SKILL_STATE,
-            ...payload.skill,
-            files: Array.isArray(payload.skill.files) ? payload.skill.files : [],
-          }
-        : skill
-      if (payload.config) {
-        setConfig(nextConfig)
-        setPacingInputs(toPacingInputs(nextConfig.pacing))
-      }
-      if (payload.skill) {
-        setSkill(nextSkill)
-      }
-      setSavedSnapshot(serializeSettingsSnapshot(nextConfig, nextSkill))
-      setJustSaved(false)
-      if (typeof payload.defaultSkillPrompt === "string") {
-        setDefaultSkillPrompt(payload.defaultSkillPrompt)
-      }
-      if (payload.keyAvailability) setKeyAvailability(payload.keyAvailability)
-      if (Array.isArray(payload.recentUsage)) setRecentUsage(payload.recentUsage)
-      toast.success(t("已同步最新配置", "Synced latest settings"))
-    } catch {
-      const errMsg = t("网络异常，无法读取服务端配置。", "Network error fetching settings.")
-      setLoadError(errMsg)
-      toast.error(errMsg)
-    } finally {
-      setLoading(false)
-    }
+    setJustSaved(false)
+    setRefreshCount(count => count + 1)
   }
 
+  // Initial load and manual refresh must both receive the private admin Skill
+  // before the form can save. The public planner also calls get_config.
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
+    const { signal } = controller
     void (async () => {
       try {
         const token = isLiveSupabase ? await getAccessToken() : null
+        if (signal.aborted) return
         const res = await fetch("/api/content-planner", {
           method: "POST",
+          signal,
           headers: {
             "Content-Type": "application/json",
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
           body: JSON.stringify({ action: "get_config" }),
         })
-        if (cancelled) return
-        if (!res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { code?: string }
-          if (!cancelled) setLoadError(settingsLoadErrorMessage(data.code, zh))
-          return
-        }
         const payload = (await res.json()) as {
+          code?: string
           config?: PlannerAiSettingsState
           skill?: PlannerSkillConfig
           defaultSkillPrompt?: string
@@ -519,60 +470,43 @@ export function AdminAiSettingsView() {
           recentUsage?: UsageLogRow[]
           storageMode?: "memory"
         }
-        if (cancelled) return
+        if (signal.aborted) return
+        if (!res.ok || !payload.config) {
+          setLoadError(payload.code || "settings_read_failed")
+          return
+        }
+        if (!payload.skill) {
+          setLoadError("admin_session_required")
+          return
+        }
+        const nextConfig = {
+          ...DEFAULT_STATE,
+          ...payload.config,
+          pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
+        }
+        const nextSkill = {
+          ...DEFAULT_SKILL_STATE,
+          ...payload.skill,
+          files: Array.isArray(payload.skill.files) ? payload.skill.files : [],
+        }
         setLoadError(null)
+        setConfig(nextConfig)
+        setPacingInputs(toPacingInputs(nextConfig.pacing))
+        setSkill(nextSkill)
+        setSavedSnapshot(serializeSettingsSnapshot(nextConfig, nextSkill))
         setStorageMode(payload.storageMode === "memory" ? "memory" : null)
-        if (typeof payload.defaultSkillPrompt === "string") {
-          setDefaultSkillPrompt(payload.defaultSkillPrompt)
-        }
+        setDefaultSkillPrompt(payload.defaultSkillPrompt ?? "")
         if (payload.keyAvailability) setKeyAvailability(payload.keyAvailability)
-        if (Array.isArray(payload.recentUsage)) setRecentUsage(payload.recentUsage)
-
-        // Never overwrite unsaved edits if the user started typing before initial fetch settled
-        if (dirtyRef.current) return
-
-        const nextConfig = payload.config
-          ? {
-              ...DEFAULT_STATE,
-              ...payload.config,
-              pacing: { ...DEFAULT_PLANNER_PACING, ...payload.config.pacing },
-            }
-          : null
-        const nextSkill = payload.skill
-          ? {
-              ...DEFAULT_SKILL_STATE,
-              ...payload.skill,
-              files: Array.isArray(payload.skill.files)
-                ? payload.skill.files
-                : [],
-            }
-          : null
-
-        if (nextConfig) {
-          setConfig(nextConfig)
-          setPacingInputs(toPacingInputs(nextConfig.pacing))
-        }
-        if (nextSkill) {
-          setSkill(nextSkill)
-        }
-        if (nextConfig || nextSkill) {
-          setSavedSnapshot(
-            serializeSettingsSnapshot(
-              nextConfig ?? DEFAULT_STATE,
-              nextSkill ?? DEFAULT_SKILL_STATE
-            )
-          )
-        }
+        setRecentUsage(payload.recentUsage ?? [])
+        if (refreshCount > 0) notifyRefreshed()
       } catch {
-        if (!cancelled) {
-          setLoadError(zh ? "无法读取服务端配置，页面显示的可能是本地缓存。" : "Could not load server settings; displayed values may be cached.")
-        }
+        if (!signal.aborted) setLoadError("network_error")
+      } finally {
+        if (!signal.aborted) setLoadedSource(isLiveSupabase)
       }
     })()
-    return () => {
-      cancelled = true
-    }
-  }, [isLiveSupabase, zh])
+    return () => controller.abort()
+  }, [isLiveSupabase, refreshCount])
 
   function handleProviderChange(nextProvider: PlannerAiProviderId) {
     const preset = PROVIDER_PRESETS[nextProvider]
@@ -686,6 +620,7 @@ export function AdminAiSettingsView() {
 
   async function handleSave(e: FormEvent) {
     e.preventDefault()
+    if (loading || saving || loadError) return
     setSaveError(null)
     setJustSaved(false)
 
@@ -1056,15 +991,17 @@ export function AdminAiSettingsView() {
               )}
             </div>
             <CardAction>
-              <Badge variant={currentKeyReady ? "secondary" : "outline"} className="font-mono text-xs">
-                {currentKeyReady
-                  ? t(`服务端已配置 ${preset.envVar}`, `${preset.envVar} configured`)
-                  : t(`待配置 ${preset.envVar}`, `Set ${preset.envVar} on server`)}
-              </Badge>
+              {!loading && !loadError && (
+                <Badge variant={currentKeyReady ? "secondary" : "outline"} className="font-mono text-xs">
+                  {currentKeyReady
+                    ? t(`服务端已配置 ${preset.envVar}`, `${preset.envVar} configured`)
+                    : t(`待配置 ${preset.envVar}`, `Set ${preset.envVar} on server`)}
+                </Badge>
+              )}
             </CardAction>
           </CardHeader>
 
-          <CardContent className="flex flex-col gap-6">
+          <CardContent inert={loading} className="flex flex-col gap-6">
             {isReadOnly && (
               <Alert>
                 <AlertCircle aria-hidden="true" />
@@ -1670,7 +1607,7 @@ export function AdminAiSettingsView() {
               <Alert variant="destructive">
                 <AlertCircle aria-hidden="true" />
                 <AlertTitle>{t("未能读取配置", "Could not load settings")}</AlertTitle>
-                <AlertDescription>{loadError}</AlertDescription>
+                <AlertDescription>{settingsLoadErrorMessage(loadError, zh)}</AlertDescription>
               </Alert>
             )}
 
@@ -1696,7 +1633,7 @@ export function AdminAiSettingsView() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={testing || loading}
+                disabled={testing || loading || Boolean(loadError)}
                 onClick={() => void handleTestConnection()}
               >
                 {testing ? (
@@ -1706,11 +1643,21 @@ export function AdminAiSettingsView() {
                 )}
                 {t("测试模型连通性", "Test connection")}
               </Button>
-              <span className="text-xs text-muted-foreground">
-                {isDirty ? (
+              <span role="status" className="text-xs text-muted-foreground">
+                {loading ? (
+                  t("正在读取配置…", "Loading settings…")
+                ) : loadError ? (
+                  t("配置未同步", "Settings not synced")
+                ) : saving ? (
+                  t("正在保存…", "Saving…")
+                ) : saveError ? (
+                  t("配置未保存", "Settings not saved")
+                ) : isDirty ? (
                   <span className="font-medium text-amber-800">
                     {t("有未保存修改", "Unsaved changes")}
                   </span>
+                ) : storageMode === "memory" ? (
+                  t("仅本地生效", "Local only")
                 ) : config.updatedAt ? (
                   t(
                     `已同步 · 上次保存：${formatSavedTime(config.updatedAt, zh)}${config.updatedBy ? ` (${config.updatedBy})` : ""}`,
@@ -1728,20 +1675,20 @@ export function AdminAiSettingsView() {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={loading}
+                  disabled={loading || saving}
                   onClick={() => {
                     if (isDirty) {
                       setRefreshConfirmOpen(true)
                       return
                     }
-                    void performFetchConfig()
+                    refreshSettings()
                   }}
                 >
                   <RefreshCw data-icon="inline-start" aria-hidden="true" />
                   {t("刷新", "Refresh")}
                 </Button>
               )}
-              <Button type="submit" disabled={saving || isReadOnly}>
+              <Button type="submit" disabled={saveBlocked}>
                 {saving ? (
                   <Spinner data-icon="inline-start" />
                 ) : justSaved && !isDirty ? (
@@ -1779,7 +1726,7 @@ export function AdminAiSettingsView() {
               variant="destructive"
               onClick={() => {
                 setRefreshConfirmOpen(false)
-                void performFetchConfig()
+                refreshSettings()
               }}
             >
               {t("确认刷新并丢弃", "Discard & Refresh")}
