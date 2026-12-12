@@ -6,6 +6,7 @@ import {
   type EmailTemplateKind,
 } from "../_lib/email.js"
 import { resolveRuntimeEnv } from "../_lib/env.js"
+import { publicAppBase } from "../_lib/app-url.js"
 
 type Req = IncomingMessage & { body?: unknown }
 
@@ -333,7 +334,9 @@ export async function handleEmailNotificationRequest(
       return
     }
 
-    const origin = resolveRequestOrigin(req, runtimeEnv.appPublicUrl)
+    const origin = runtimeEnv.isProduction
+      ? publicAppBase(runtimeEnv.appPublicUrl, false)
+      : resolveRequestOrigin(req, runtimeEnv.appPublicUrl)
     const actionUrl = resolved.isV6Project
       ? emailKind === "revision_requested"
         ? `${origin}/${resolved.locale}/admin-workspace?project=${encodeURIComponent(orderId)}`

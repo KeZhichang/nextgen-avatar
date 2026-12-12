@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient } from "@supabase/supabase-js"
+import Stripe from "stripe"
+import { readSubscriptionCatalog } from "../_lib/stripe-catalog.js"
+import { marketingPricing } from "../_lib/marketing-pricing.js"
 
 import { applyPublicCors } from "../_lib/cors.js"
 import { resolveRuntimeEnv } from "../_lib/env.js"
@@ -148,6 +151,19 @@ export async function handleCatalogPricingRequest(
   }
 
   const runtimeEnv = resolveRuntimeEnv(env)
+  if (runtimeEnv.isProduction || runtimeEnv.subscriptionsEnabled) {
+    try {
+      if (!runtimeEnv.stripeSecretKey) throw new Error("stripe_not_configured")
+      const stripe = new Stripe(runtimeEnv.stripeSecretKey, { timeout: 5000, maxNetworkRetries: 0 })
+      const catalog = marketingPricing(await readSubscriptionCatalog(stripe))
+      sendJson(res, 200, {
+        source: "stripe", appEnv: runtimeEnv.appEnv, updatedAt: new Date().toISOString(), ...catalog,
+      }, "public, max-age=30, s-maxage=60, stale-while-revalidate=120")
+    } catch {
+      sendJson(res, 503, { error: "stripe_catalog_unavailable" }, "no-store")
+    }
+    return
+  }
   let plans: CatalogPlanRow[] = FALLBACK_PLANS
   let addons: CatalogAddonRow[] = FALLBACK_ADDONS
   let source: "supabase" | "fallback" = "fallback"

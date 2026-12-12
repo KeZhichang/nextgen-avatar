@@ -3,6 +3,33 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { execFileSync } from "node:child_process"
 import { parseCatalogPrice } from "../api/_lib/stripe-catalog.ts"
+import { marketingPricing } from "../api/_lib/marketing-pricing.ts"
+import { handleCatalogPricingRequest } from "../api/catalog/pricing.ts"
+
+test("the site displays monthly equivalents and preserves Stripe's full charge and credits", async () => {
+  const data = JSON.parse(await readFile(new URL("../config/stripe-pricing-20261210.json", import.meta.url), "utf8"))
+  const prices = [{ key: "nextgen_trial_once", amountCents: data.trial.amount_cents },
+    ...data.plans.flatMap(p => ["monthly", "quarterly", "yearly"].map(term => ({
+      key: `nextgen_${p.style}_${p.videos_per_month}_${term}`, amountCents: p[term],
+    }))),
+  ]
+  const { pricing, plans } = marketingPricing(prices)
+  assert.equal(plans.length, 19)
+  assert.equal(pricing.trial, 39)
+  assert.equal(pricing.plans.presenter[0].rates.quarterly, 169)
+  assert.equal(plans.find(p => p.id === "presenter-4-quarterly").price, 507)
+  assert.equal(plans.find(p => p.id === "cinematic-12-yearly").count, 144)
+  assert.equal(plans.find(p => p.id === "presenter-8").price, 279)
+  assert.throws(() => marketingPricing(prices.slice(1)))
+  assert.throws(() => marketingPricing([...prices, prices[0]]))
+})
+
+test("production never falls back to historical prices when Stripe is unavailable", async () => {
+  const res = { setHeader() {}, end(body) { this.body = JSON.parse(body) } }
+  await handleCatalogPricingRequest({ method: "GET", headers: {} }, res, { VITE_APP_ENV: "production" })
+  assert.equal(res.statusCode, 503)
+  assert.equal(res.body.error, "stripe_catalog_unavailable")
+})
 
 const product = { id: "prod_test", active: true, metadata: { nextgen_catalog: "1", nextgen_product_key: "presenter-4" } }
 const price = {
