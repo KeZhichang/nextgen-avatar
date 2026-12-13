@@ -874,7 +874,10 @@ export async function handleContentPlannerRequest(
 
   if (action === "generate_plan" || action === "replace_item") {
     const profile = (body.profile || {}) as Record<string, unknown>
-    const count = action === "replace_item" ? 1 : Math.min(6, Math.max(1, Number(body.count || 4)))
+    const requested = Number(body.count)
+    const count = action === "replace_item" ? 1
+      : Number.isInteger(requested) && requested > 0 ? Math.min(12, requested) : 4
+    const planTimeoutMs = count > 6 ? 135_000 : undefined
     const language = String(body.language || profile.language || "zh-CN")
     const focusNote = String(body.focusNote || "").trim()
     const avoidTitles = Array.isArray(body.avoidTitles)
@@ -972,6 +975,7 @@ export async function handleContentPlannerRequest(
           model: config.defaultModel,
           temperature: 0.7,
           maxTokens: planMaxTokens,
+          timeoutMs: planTimeoutMs,
           messages: [
             {
               role: "system",
@@ -1117,6 +1121,7 @@ export async function handleContentPlannerRequest(
         expectJson: true,
         temperature: 0.7,
         maxTokens: planMaxTokens,
+        timeoutMs: planTimeoutMs,
         messages: [
           {
             role: "system",

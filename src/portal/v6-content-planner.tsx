@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router"
 import { AnimatedMarkdown } from "flowtoken"
 import "flowtoken/dist/styles.css"
@@ -374,6 +374,11 @@ async function getAccessToken(): Promise<string | null> {
 
 
 export function V6ContentPlannerPage() {
+  const { data, authUser } = useDemo()
+  return <AccountPlanner key={authUser?.id || data.account.email || "demo"} />
+}
+
+function AccountPlanner() {
   const { t, href, zh } = usePortal()
   const { data, authUser, isLiveSupabase } = useDemo()
   const { projects, defaultBrandProfile, entitlementSummary } = useV6Studio()
@@ -409,7 +414,9 @@ export function V6ContentPlannerPage() {
     }
   }, [projects, defaultBrandProfile, zh])
 
-  const [profile, setProfile] = useState<BusinessProfile>(() => {
+  const profileEdited = useRef(false)
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profile, updateProfile] = useState<BusinessProfile>(() => {
     try {
       const saved = localStorage.getItem(keys.profile)
       if (saved) {
@@ -423,6 +430,11 @@ export function V6ContentPlannerPage() {
     }
     return prefilledProfile
   })
+
+  function setProfile(value: Parameters<typeof updateProfile>[0]) {
+    profileEdited.current = true
+    updateProfile(value)
+  }
 
   const [plans, setPlans] = useState<ContentPlan[]>(() => {
     try {
@@ -445,7 +457,7 @@ export function V6ContentPlannerPage() {
     () => plans[0]?.id ?? null
   )
   const [focusNote, setFocusNote] = useState("")
-  const [planCount, setPlanCount] = useState<"2" | "4" | "6">("4")
+  const [planCount, setPlanCount] = useState<"4" | "8" | "12">("4")
   const [planLang, setPlanLang] = useState<PlannerLang>(
     profile.language || (zh ? "zh-CN" : "en")
   )
@@ -489,17 +501,12 @@ export function V6ContentPlannerPage() {
   const cinematicAvailable = entitlementSummary.cinematic.available
   const totalAvailableCredits = standardAvailable + cinematicAvailable
 
-  function persistProfile(next: BusinessProfile) {
-    setProfile(next)
-    try {
-      localStorage.setItem(keys.profile, JSON.stringify(next))
-    } catch {
-      // Ignore
-    }
+  async function persistProfile(next: BusinessProfile) {
+    let synced = false
     if (isLiveSupabase && authUser?.id) {
       const client = getSupabaseClient()
       if (client) {
-        void client.from("planner_business_profiles").upsert(
+        const { error } = await client.from("planner_business_profiles").upsert(
           {
             user_id: authUser.id,
             role_label: next.roleLabel,
@@ -518,8 +525,17 @@ export function V6ContentPlannerPage() {
           },
           { onConflict: "user_id" }
         )
+        synced = !error
       }
     }
+    try {
+      localStorage.setItem(keys.profile, JSON.stringify({
+        ...next, pendingSync: isLiveSupabase && !synced,
+      }))
+    } catch {
+      if (!synced) return "failed"
+    }
+    return isLiveSupabase && !synced ? "local" : "saved"
   }
 
   function persistPlans(next: ContentPlan[]) {
@@ -538,13 +554,27 @@ export function V6ContentPlannerPage() {
     if (!client) return
     let cancelled = false
     void (async () => {
-      const { data: row } = await client
+      const { data: row, error } = await client
         .from("planner_business_profiles")
         .select("*")
         .eq("user_id", authUser.id)
         .maybeSingle()
-      if (!cancelled && row) {
+      if (cancelled || profileEdited.current) return
+      if (error) {
+        toast.warning(zh ? "无法读取云端业务档案，请稍后刷新。" : "Could not load your business profile. Refresh to retry.")
+        return
+      }
+      if (row) {
         const r = row as Record<string, unknown>
+        try {
+          const cached = JSON.parse(localStorage.getItem(keys.profile) || "null")
+          if (cached?.pendingSync && Date.parse(cached.confirmedAt) > Date.parse(String(r.confirmed_at || 0))) {
+            toast.warning(zh ? "业务档案仅保存在本机，请重新保存。" : "Profile saved locally. Save again to sync.")
+            return
+          }
+        } catch {
+          // A missing or unreadable cache should not block cloud hydration.
+        }
         const hydrated: BusinessProfile = {
           roleLabel: String(r.role_label || ""),
           websiteUrl: String(r.website_url || ""),
@@ -564,14 +594,14 @@ export function V6ContentPlannerPage() {
           confirmedAt:
             typeof r.confirmed_at === "string" ? r.confirmed_at : null,
         }
-        setProfile(hydrated)
+        updateProfile(hydrated)
         setPlanLang(hydrated.language)
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [isLiveSupabase, authUser?.id])
+  }, [isLiveSupabase, authUser?.id, keys.profile, zh])
 
   // Sync admin-configured speaking pace for accurate duration preview
   useEffect(() => {
@@ -690,7 +720,8 @@ export function V6ContentPlannerPage() {
     }
   }
 
-  function handleSaveProfile(goToPlan = true) {
+  async function handleSaveProfile(goToPlan = true) {
+    if (savingProfile) return
     if (!profile.roleLabel.trim() && !profile.description.trim()) {
       toast.error(
         t(
@@ -704,10 +735,24 @@ export function V6ContentPlannerPage() {
       ...profile,
       confirmedAt: new Date().toISOString(),
     }
-    persistProfile(confirmed)
-    setPlanLang(confirmed.language)
-    toast.success(t("业务档案已保存", "Business profile saved"))
-    if (goToPlan) setActiveTab("plan")
+    profileEdited.current = true
+    setSavingProfile(true)
+    try {
+      const result = await persistProfile(confirmed)
+      if (result === "failed") throw new Error("profile_save_failed")
+      setProfile(current => current === profile ? confirmed : current)
+      setPlanLang(confirmed.language)
+      if (result === "local") {
+        toast.warning(t("云端同步失败，业务档案仅保存在本机，请稍后重试。", "Saved on this device only. Save again to sync."))
+      } else {
+        toast.success(t("业务档案已保存", "Business profile saved"))
+      }
+      if (goToPlan) setActiveTab("plan")
+    } catch {
+      toast.error(t("业务档案保存失败，请重试。", "Could not save your profile. Please retry."))
+    } finally {
+      setSavingProfile(false)
+    }
   }
 
   async function handleGeneratePlan() {
@@ -1601,7 +1646,7 @@ export function V6ContentPlannerPage() {
                 </div>
               </CardContent>
               <CardFooter className="justify-end border-t pt-4">
-                <Button type="button" onClick={() => handleSaveProfile(true)}>
+                <Button type="button" disabled={savingProfile} onClick={() => handleSaveProfile(true)}>
                   <Save data-icon="inline-start" aria-hidden="true" />
                   {t("保存并继续", "Save & continue")}
                 </Button>
@@ -1672,15 +1717,15 @@ export function V6ContentPlannerPage() {
                           type="single"
                           value={planCount}
                           onValueChange={(v) => {
-                            if (v === "2" || v === "4" || v === "6")
+                            if (v === "4" || v === "8" || v === "12")
                               setPlanCount(v)
                           }}
                           variant="outline"
                           size="sm"
                         >
-                          <ToggleGroupItem value="2">2</ToggleGroupItem>
                           <ToggleGroupItem value="4">4</ToggleGroupItem>
-                          <ToggleGroupItem value="6">6</ToggleGroupItem>
+                          <ToggleGroupItem value="8">8</ToggleGroupItem>
+                          <ToggleGroupItem value="12">12</ToggleGroupItem>
                         </ToggleGroup>
                       </div>
 
@@ -2260,7 +2305,7 @@ export function V6ContentPlannerPage() {
               </FieldGroup>
             </CardContent>
             <CardFooter className="justify-end border-t pt-4">
-              <Button type="button" onClick={() => handleSaveProfile(false)}>
+              <Button type="button" disabled={savingProfile} onClick={() => handleSaveProfile(false)}>
                 <Save data-icon="inline-start" aria-hidden="true" />
                 {t("保存业务档案", "Save profile")}
               </Button>

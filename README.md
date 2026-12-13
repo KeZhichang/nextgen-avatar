@@ -46,6 +46,7 @@ npm run build
 ## 待联调
 
 - **正式数据库迁移**：已完成 13 项 V6、授权、策划和订阅结构迁移并核验，保留原账号。[迁移记录与待办](docs/production-supabase-migration-review.md)。正式站的 `/api/catalog/pricing` 从 Stripe 读取 19 项价格，按月展示、整期扣款，读取失败返回 503。
+- **正式库权限**已应用 [12 月 13 日迁移](supabase/migrations/202612130001_portal_permissions.sql)，收紧额度函数、订单字段与历史授权，保留本人业务档案读写。[排查与验证记录](docs/production-permissions-audit-20261213.md)。AI 内容策划支持每次生成 4、8 或 12 条，默认 4 条。
 - **官网路径拼接**：官网已代理 `/app/` 和工作台 API，登录与套餐跳转已验证。工作台通过 `/app/favicon.png` 提供标签页图标。工作台构建使用 `VITE_PORTAL_BASE_PATH=/app`，正式服务使用 `APP_PUBLIC_URL_PROD=https://www.nextgenavatar.com/app`。[上线确认单](docs/customer-launch-checklist.md)供内部准备口头交接使用。
 - **正式工作台项目**：客户 Vercel 团队的 `nextgenavatar-portal` 已配置 Supabase、Stripe、R2、AI、语音及定时任务密钥，复用现有 R2 桶。Stripe 回调已启用验签，真实投递与邮件仍待验收。见[上线交接清单](docs/launch-handoff.md)。
 - 定制报价保存后才生成专属链接，付款页按后台金额一次性收款。Stripe 确认付款后自动建单并发放约定条数的标准口播额度，不创建订阅。

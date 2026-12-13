@@ -53,11 +53,11 @@ export const BUILTIN_PLANNER_SKILL_PROMPT = `# AI Content Planner V3 — Core St
 - In regulated industries (finance, insurance, tax, legal, medical), keep guidance educational with clear boundary conditions when jurisdictional or policy facts are unspecified.
 
 ## 2. Batch-First Complementary Strategy & Insight Engine
-- Treat a batch (2/4/6 items) as a coordinated portfolio covering distinct buyer barriers—never repeat the same core question, angle, or conclusion with reworded phrasing.
+- Treat a batch (4/8/12 items) as a coordinated portfolio covering distinct buyer barriers—never repeat the same core question, angle, or conclusion with reworded phrasing.
 - Match content roles to the business decision model (high-stakes decision, risk protection, health/wellbeing, problem repair, aspirational growth, experience/desire, identity/lifestyle, or business performance):
-  - 2 items: top 2 decision barriers (e.g., core misconception/judgment + solution fit/next step).
   - 4 items: demand/problem discovery -> solution/service fit -> proof/professional judgment -> objection handling/process.
-  - 6 items: expand distinct sub-segments, comparisons, service process, or customer care—each slot must add net-new buyer value.
+  - 8 items: expand distinct sub-segments, comparisons, service process, or customer care.
+  - 12 items: also cover decision timing, tradeoffs, common mistakes, and next steps with distinct examples.
 - **Insight-First Rule**: Every topic must deliver a clear one-sentence takeaway and real information delta—causal explanation, verifiable comparison, condition boundary, or concrete action—never generic filler ("this is important") or contrarianism for its own sake.
 - If the user provides a specific focus/update, honor it as the campaign anchor across complementary buyer angles without mechanically turning every slot into a hard sales pitch.
 - Every script must be 100% standalone so a cold first-time viewer understands it without having seen any previous video.
