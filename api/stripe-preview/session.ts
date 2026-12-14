@@ -14,7 +14,6 @@ import {
 
 const defaultAddons = { script: 25, creativeScript: 50, duration: 15 }
 const defaultPlans = [
-  { id: "trial", zh: "体验视频（单条）", en: "Trial Video (1 video)", price: 59, count: 1 },
   { id: "presenter-single", zh: "AI 标准版口播 · 单条按次", en: "AI Standard Presenter · Single", price: 75, count: 1 },
   { id: "presenter-4", zh: "AI 标准版口播 · 4 条/月", en: "AI Standard Presenter · 4 Videos/mo", price: 249, count: 4 },
   { id: "presenter-8", zh: "AI 标准版口播 · 8 条/月", en: "AI Standard Presenter · 8 Videos/mo", price: 469, count: 8 },
@@ -241,6 +240,8 @@ export async function handleCheckoutSession(
         return
       }
       const eligibility = await verifyCheckoutEligibility({
+        stripe,
+        planPrice: input.planPrice,
         planId,
         locale,
         authorizationHeader: req.headers.authorization,

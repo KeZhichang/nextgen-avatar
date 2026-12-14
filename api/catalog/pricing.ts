@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { createClient } from "@supabase/supabase-js"
 import Stripe from "stripe"
-import { readSubscriptionCatalog } from "../_lib/stripe-catalog.js"
+import { readSubscriptionCatalog, readTrialPrice } from "../_lib/stripe-catalog.js"
 import { marketingPricing } from "../_lib/marketing-pricing.js"
 
 import { applyPublicCors } from "../_lib/cors.js"
@@ -28,7 +28,6 @@ type CatalogAddonRow = {
 }
 
 const FALLBACK_PLANS: CatalogPlanRow[] = [
-  { id: "trial", name_zh: "体验视频（单条）", name_en: "Trial Video (1 video)", video_count: 1, price_cents: 5900, renewal_price_cents: null, is_published: true, sort_order: 10 },
   { id: "presenter-single", name_zh: "AI 标准版口播 · 单条按次", name_en: "AI Standard Presenter · Single", video_count: 1, price_cents: 7500, renewal_price_cents: null, is_published: true, sort_order: 20 },
   { id: "presenter-4", name_zh: "AI 标准版口播 · 4 条/月", name_en: "AI Standard Presenter · 4 Videos/mo", video_count: 4, price_cents: 24900, renewal_price_cents: null, is_published: true, sort_order: 21 },
   { id: "presenter-8", name_zh: "AI 标准版口播 · 8 条/月", name_en: "AI Standard Presenter · 8 Videos/mo", video_count: 8, price_cents: 46900, renewal_price_cents: null, is_published: true, sort_order: 22 },
@@ -70,7 +69,7 @@ function buildStudioPricingPayload(plans: CatalogPlanRow[], addons: CatalogAddon
   const byId = new Map(plans.map((p) => [p.id, p]))
   const addonById = new Map(addons.map((a) => [a.id, a]))
 
-  const trial = centsToDollars(byId.get("trial")?.price_cents, 59)
+  const trial = byId.get("trial")
   const payAsYouGoPresenter = centsToDollars(byId.get("presenter-single")?.price_cents, 75)
   const payAsYouGoCinematic = centsToDollars(byId.get("cinematic-single")?.price_cents, 89)
   const hybridPrice = centsToDollars(byId.get("mix-6-2")?.price_cents, 499)
@@ -104,7 +103,7 @@ function buildStudioPricingPayload(plans: CatalogPlanRow[], addons: CatalogAddon
   ])
 
   return {
-    trial,
+    trial: trial ? trial.price_cents / 100 : null,
     payAsYouGo: {
       presenter: payAsYouGoPresenter,
       cinematic: payAsYouGoCinematic,
@@ -199,6 +198,16 @@ export async function handleCatalogPricingRequest(
     }
   }
 
+  // Never publish an old Supabase trial price from a legacy preview environment.
+  plans = plans.filter(plan => plan.id !== "trial")
+  if (runtimeEnv.stripeSecretKey && !runtimeEnv.stripeSecretKeyError) {
+    const stripe = new Stripe(runtimeEnv.stripeSecretKey, { timeout: 5000, maxNetworkRetries: 0 })
+    const trial = await readTrialPrice(stripe).catch(() => null)
+    if (trial !== null) plans.unshift({
+      id: "trial", name_zh: "体验视频（单条）", name_en: "Trial Video (1 video)", video_count: 1,
+      price_cents: Math.round(trial * 100), renewal_price_cents: null, is_published: true, sort_order: 10,
+    })
+  }
   const pricing = buildStudioPricingPayload(plans, addons)
   sendJson(
     res,

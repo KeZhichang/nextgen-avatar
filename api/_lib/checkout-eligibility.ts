@@ -1,3 +1,6 @@
+import type Stripe from "stripe"
+import { readTrialPrice } from "./stripe-catalog.js"
+
 export type CheckoutEligibilityEnv = {
   supabaseUrl?: string
   supabaseAnonKey?: string
@@ -28,13 +31,6 @@ const ANNUAL_SERVICE_MONTHS = 12
 const ANNUAL_BILLED_MONTHS = 11
 
 const fallbackPlans: Record<string, ServerPlanPricing> = {
-  trial: {
-    id: "trial",
-    nameZh: "体验视频（单条）",
-    nameEn: "Trial Video (1 video)",
-    videoCount: 1,
-    priceDollars: 59,
-  },
   "presenter-single": {
     id: "presenter-single",
     nameZh: "AI 标准版口播 · 单条按次",
@@ -198,6 +194,8 @@ function readBearerToken(authorizationHeader: string | string[] | undefined) {
 }
 
 export async function verifyCheckoutEligibility(options: {
+  stripe: Stripe
+  planPrice?: unknown
   planId: string
   locale: "zh" | "en"
   authorizationHeader?: string | string[]
@@ -263,8 +261,22 @@ export async function verifyCheckoutEligibility(options: {
     } catch {
       // Fail open on transient lookup issues only for non-critical metadata
     }
+  }
 
-    // 2. Fetch authoritative plan pricing from database (supports dynamic admin edits)
+  if (normalizedPlanId === "trial") {
+    if (isRepeatCustomer) return { ok: false, status: 403, error: "trial_new_customers_only" }
+    const price = await readTrialPrice(options.stripe).catch(() => null)
+    if (price === null) return { ok: false, status: 503, error: "stripe_catalog_unavailable" }
+    if (options.planPrice !== price) return { ok: false, status: 409, error: "price_changed" }
+    return {
+      ok: true, isRepeatCustomer, appliedRenewal: false, authoritativePrice: price,
+      authoritativeName: locale === "zh" ? "体验视频（单条）" : "Trial Video (1 video)",
+      authoritativeCount: 1,
+    }
+  }
+
+  if (supabaseUrl && (anonKey || serviceRoleKey)) {
+    // Other legacy preview plans still use the database catalog.
     try {
       const apiKey = serviceRoleKey || anonKey
       const authBearer = serviceRoleKey || userToken || anonKey
@@ -331,15 +343,6 @@ export async function verifyCheckoutEligibility(options: {
       }
     } catch {
       // Fall back to static catalog if DB lookup fails
-    }
-  }
-
-  // Rule 1: Starter Trial is strictly limited to new customers (first order only)
-  if (normalizedPlanId === "trial" && isRepeatCustomer) {
-    return {
-      ok: false,
-      status: 403,
-      error: "trial_new_customers_only",
     }
   }
 

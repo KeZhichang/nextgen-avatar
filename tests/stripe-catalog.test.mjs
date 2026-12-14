@@ -2,7 +2,9 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { execFileSync } from "node:child_process"
-import { parseCatalogPrice } from "../api/_lib/stripe-catalog.ts"
+import { parseCatalogPrice, trialPriceDollars } from "../api/_lib/stripe-catalog.ts"
+import { verifyCheckoutEligibility } from "../api/_lib/checkout-eligibility.ts"
+import { withTrialPrice } from "../src/portal/checkout-catalog.ts"
 import { marketingPricing } from "../api/_lib/marketing-pricing.ts"
 import { handleCatalogPricingRequest } from "../api/catalog/pricing.ts"
 
@@ -29,6 +31,46 @@ test("production never falls back to historical prices when Stripe is unavailabl
   await handleCatalogPricingRequest({ method: "GET", headers: {} }, res, { VITE_APP_ENV: "production" })
   assert.equal(res.statusCode, 503)
   assert.equal(res.body.error, "stripe_catalog_unavailable")
+})
+
+test("trial links, preview plans and server checks follow Stripe including fractional dollars", async () => {
+  const trial = {
+    id: "price_trial", active: true, currency: "usd", type: "one_time", unit_amount: 4250,
+    lookup_key: "nextgen_trial_once", metadata: { nextgen_catalog: "1" },
+    product: { active: true, metadata: { nextgen_catalog: "1", nextgen_product_key: "trial" } },
+  }
+  const stripe = { prices: { list: async ({ lookup_keys }) => {
+    assert.deepEqual(lookup_keys, ["nextgen_trial_once"])
+    return { data: [trial] }
+  } } }
+  const plans = [{ id: "trial", price: 59, renewal: 50 }, { id: "presenter-4", price: 179 }]
+  const check = planPrice => verifyCheckoutEligibility({ stripe, env: {}, locale: "zh", planId: "trial", planPrice })
+  for (const amount of [3900, 4250]) {
+    trial.unit_amount = amount
+    const price = trialPriceDollars([parseCatalogPrice(trial)])
+    assert.equal(price, amount / 100)
+    const updated = withTrialPrice(plans, price)
+    assert.equal(updated[0].price, price)
+    assert.equal(updated[0].renewal, undefined)
+    assert.deepEqual(updated.slice(1), [plans[1]])
+    assert.equal((await check(price)).authoritativePrice, price)
+    assert.equal((await check(59)).status, 409)
+  }
+  trial.active = false
+  assert.equal((await check(39)).status, 503)
+  assert.deepEqual(withTrialPrice(plans, null), [plans[1]])
+})
+
+test("missing or invalid Stripe offers never advertise an old trial price", async () => {
+  const item = { key: "nextgen_trial_once", currency: "usd", amountCents: 3900, billingMonths: 0 }
+  for (const patch of [{ currency: "eur" }, { amountCents: -5 }, { billingMonths: 1 }, { key: "other" }]) {
+    assert.equal(trialPriceDollars([{ ...item, ...patch }]), null)
+  }
+  assert.equal(trialPriceDollars([]), null)
+  const res = { setHeader() {}, end(body) { this.body = JSON.parse(body) } }
+  await handleCatalogPricingRequest({ method: "GET", headers: {} }, res, { VITE_APP_ENV: "local" })
+  assert.equal(res.body.pricing.trial, null)
+  assert.equal(res.body.plans.some(plan => plan.id === "trial"), false)
 })
 
 const product = { id: "prod_test", active: true, metadata: { nextgen_catalog: "1", nextgen_product_key: "presenter-4" } }

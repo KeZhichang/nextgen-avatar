@@ -64,7 +64,7 @@ function stripScriptSuffix(rawPlanId: string): {
 
 /**
  * Deterministically maps any v3 planId + addonIds + videoCount into typed V6 entitlements.
- * - Trial ($59) -> 1 independent `trial` credit (cannot be exchanged for Cinematic)
+ * - Trial -> 1 independent `trial` credit (cannot be exchanged for Cinematic)
  * - Presenter single/monthly/yearly -> `presenter` credits (1 / 4 / 8 / 12 / 48 / 96 / 144)
  * - Cinematic single/monthly/yearly -> `cinematic` credits (1 / 4 / 8 / 12 / 48 / 96 / 144)
  * - Hybrid 6+2 / Custom Mix S+C -> separate `presenter` (S) + `cinematic` (C) credits

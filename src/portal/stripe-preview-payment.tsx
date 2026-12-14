@@ -358,6 +358,10 @@ export function StripePreviewPayment({
   )
 
   function retry() {
+    if (failedCode === "price_changed") {
+      window.location.reload()
+      return
+    }
     setFailedCode(null)
     setSession(undefined)
     setAttempt((value) => value + 1)
@@ -369,9 +373,11 @@ export function StripePreviewPayment({
         <AlertDescription className="grid gap-3">
           {failedCode === "trial_new_customers_only"
             ? t(
-                "体验视频（$59）仅限新客户首单购买，请选择其他月度套餐（已为您自动启用老客续费优惠价）。",
-                "The $59 Trial Video is only available for first-time customers. Please pick a monthly package with your automatic renewal rate."
+                `体验视频${planPrice ? `（${formatDollars(planPrice)}）` : ""}仅限新客户首单购买，请选择其他月度套餐（已为您自动启用老客续费优惠价）。`,
+                `The ${planPrice ? formatDollars(planPrice) + " " : ""}Trial Video is only available for first-time customers. Please pick a monthly package with your automatic renewal rate.`
               )
+            : failedCode === "price_changed"
+              ? t("尝鲜价格已更新，请刷新后确认。", "Trial price changed. Refresh to confirm the new price.")
             : stripeIsLiveMode
               ? t(
                   "暂时无法连接 Stripe 支付服务，请稍后重试。",

@@ -138,7 +138,8 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { getSupabaseClient } from "@/lib/supabase"
-import { useDemo, usePortal } from "./demo"
+import { formatDollars, useDemo, usePortal } from "./demo"
+import { useTrialPrice } from "./use-trial-price"
 import { downloadFile, resolveFileSource, uploadProjectFiles, type UploadedFileRecord } from "./files"
 import { SmoothHeight } from "./layout"
 import {
@@ -1658,6 +1659,12 @@ export function StepAboutYou({
 // ============================================================================
 // Step 2 — Video Style & Balance
 // ============================================================================
+function TrialLinkLabel() {
+  const { t } = usePortal()
+  const price = useTrialPrice()
+  return t("尝鲜", "Trial") + (price == null ? "" : ` ${formatDollars(price)}`)
+}
+
 export function StepVideoStyle({
   projectId,
   entitlementType,
@@ -1745,7 +1752,7 @@ export function StepVideoStyle({
           <AlertAction>
             <div className="flex items-center gap-2">
               <Button size="xs" variant="outline" asChild>
-                <Link to={buyTrialUrl}>{t("尝鲜 $59", "Trial $59")}</Link>
+                <Link to={buyTrialUrl}><TrialLinkLabel /></Link>
               </Button>
               <Button size="xs" asChild>
                 <Link to={buyPresenterUrl}>{t("购买额度", "Buy credits")}</Link>

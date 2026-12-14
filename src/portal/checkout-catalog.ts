@@ -54,17 +54,22 @@ export const singleScriptAddonRates = {
   creative: 50,
 } as const
 
-export const defaultPlans: Plan[] = [
-  {
+export function withTrialPrice(plans: Plan[], price: number | null | undefined): Plan[] {
+  const others = plans.filter(item => item.id !== "trial")
+  if (price == null) return others
+  return [{
     id: "trial",
     zh: "体验视频（单条）",
     en: "Trial Video (1 video)",
     tagZh: "首单尝鲜",
     tagEn: "Starter Trial",
     count: 1,
-    price: 59,
+    price,
     active: true,
-  },
+  }, ...others]
+}
+
+export const defaultPlans: Plan[] = [
   {
     id: "presenter-single",
     zh: "AI 标准版口播 · 单条按次",

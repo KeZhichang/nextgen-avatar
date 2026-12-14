@@ -1,4 +1,4 @@
-import Stripe from "stripe"
+import type Stripe from "stripe"
 
 export type SubscriptionCatalogPrice = {
   key: string
@@ -8,6 +8,21 @@ export type SubscriptionCatalogPrice = {
   billingMonths: 0 | 1 | 3 | 12
   amountCents: number
   currency: "usd"
+}
+
+export function trialPriceDollars(prices: SubscriptionCatalogPrice[]): number | null {
+  const trial = prices.find(item => item.key === "nextgen_trial_once")
+  if (!trial || trial.billingMonths !== 0 || trial.currency !== "usd" ||
+      !Number.isSafeInteger(trial.amountCents) || trial.amountCents <= 0) return null
+  return trial.amountCents / 100
+}
+
+export async function readTrialPrice(stripe: Stripe): Promise<number | null> {
+  const { data } = await stripe.prices.list({
+    active: true, lookup_keys: ["nextgen_trial_once"], expand: ["data.product"],
+  })
+  const trial = data.length === 1 ? parseCatalogPrice(data[0]) : null
+  return trial ? trialPriceDollars([trial]) : null
 }
 
 // The lookup key is authoritative: transferring it to a new Stripe price

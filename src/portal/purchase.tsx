@@ -21,6 +21,7 @@ import { cn } from "cn"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { BrandLoader } from "@/components/ui/brand-loader"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -58,10 +59,12 @@ import {
   parseRequestedPlanParam,
   resolveDynamicMixPlan,
   stripePreviewPlans,
+  withTrialPrice,
   type BillingPeriod,
   type ScriptOption,
   type StripePreviewReceipt,
 } from "./checkout-catalog"
+import { useTrialPrice } from "./use-trial-price"
 import {
   demoClientEmail,
   demoClientPassword,
@@ -894,7 +897,8 @@ function CheckoutForm() {
     scriptOption: requestedScriptOption,
     billing: requestedBilling,
   } = parseRequestedPlanParam(rawRequestedPlanParam)
-  const rawActivePlans = data.plans.filter((item) => item.active !== false)
+  const trialPrice = useTrialPrice()
+  const rawActivePlans = withTrialPrice(data.plans, trialPrice).filter((item) => item.active !== false)
   // Synthesize missing *-yearly plans dynamically if DB hasn't run v3 migration yet
   const synthesizedYearlyPlans: Plan[] = []
   for (const item of rawActivePlans) {
@@ -1337,6 +1341,19 @@ function CheckoutForm() {
         selectPlanChoice(nextId)
       }
     }
+  }
+
+  // A missing trial price must not silently select a different paid plan.
+  if (requestedPlanId === "trial" && !requestedTrialWhileRepeat && !quote && !hasStripeReturn) {
+    if (trialPrice === undefined) return <BrandLoader loading label={t("正在准备结算", "Preparing checkout")} />
+    if (trialPrice === null) return (
+      <PageWidth>
+        <Alert variant="destructive">
+          <AlertDescription>{t("尝鲜价格暂不可用，请刷新重试。", "Trial price unavailable. Refresh to retry.")}</AlertDescription>
+        </Alert>
+        <BackLink to={href("workspace")}>{t("返回工作台", "Back to workspace")}</BackLink>
+      </PageWidth>
+    )
   }
 
   return (

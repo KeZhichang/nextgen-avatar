@@ -55,7 +55,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { appRuntimeEnv } from "@/lib/app-env"
 import { portalBrowserUrl } from "@/lib/portal-path"
 import { getSupabaseClient } from "@/lib/supabase"
-import type { SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
+import { trialPriceDollars, type SubscriptionCatalogPrice } from "../../api/_lib/stripe-catalog"
 import type { QuoteDetails } from "../../api/_lib/quote-checkout"
 import { formatDollars, useDemo, usePortal } from "./demo"
 import { BackLink, PageWidth, TopBar } from "./layout"
@@ -1234,6 +1234,8 @@ function PlanCheckout() {
             : null
         const currentSub = currentPayload?.activeSubscription ?? null
         if (!Array.isArray(loaded)) throw new Error("invalid_catalog")
+        if (!currentSub && ["trial", "trial-once", "nextgen_trial_once"].includes(requestedPlan.trim().toLowerCase()) &&
+            trialPriceDollars(loaded) === null) throw new Error("trial_unavailable")
         if (!active) return
         setConsents(EMPTY_CONSENTS)
         setPrices(loaded)
