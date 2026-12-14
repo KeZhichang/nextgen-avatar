@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { studioSession } from "@/lib/supabase"
 
 import { defaultPlans, type Addon, type Plan } from "./checkout-catalog"
 import { resolveOrderEntitlementGrants } from "./v6-entitlements"
@@ -185,18 +186,17 @@ export async function fetchAuthenticatedSnapshot(
     { data: directOrderRows },
   ] = await Promise.all([
     sb.from("profiles").select("*").eq("id", userId).maybeSingle(),
-    sb
-      .from("team_members")
-      .select("*")
-      .eq("user_id", userId)
-      .eq("active", true),
+    studioSession
+      ? sb.from("team_members").select("*").eq("user_id", userId).eq("active", true)
+      : Promise.resolve({ data: null }),
     sb
       .from("notifications")
       .select("*")
       .eq("recipient_user_id", userId)
       .order("created_at", { ascending: false })
       .limit(20),
-    sb.from("orders").select("*").order("created_at", { ascending: false }),
+    sb.from("orders").select("*").match(studioSession ? {} : { client_id: userId })
+      .order("created_at", { ascending: false }),
   ])
 
   const selfMember = selfMemberRows?.[0] ?? null

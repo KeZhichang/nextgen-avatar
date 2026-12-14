@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
+  finishInviteVerification, hasInviteProof, setVerifiedPassword, startInviteVerification,
+} from "./team-invite-google"
+import {
   Navigate,
   Outlet,
   useLocation,
@@ -416,7 +419,28 @@ function inviteRequest(token: string, password?: string) {
 }
 
 export function AdminLoginPage() {
-  const { hash } = useLocation()
+  const { hash, search, pathname } = useLocation()
+  const navigate = useNavigate()
+  const query = new URLSearchParams(search)
+  const returning = query.get("verify_invite") === "google"
+  const code = query.get("code") ?? ""
+  const { t } = usePortal()
+  const [lostInvite, setLostInvite] = useState(false)
+  useEffect(() => {
+    if (!returning) return
+    let active = true
+    void finishInviteVerification(code).then(token => {
+      if (!active) return
+      if (!token) { setLostInvite(true); return }
+      void navigate({ pathname, hash: "#invite=" + token }, { replace: true, state: { googleReturn: true } })
+    }).catch(() => { if (active) setLostInvite(true) })
+    return () => { active = false }
+  }, [returning, code, navigate, pathname])
+  if (returning) return (
+    <div className="grid min-h-dvh place-items-center p-6 text-sm">
+      {lostInvite ? t("验证未完成，请重新打开邀请链接。", "Reopen your invitation to try again.") : <Spinner />}
+    </div>
+  )
   const token = new URLSearchParams(hash.slice(1)).get("invite") ?? ""
   return <TeamLoginForm key={token} token={token} />
 }
@@ -444,10 +468,12 @@ function TeamLoginForm({ token }: { token: string }) {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState("")
   const [submitting, setSubmitting] = useState(false)
-  const [inviteState, setInviteState] = useState<"loading" | "new" | "existing" | "expired" | "failed">("loading")
+  const [inviteState, setInviteState] = useState<"loading" | "new" | "existing" | "google" | "verified" | "expired" | "failed">("loading")
   const [repeatPassword, setRepeatPassword] = useState("")
-  const creating = Boolean(token) && inviteState === "new"
-  const inviteReady = !token || creating || inviteState === "existing"
+  const creating = Boolean(token) && (inviteState === "new" || inviteState === "verified")
+  const verifyGoogle = inviteState === "google"
+  const inviteReady = !token || creating || verifyGoogle || inviteState === "existing"
+  const googleReturn = useLocation().state?.googleReturn
   useEffect(() => {
     if (!token) return
     let active = true
@@ -459,7 +485,9 @@ function TeamLoginForm({ token }: { token: string }) {
       const info = await response.json()
       if (active) {
         setEmail(info.email)
-        setInviteState(info.registered ? "existing" : "new")
+        setInviteState(info.needsGoogle
+          ? hasInviteProof(token, info.email) ? "verified" : "google"
+          : info.registered ? "existing" : "new")
       }
     }).catch(() => { if (active) setInviteState("failed") })
     return () => { active = false }
@@ -538,12 +566,18 @@ function TeamLoginForm({ token }: { token: string }) {
       }
       setSubmitting(true)
       try {
+        if (verifyGoogle) {
+          await startInviteVerification(token, email)
+          return
+        }
         if (creating) {
           if (password !== repeatPassword) {
             setError(t("两次输入的密码不一致。", "Passwords do not match."))
             return
           }
-          const created = await inviteRequest(token, password)
+          const verified = inviteState === "verified"
+          // Re-check expiry and password status after returning from Google.
+          const created = await inviteRequest(token, verified ? undefined : password)
           if (created.status === 410) { setInviteState("expired"); return }
           if (created.status === 409) {
             setInviteState("existing")
@@ -556,6 +590,31 @@ function TeamLoginForm({ token }: { token: string }) {
               ? t("请换用更强的密码，至少 10 个字符，最多 72 字节。", "Choose a stronger password (10+ characters, up to 72 bytes).")
               : t("暂时无法创建账号，请稍后重试。", "Unable to create the account. Try again later."))
             return
+          }
+          if (verified) {
+            const current = await created.json()
+            if (!current.needsGoogle || current.email !== email) {
+              setInviteState("existing")
+              setPassword("")
+              setError(t("账号状态已变化，请刷新邀请页面。", "Account changed. Refresh your invitation."))
+              return
+            }
+            if (new TextEncoder().encode(password).length > 72) {
+              setError(t("密码最多 72 字节。", "Use at most 72 bytes for your password."))
+              return
+            }
+            try {
+              if (!await setVerifiedPassword(token, email, password)) {
+                setInviteState("google")
+                setPassword("")
+                setRepeatPassword("")
+                setError(t("验证已过期，请重新验证。", "Verification expired. Verify again."))
+                return
+              }
+            } catch {
+              setError(t("未能设置密码，请更换密码后重试。", "Could not set password. Try a different password."))
+              return
+            }
           }
           setInviteState("existing")
         }
@@ -703,7 +762,13 @@ function TeamLoginForm({ token }: { token: string }) {
                   </InputGroup>
                 </Field>
 
-                <Field>
+                {verifyGoogle ? (
+                  <p className="text-sm text-muted-foreground">
+                    {googleReturn
+                      ? t("验证未通过，请选择与受邀邮箱一致的 Google 账号。", "Verification failed. Choose the invited Google account.")
+                      : t("请先用此邮箱验证 Google 身份，再设置平台登录密码。", "Verify this Google account to set your platform password.")}
+                  </p>
+                ) : <Field>
                   <FieldLabel htmlFor="team-login-password">
                     {creating ? t("设置密码（至少 10 个字符）", "Set password (10+ characters)") :
                       token ? t("已有账号密码", "Existing account password") : t("密码", "Password")}
@@ -742,7 +807,7 @@ function TeamLoginForm({ token }: { token: string }) {
                       </InputGroupButton>
                     </InputGroupAddon>
                   </InputGroup>
-                </Field>
+                </Field>}
 
                 {creating && (
                   <Field>
@@ -770,6 +835,7 @@ function TeamLoginForm({ token }: { token: string }) {
                   )}
                   {submitting
                     ? t("正在验证身份…", "Signing in…")
+                    : verifyGoogle ? t("使用 Google 验证身份", "Verify with Google")
                     : token ? t("加入团队并登录", "Join team and sign in") : t("登录管理后台", "Sign in")}
                 </Button>
               </FieldGroup>

@@ -1748,12 +1748,12 @@ export function DemoProvider({ children }: { children: ReactNode }) {
 
       const member = memberRows?.[0]
       if (!member) {
-        await sb.auth.signOut()
+        await sb.auth.signOut({ scope: "local" })
         clearAuthTransition()
         return { ok: false, reason: "not_team_member" }
       }
       if (!member.active) {
-        await sb.auth.signOut()
+        await sb.auth.signOut({ scope: "local" })
         clearAuthTransition()
         return { ok: false, reason: "account_disabled" }
       }
@@ -1828,7 +1828,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     )
     try {
       if (sb && isRealUser) {
-        await sb.auth.signOut()
+        await sb.auth.signOut({ scope: "local" })
       }
     } catch {
       // Local auth state is already cleared; ignore network/expired-token signOut errors.

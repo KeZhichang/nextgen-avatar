@@ -36,12 +36,19 @@ export async function handleTeamInvite(req: Request, res: ServerResponse, env = 
     const db = createClient(runtime.supabaseUrl, runtime.supabaseServiceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     })
-    const { data, error } = await db.rpc("inspect_team_invite", { p_token: token }).maybeSingle<{
-      email: string; member_name: string; registered: boolean
+    const inspect = (fn: string) => db.rpc(fn, { p_token: token }).maybeSingle<{
+      email: string; member_name: string; registered: boolean; needs_google?: boolean
     }>()
+    const result = await inspect("inspect_team_invite_login")
+    // Older test databases can still handle new users and password logins.
+    const { data, error } = result.error?.code === "PGRST202"
+      ? await inspect("inspect_team_invite")
+      : result
     if (error) return send(503, {})
     if (!data) return send(410, { error: "invalid_invite" })
-    if (password === undefined) return send(200, { email: data.email, registered: data.registered })
+    if (password === undefined) return send(200, {
+      email: data.email, registered: data.registered, needsGoogle: data.needs_google === true,
+    })
     // Never update an existing password. Only a signed-in, matching account can claim the role.
     if (data.registered) return send(409, { error: "already_registered" })
     const created = await db.auth.admin.createUser({

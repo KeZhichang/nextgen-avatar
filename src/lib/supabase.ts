@@ -7,6 +7,16 @@ const dataMode = appRuntimeEnv.dataMode
 const supabaseUrl = appRuntimeEnv.supabaseUrl
 const supabasePublishableKey = appRuntimeEnv.supabasePublishableKey
 
+export function isStudioPath(path: string) {
+  return /^\/(?:(?:zh|en)\/)?admin(?:[-/]|$)/i.test(path)
+}
+
+// Bind the whole document to one auth store. Customer logins keep their
+// existing storage key and OAuth callbacks, even for a member of the team.
+const base = import.meta.env.BASE_URL.replace(/\/+$/, "")
+export const studioSession = typeof window !== "undefined" &&
+  isStudioPath(window.location.pathname.slice(base.length))
+
 export const supabaseConfigured =
   dataMode !== "mock" && Boolean(supabaseUrl && supabasePublishableKey)
 
@@ -19,7 +29,8 @@ export function getSupabaseClient(): SupabaseClient<Database> | null {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        detectSessionInUrl: !studioSession,
+        ...(studioSession && { storageKey: `sb-${new URL(supabaseUrl!).hostname}-studio` }),
       },
     })
   }

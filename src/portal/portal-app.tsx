@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from "react"
 import { appRuntimeEnv } from "@/lib/app-env"
+import { isStudioPath, studioSession, supabaseConfigured } from "@/lib/supabase"
 import { BrandLoader } from "@/components/ui/brand-loader"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -425,11 +426,20 @@ function PortalErrorBoundary({ children }: { children: ReactNode }) {
   )
 }
 
+function SessionBoundary({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  const switching = supabaseConfigured && isStudioPath(pathname) !== studioSession
+  useEffect(() => {
+    if (switching) window.location.reload()
+  }, [switching])
+  return switching ? null : <DemoProvider>{children}</DemoProvider>
+}
+
 export function PortalApp() {
   return (
     <BrowserRouter basename={import.meta.env.BASE_URL}>
       <TooltipProvider delayDuration={300}>
-        <DemoProvider>
+        <SessionBoundary>
           <V6StudioProvider>
             <AuthTransitionOverlay />
           <PortalErrorBoundary>
@@ -501,7 +511,7 @@ export function PortalApp() {
           </PortalErrorBoundary>
           <Toaster />
           </V6StudioProvider>
-        </DemoProvider>
+        </SessionBoundary>
       </TooltipProvider>
     </BrowserRouter>
   )

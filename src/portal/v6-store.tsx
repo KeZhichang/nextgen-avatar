@@ -10,7 +10,7 @@ import {
 } from "react"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
-import { getSupabaseClient } from "@/lib/supabase"
+import { getSupabaseClient, studioSession } from "@/lib/supabase"
 import { withPortalBase } from "@/lib/portal-path"
 import { useDemo } from "./demo"
 import { createDemoProjectScenarios, demoFinalVideo } from "./v6-demo-scenarios"
@@ -1152,6 +1152,9 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     setEntitlementsError(null)
     try {
+      // Staff may also use the customer workspace. Only load their own records there.
+      const owner = studioSession ? {} : { user_id: activeUserId }
+      const customer = studioSession ? {} : { client_id: activeUserId }
       const [
         bucketsRes,
         ledgerRes,
@@ -1166,39 +1169,47 @@ export function V6StudioProvider({ children }: { children: ReactNode }) {
         sb
           .from("entitlement_buckets")
           .select("*")
+          .match(owner)
           .order("created_at", { ascending: false }),
         sb
           .from("entitlement_ledger")
           .select("*")
+          .match(owner)
           .order("created_at", { ascending: false })
           .limit(100),
         sb
           .from("avatar_profiles")
           .select("*")
+          .match(owner)
           .order("version_number", { ascending: false }),
         sb
           .from("brand_profiles")
           .select("*")
+          .match(owner)
           .order("updated_at", { ascending: false }),
         sb
           .from("video_projects")
           .select("*")
+          .match(customer)
           .order("updated_at", { ascending: false }),
         sb
           .from("avatar_candidate_sets")
           .select("*")
+          .match(customer)
           .order("round_number", { ascending: false }),
         sb
           .from("project_action_items")
           .select("*")
+          .match(customer)
           .order("created_at", { ascending: false }),
-        sb
-          .from("project_notes")
-          .select("*")
-          .order("created_at", { ascending: true }),
+        studioSession
+          ? sb.from("project_notes").select("*").order("created_at", { ascending: true })
+          : sb.from("project_notes").select("*,video_projects!inner(client_id)")
+              .eq("video_projects.client_id", activeUserId).order("created_at", { ascending: true }),
         sb
           .from("consent_records")
           .select("*")
+          .match(owner)
           .order("accepted_at", { ascending: false }),
       ])
 
