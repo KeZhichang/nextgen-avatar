@@ -4704,46 +4704,6 @@ function readSavedPlannerProfile(accountKey: string): WizardSavedPlannerProfile 
   }
 }
 
-function buildFallbackWizardScript(
-  direction: string,
-  title: string,
-  language: "zh-CN" | "en" | "es",
-  about?: ProjectAboutSnapshot
-): string {
-  const topic = direction.trim() || title.trim()
-  const roleHint = (about?.industryOther || about?.industry || "").trim()
-  if (language === "en") {
-    return [
-      `When people ask about ${topic || "getting started"}, most skip the step that changes the outcome.`,
-      roleHint
-        ? `In ${roleHint} work, clarity upfront saves time and prevents costly back-and-forth later.`
-        : `Getting the core priorities right upfront saves time and avoids costly rework later.`,
-      topic
-        ? `Here is the key point to focus on: ${topic}.`
-        : `Focus on one clear decision at a time before committing your resources.`,
-      `If you want a practical checklist for your own situation, reach out and let's walk through it together.`,
-    ].join(" ")
-  }
-  if (language === "es") {
-    return [
-      `Cuando se trata de ${topic || "tomar una mejor decisión"}, muchos pasan por alto el punto clave desde el inicio.`,
-      `Tener claridad sobre tus prioridades ahorra tiempo y evita errores costosos después.`,
-      `Empieza por definir el objetivo principal${topic ? `: ${topic}` : ""} y da el siguiente paso con un plan concreto.`,
-      `Si quieres revisar cómo aplicarlo a tu caso, escríbenos y lo vemos juntos.`,
-    ].join(" ")
-  }
-  return [
-    `很多人聊到「${topic || "这个核心问题"}」时，最容易忽略的其实是第一步该怎么判断。`,
-    roleHint
-      ? `在实际服务客户的过程中，先把关键边界理清，往往能少走很多弯路。`
-      : `真正拉开差距的，往往不是做得有多复杂，而是有没有把重点说透。`,
-    topic
-      ? `围绕你提到的方向，可以重点展开：${topic}，用 1 个具体场景帮观众建立直观信任。`
-      : `建议先点明常见误区，再给出可直接落地的判断标准。`,
-    `如果你也想把这部分内容落到实际场景里，欢迎留言或私信预约进一步沟通。`,
-  ].join("\n\n")
-}
-
 // ============================================================================
 // Step 5 — Your Video (Content, Language & Specs)
 // ============================================================================
@@ -4793,7 +4753,7 @@ export function StepVideoContent({
     angle: string
     scriptPreview: string
   } | null>(null)
-  const [aiFallbackNotice, setAiFallbackNotice] = useState<string | null>(null)
+
 
   const aiScriptLang: PlannerLang =
     contentSpec.spokenLanguage === "zh-CN" ||
@@ -4849,7 +4809,6 @@ export function StepVideoContent({
     setStreamRunId(nextRunId)
     setGeneratingScript(true)
     setStreamingPreview({ title: "", angle: "", scriptPreview: "" })
-    setAiFallbackNotice(null)
 
     const accountKey = authUser?.id || data.account.email || "demo"
     const savedProfile = readSavedPlannerProfile(accountKey)
@@ -4911,9 +4870,7 @@ export function StepVideoContent({
 
       const contentType = res.headers.get("content-type") || ""
       if (res.ok && contentType.includes("text/event-stream")) {
-        let streamProducedScript = false
-        let streamError: string | null = null
-
+        const result: { script?: string; title?: string } = {}
         await consumeSseStream(res, (event, eventData) => {
           if (event === "preview") {
             setStreamingPreview({
@@ -4938,38 +4895,24 @@ export function StepVideoContent({
             }
             const generatedScript = raw.scriptText?.trim()
             if (generatedScript) {
-              streamProducedScript = true
-              onChange((prev) => ({
-                ...prev,
-                scriptOption: "supplied",
-                scriptText: generatedScript,
-              }))
-              if (!cleanTitle && raw.title?.trim()) {
-                onTitleChange(raw.title.trim())
-              }
+              result.script = generatedScript
+              result.title = raw.title?.trim()
             }
-            return
-          }
-
-          if (event === "error") {
-            streamError =
-              typeof eventData.message === "string"
-                ? eventData.message
-                : "stream_error"
           }
         })
-
-        if (streamProducedScript) {
-          toast.success(
-            t("AI 已生成口播稿。", "AI script generated.")
-          )
+        const generatedScript = result.script
+        if (generatedScript) {
+          if (!cleanTitle && result.title) onTitleChange(result.title)
+          onChange((prev) => ({
+            ...prev,
+            scriptOption: "supplied",
+            scriptText: generatedScript,
+          }))
+          toast.success(t("AI 已生成口播稿。", "AI script generated."))
           return
         }
-        if (streamError) {
-          throw new Error(streamError)
-        }
       } else {
-        const payload = (await res.json().catch(() => ({}))) as {
+        const payload = (await res.json()) as {
           items?: Array<{ title?: string; scriptText?: string }>
         }
         const generated = payload.items?.[0]
@@ -4989,30 +4932,13 @@ export function StepVideoContent({
           return
         }
       }
+      throw new Error("empty_script")
     } catch {
-      // Fallback handled cleanly below
+      toast.error(t("系统忙碌中，请稍后重试。", "The system is busy. Please try again shortly."))
     } finally {
       setGeneratingScript(false)
       setStreamingPreview(null)
     }
-
-    const fallbackScript = buildFallbackWizardScript(
-      direction,
-      cleanTitle,
-      plannerLang,
-      about
-    )
-    onChange((prev) => ({
-      ...prev,
-      scriptOption: "supplied",
-      scriptText: fallbackScript,
-    }))
-    setAiFallbackNotice(
-      t(
-        "当前处于演示回退模式，已根据您的方向生成示例稿；配置 AI 密钥后将实时流式生成。",
-        "Preview fallback active: generated a sample script. Connect an AI key for live streaming."
-      )
-    )
   }
 
   return (
@@ -5333,14 +5259,6 @@ export function StepVideoContent({
                         : t("AI 生成口播稿", "Generate script")}
                   </Button>
                 </div>
-
-                {aiFallbackNotice && (
-                  <Alert>
-                    <AlertDescription className="text-xs">
-                      {aiFallbackNotice}
-                    </AlertDescription>
-                  </Alert>
-                )}
 
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {zh ? (

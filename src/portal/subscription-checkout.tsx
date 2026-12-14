@@ -2337,8 +2337,8 @@ function PlanCheckout() {
                       </span>
                       <span className="text-xs text-muted-foreground">
                         {t(
-                          `含 ${selectedCredits} 条 1080P 成片（每条 60 秒内）`,
-                          `${selectedCredits} × 1080P video ${selectedCredits === 1 ? "credit" : "credits"} (up to 60s)`
+                          `含 ${selectedCredits} 条成片（每条 60 秒内）`,
+                          `${selectedCredits} × video ${selectedCredits === 1 ? "credit" : "credits"} (up to 60s)`
                         )}
                       </span>
                     </div>

@@ -91,9 +91,9 @@
 
   function buildFeatures(plan) {
     const countText = chinese
-      ? plan.count + " 条 1080P 高清数字人短视频"
+      ? plan.count + " 条 数字人短视频"
       : plan.count +
-        " short-form 1080P avatar " +
+        " short-form avatar " +
         (plan.count === 1 ? "video" : "videos")
     if (chinese) {
       return [

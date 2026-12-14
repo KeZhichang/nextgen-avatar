@@ -574,7 +574,7 @@ function ChatPanel({
             versionRef: {
               id: "final",
               type: "final",
-              note: t("1080P 无水印正式交付版", "1080P watermark-free final"),
+              note: t("无水印正式交付版", "Watermark-free final"),
             },
           },
         ]

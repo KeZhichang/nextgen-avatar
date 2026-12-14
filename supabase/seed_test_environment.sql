@@ -280,9 +280,9 @@ begin
     insert into public.order_messages (order_id, sender_user_id, sender_side, body, metadata) values
       ('NGA-20261125-DONE', v_client_uid, 'client', 'Here is our presenter photo and 45-second intro script for the trial video.', '{}'::jsonb),
       ('NGA-20261125-DONE', v_producer_uid, 'studio', 'Materials confirmed! Rendering your trial presenter preview now.', '{}'::jsonb),
-      ('NGA-20261125-DONE', v_client_uid, 'client', 'Looks super natural and lip-sync is spot on. Approved for final 1080P delivery!', '{}'::jsonb),
-      ('NGA-20261125-DONE', v_producer_uid, 'studio', '1080P final video has been delivered. Thank you for working with NextGen Avatar!',
-        '{"versionRef":{"id":"final","type":"final","itemIndex":1,"note":"1080P 正式成片已交付。"}}'::jsonb);
+      ('NGA-20261125-DONE', v_client_uid, 'client', 'Looks super natural and lip-sync is spot on. Approved for final delivery!', '{}'::jsonb),
+      ('NGA-20261125-DONE', v_producer_uid, 'studio', 'The final video has been delivered. Thank you for working with NextGen Avatar!',
+        '{"versionRef":{"id":"final","type":"final","itemIndex":1,"note":"正式成片已交付。"}}'::jsonb);
   end if;
 
   -- 3.8 写入真实视频版本记录（使用静态可播放示例 MP4 方便直接在线预览，后续上传的新版本将直传 R2）
@@ -299,8 +299,8 @@ begin
     (
       'NGA-20261125-DONE', 1, 'Trial Digital Presenter', 'final', 'final',
       '/marketing/assets/media/6a985fcdcf28d63365089e91.mp4',
-      'Northstar_Trial_1080P_Final.mp4',
-      '1080P 正式成片已交付。',
+      'Northstar_Trial_Final.mp4',
+      '正式成片已交付。',
       v_admin_uid
     )
   on conflict (order_id, item_index, version_code) do nothing;

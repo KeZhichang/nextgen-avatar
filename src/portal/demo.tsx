@@ -462,7 +462,7 @@ const defaultDemoNotifications: NotificationItem[] = [
     titleZh: "正式无水印成片已交付",
     titleEn: "Your video is ready to download",
     bodyZh: "Client Welcome & Brand Story · 可在订单与审片页随时播放和下载原文件",
-    bodyEn: "Client Welcome & Brand Story · Watch online or download the 1080P master anytime",
+    bodyEn: "Client Welcome & Brand Story · Watch online or download the master anytime",
     isRead: true,
     createdAt: new Date(Date.now() - 24 * 3600_000).toISOString(),
   },

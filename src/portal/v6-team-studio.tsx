@@ -1364,7 +1364,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
     fileName: string
   } | null>(null)
   const [uploadingDelivery, setUploadingDelivery] = useState(false)
-  const [deliveryRes, setDeliveryRes] = useState("1080p")
+  const [deliveryRes, setDeliveryRes] = useState("original")
   const [deliveryNotes, setDeliveryNotes] = useState("")
   const [publishingDelivery, setPublishingDelivery] = useState(false)
   const [approvingId, setApprovingId] = useState<string | null>(null)
@@ -2448,7 +2448,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                       </span>
                     </div>
                     <CardDescription className="text-xs">
-                      {pendingDelivery.fileName} · {pendingDelivery.resolution} ·{" "}
+                      {pendingDelivery.fileName} · {pendingDelivery.resolution === "original" ? t("以文件为准", "As uploaded") : pendingDelivery.resolution} ·{" "}
                       {pendingDelivery.aspectRatio}
                       {pendingDelivery.notes
                         ? ` · ${pendingDelivery.notes}`
@@ -2652,7 +2652,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                                 fileName: `${project.title
                                   .toLowerCase()
                                   .replace(/[^a-z0-9]+/g, "-")
-                                  .slice(0, 28) || "nextgen-master"}-1080p.mp4`,
+                                  .slice(0, 28) || "nextgen-master"}-final.mp4`,
                               })
                             }}
                           >
@@ -2684,7 +2684,7 @@ function StudioProjectDetailPanel({ project }: { project: VideoProject }) {
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            <SelectItem value="1080p">1080p HD</SelectItem>
+                            <SelectItem value="original">{t("以文件为准", "As uploaded")}</SelectItem>
                             <SelectItem value="4K">4K UHD</SelectItem>
                           </SelectGroup>
                         </SelectContent>

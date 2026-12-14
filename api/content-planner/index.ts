@@ -767,15 +767,15 @@ export async function handleContentPlannerRequest(
   if (!config.enabled) {
     return sendJson(res, 503, {
       code: "planner_disabled",
-      message: "AI Content Planner is currently disabled by administrator.",
+      message: "Please try again shortly.",
     })
   }
 
-  const { key, envVarName } = resolveProviderApiKey(config.provider, env)
+  const { key } = resolveProviderApiKey(config.provider, env)
   if (!key) {
     return sendJson(res, 503, {
       code: "missing_api_key",
-      message: `AI provider key (${envVarName}) is not configured on the server yet.`,
+      message: "Please try again shortly.",
     })
   }
 
@@ -867,7 +867,7 @@ export async function handleContentPlannerRequest(
       })
       return sendJson(res, 422, {
         code: "website_unavailable",
-        message,
+        message: "Please try again shortly.",
       })
     }
   }
@@ -1105,7 +1105,7 @@ export async function handleContentPlannerRequest(
           status: "error",
           errorCode: message.slice(0, 120),
         })
-        writeSseEvent(res, "error", { message })
+        writeSseEvent(res, "error", { message: "Please try again shortly." })
       } finally {
         if (!res.writableEnded) res.end()
       }
@@ -1231,7 +1231,7 @@ export async function handleContentPlannerRequest(
       })
       return sendJson(res, 502, {
         code: "generation_failed",
-        message,
+        message: "Please try again shortly.",
       })
     }
   }
@@ -1310,7 +1310,7 @@ export async function handleContentPlannerRequest(
           status: "error",
           errorCode: message.slice(0, 120),
         })
-        writeSseEvent(res, "error", { message })
+        writeSseEvent(res, "error", { message: "Please try again shortly." })
       } finally {
         if (!res.writableEnded) res.end()
       }
@@ -1353,8 +1353,9 @@ export async function handleContentPlannerRequest(
         completion.content
       )
 
+      if (!parsed.scriptText?.trim()) throw new Error("empty_rewrite")
       return sendJson(res, 200, {
-        scriptText: String(parsed.scriptText || scriptText),
+        scriptText: parsed.scriptText,
         summary: String(parsed.summary || instruction),
         model: completion.model,
         usage: {
@@ -1377,7 +1378,7 @@ export async function handleContentPlannerRequest(
       })
       return sendJson(res, 502, {
         code: "rewrite_failed",
-        message,
+        message: "Please try again shortly.",
       })
     }
   }

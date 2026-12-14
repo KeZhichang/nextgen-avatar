@@ -115,12 +115,12 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
         : `[NextGen Avatar] Your watermark-free final video is ready (#${input.orderId})`,
       badge: zh ? "成片已交付" : "FINAL DELIVERED",
       preheader: zh
-        ? `项目「${input.projectTitle}」的 1080P 无水印正式成片已上传至工作台。`
-        : `Your 1080P watermark-free final delivery for "${input.projectTitle}" is ready to download.`,
+        ? `项目「${input.projectTitle}」的无水印正式成片已上传至工作台。`
+        : `Your watermark-free final delivery for "${input.projectTitle}" is ready to download.`,
       heading: zh ? "正式成片已完成交付" : "Final video delivered",
       lead: zh
-        ? "1080P 无水印正式成片已上传至您的订单工作台，您可随时在线播放或一键下载保存。"
-        : "Your 1080P watermark-free final video is now live in your order workspace for playback and download.",
+        ? "无水印正式成片已上传至您的订单工作台，您可随时在线播放或一键下载保存。"
+        : "Your watermark-free final video is now live in your order workspace for playback and download.",
       cta: zh ? "查看并下载成片" : "Download final video",
     },
     project_submitted: {
@@ -191,12 +191,12 @@ export function renderTransactionalEmail(input: TransactionalEmailInput): {
         : `[NextGen Avatar] Your finished video is ready to download: ${input.projectTitle}`,
       badge: zh ? "成片已交付" : "READY TO DOWNLOAD",
       preheader: zh
-        ? `项目「${input.projectTitle}」的 1080P 无水印正式成片已交付至您的工作台。`
-        : `Your 1080P watermark-free video for "${input.projectTitle}" is ready to watch and download.`,
+        ? `项目「${input.projectTitle}」的无水印正式成片已交付至您的工作台。`
+        : `Your watermark-free video for "${input.projectTitle}" is ready to watch and download.`,
       heading: zh ? "您的数字人视频已正式交付" : "Your finished video is ready",
       lead: zh
-        ? "1080P 无水印 MP4 成片已上传至您的「订单与审片」页面，您可随时在线播放、下载保存，或按需提交修订说明。"
-        : "Your watermark-free 1080P MP4 video is live in Orders & Review. Watch online, download directly, or submit structured revision notes if needed.",
+        ? "无水印 MP4 成片已上传至您的「订单与审片」页面，您可随时在线播放、下载保存，或按需提交修订说明。"
+        : "Your watermark-free MP4 video is live in Orders & Review. Watch online, download directly, or submit structured revision notes if needed.",
       cta: zh ? "观看并下载成片" : "Watch & download video",
     },
     revision_delivered: {

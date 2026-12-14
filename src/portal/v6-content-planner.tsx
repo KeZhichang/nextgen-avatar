@@ -254,117 +254,6 @@ function makePeriodLabel(zh: boolean) {
   return zh ? `${y} 年 ${m} 月内容计划` : `${y}-${m} Content Plan`
 }
 
-function buildLocalFallbackItems(
-  profile: BusinessProfile,
-  count: number,
-  language: PlannerLang,
-  focusNote: string
-): PlanItem[] {
-  const role = profile.roleLabel || (language === "zh-CN" ? "专业顾问" : "Business Advisor")
-  const service = parseList(profile.servicesText)[0] || (language === "zh-CN" ? "核心服务" : "core service")
-  const audience = parseList(profile.audiencesText)[0] || (language === "zh-CN" ? "目标客户" : "prospective clients")
-  const focusSuffix = focusNote
-    ? language === "zh-CN"
-      ? `（结合本期重点：${focusNote.slice(0, 28)}）`
-      : ` (Focus: ${focusNote.slice(0, 32)})`
-    : ""
-
-  const templates =
-    language === "zh-CN"
-      ? [
-          {
-            title: `选择${service}前，${audience}最容易忽略的 3 个判断标准${focusSuffix}`,
-            angle: "先讲决策顺序与常见误区，帮助客户建立理性评估框架。",
-            pillar: "决策指南",
-            whySelected: `贴合你的「${role}」定位，直接回答${audience}首次咨询前的高频顾虑。`,
-            suggestedStyle: "presenter" as const,
-            scriptText: `很多${audience}在了解${service}时，一上来就只比价格，结果后面反而多花了不少时间和成本。\n\n作为${role}，我通常建议先看三件事：第一，你的真实目标和时间节点是什么；第二，方案里哪些条款和细节会影响最终结果；第三，服务方有没有清晰的交付流程，而不是口头承诺。\n\n把这三点理顺，你再去做横向对比，会发现很多看似划算的选项其实并不适合你。如果你正在评估下一步怎么选，可以把你的情况发给我，我们一起把清单过一遍。`,
-          },
-          {
-            title: `第一次和我沟通${service}，我会先帮你核对哪 3 件事？`,
-            angle: "透明展示服务流程，降低新客户首次联系的心理门槛。",
-            pillar: "流程拆解",
-            whySelected: "把专业工作方法可视化，提升信任度并减少重复沟通。",
-            suggestedStyle: "presenter" as const,
-            scriptText: `不少客户在正式预约前都会问：第一次沟通需要准备什么？会不会一上来就被推销？\n\n其实完全不会。我们第一次聊${service}，核心就做三件事：先确认你目前的现状和限制条件；再帮你把可行路径和潜在风险摆在桌面上；最后给出一份清晰的下一步清单，决定权完全在你手里。\n\n好的合作从来不是催着做决定，而是让你把账算明白、把路看清楚。需要准备清单的话，随时联系我领取。`,
-          },
-          {
-            title: `为什么同样做${service}，最终体验差距这么大？`,
-            angle: "对比常见做法与专业细节差异，突出自身服务方法。",
-            pillar: "专业对比",
-            whySelected: "适合打造差异化个人品牌，适合用电影感多镜头呈现。",
-            suggestedStyle: "cinematic" as const,
-            scriptText: `市面上讲${service}的人很多，但真正做到位和草草走流程，差距往往藏在细节里。\n\n同样一个需求，如果前期没有做充分的评估和方案对齐，执行到一半就很容易出现返工、延期或者预期落差。我的做法是在动工之前，把关键节点、风险预案和衡量标准全部书面确认清楚。\n\n这样客户全程心里有底，不用天天盯着进度问。如果你也更看重省心和确定性，欢迎预约一次简短的沟通。`,
-          },
-          {
-            title: `关于${service}，最近客户问得最多的一个误区`,
-            angle: "针对性澄清一个高频误解，给出务实建议。",
-            pillar: "误区澄清",
-            whySelected: "常青高完播题型，便于引发评论追问并衍生下一期选题。",
-            suggestedStyle: "presenter" as const,
-            scriptText: `最近几乎每周都有${audience}来问我同一个问题：做${service}是不是越早定越划算，还是应该再等等看？\n\n其实没有一刀切的答案。真正决定时机的，不是别人怎么说，而是你自己的预算节奏、时间窗口和抗风险能力。盲目赶时间容易踩坑，一味观望又可能错过合适节点。\n\n最稳妥的方式，是先做一次客观评估，明确你的底线和备选方案。如果你拿不准现在是不是好时机，欢迎留言告诉我你的具体情况。`,
-          },
-        ]
-      : [
-          {
-            title: `3 things ${audience} often overlook before choosing ${service}${focusSuffix}`,
-            angle: "Give prospective clients a calm, structured checklist before they compare quotes.",
-            pillar: "Decision guide",
-            whySelected: `Matches your role as ${role} and answers a top pre-consultation question.`,
-            suggestedStyle: "presenter" as const,
-            scriptText: `When ${audience} start looking into ${service}, it's tempting to compare price first and sort out the details later. Most of the time, that's what creates expensive surprises down the road.\n\nAs a ${role}, I recommend checking three things upfront: first, your real timeline and constraints; second, which terms or scope details actually affect your outcome; and third, whether there is a transparent process from start to finish.\n\nOnce those three pieces are clear, comparing options gets much simpler. If you're weighing your next step, reach out and we can walk through your checklist together.`,
-          },
-          {
-            title: `What actually happens in a first ${service} consultation?`,
-            angle: "Demystify the onboarding process so hesitant prospects feel comfortable reaching out.",
-            pillar: "Process clarity",
-            whySelected: "Builds immediate trust and saves repetitive pre-sales explanations.",
-            suggestedStyle: "presenter" as const,
-            scriptText: `A lot of people hold off on booking a first call because they aren't sure what to prepare—or they worry it'll turn into a hard sales pitch.\n\nHere's what we actually cover in our first conversation about ${service}: we look at where you are today, map out the realistic options along with their trade-offs, and leave you with a simple next-step checklist.\n\nNo pressure and no guesswork—just clarity so you can decide on your own timeline. Whenever you're ready, send a message to schedule a quick review.`,
-          },
-          {
-            title: `Why two similar ${service} plans can deliver very different results`,
-            angle: "Contrast surface-level execution with disciplined planning and communication.",
-            pillar: "Differentiation",
-            whySelected: "Great brand-positioning piece suited for Cinematic visual storytelling.",
-            suggestedStyle: "cinematic" as const,
-            scriptText: `On paper, most ${service} offers can sound pretty similar. The real difference usually shows up halfway through the work.\n\nWhen expectations, milestones, and edge cases aren't aligned upfront, small misunderstandings turn into delays and rework. That's why my approach puts the heavy lifting at the beginning—defining clear checkpoints and keeping every decision documented.\n\nIf you value predictability and clear communication, let's talk about what that looks like for your situation.`,
-          },
-          {
-            title: `The most common myth ${audience} hear about ${service}`,
-            angle: "Address a recurring misconception directly with practical, balanced advice.",
-            pillar: "Myth busting",
-            whySelected: "Evergreen engagement format that naturally invites follow-up questions.",
-            suggestedStyle: "presenter" as const,
-            scriptText: `Almost every week, ${audience} ask me whether they should move forward with ${service} right away or wait for conditions to change.\n\nThe honest answer is that timing depends less on headlines and more on your specific goals, budget, and flexibility. Rushing without a plan creates avoidable risk—while waiting without clear criteria just stalls progress.\n\nStart by defining the exact conditions that make sense for you. If you'd like a second pair of eyes on your plan, drop your question below or reach out directly.`,
-          },
-        ]
-
-  return Array.from({ length: count }).map((_, idx) => {
-    const tpl = templates[idx % templates.length]
-    const id = `item-${Date.now()}-${idx + 1}`
-    return {
-      id,
-      title: tpl.title,
-      angle: tpl.angle,
-      pillar: tpl.pillar,
-      whySelected: tpl.whySelected,
-      suggestedStyle: tpl.suggestedStyle,
-      scriptText: tpl.scriptText,
-      claimNotes: [],
-      status: "draft_ready",
-      versions: [
-        {
-          id: `v1-${id}`,
-          text: tpl.scriptText,
-          note: language === "zh-CN" ? "初稿生成" : "Initial draft",
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    }
-  })
-}
-
 async function getAccessToken(): Promise<string | null> {
   const client = getSupabaseClient()
   if (!client) return null
@@ -482,7 +371,7 @@ function AccountPlanner() {
   const [customRewrite, setCustomRewrite] = useState("")
   const [reviewItemId, setReviewItemId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null)
+  const busyMessage = t("系统忙碌中，请稍后重试。", "The system is busy. Please try again shortly.")
   const [pacingConfig, setPacingConfig] =
     useState<PlannerPacingConfig>(readLocalPacing)
 
@@ -681,7 +570,7 @@ function AccountPlanner() {
       if (!res.ok || !payload.extracted) {
         setWebsiteError(
           t(
-            "暂时无法读取该官网内容（可能受防爬限制或服务端尚未配置 AI 密钥），您可以直接切换到「手动描述业务」继续。",
+            "暂时无法读取该官网内容，您可以直接切换到「手动描述业务」继续。",
             "We couldn't read that website right now. Switch to manual description to continue."
           )
         )
@@ -764,7 +653,6 @@ function AccountPlanner() {
     setGenerating(true)
     setPlanResultTab("current")
     setStreamingPreview(null)
-    setFallbackNotice(null)
     const countNum = Number(planCount)
     const avoidTitles = plans
       .flatMap((p) => p.items.map((i) => i.title))
@@ -801,7 +689,7 @@ function AccountPlanner() {
       const contentType = res.headers.get("content-type") || ""
       if (res.ok && contentType.includes("text/event-stream")) {
         const now = new Date().toISOString()
-        const planId = `plan-${Date.now()}`
+        const planId = `plan-${Date.parse(now)}`
         const streamedPlan: ContentPlan = {
           id: planId,
           periodLabel: makePeriodLabel(zh),
@@ -813,7 +701,6 @@ function AccountPlanner() {
         }
 
         const basePlans = plans
-        let streamError: string | null = null
 
         setPlans([streamedPlan, ...basePlans])
         setActivePlanId(planId)
@@ -890,15 +777,10 @@ function AccountPlanner() {
             setStreamingPreview(null)
             return
           }
-
-          if (event === "error") {
-            streamError =
-              typeof data.message === "string" ? data.message : "stream_error"
-          }
         })
 
         setStreamingPreview(null)
-        if (streamedPlan.items.length > 0) {
+        if (streamedPlan.items.length && streamedPlan.items.every((item) => item.scriptText.trim())) {
           persistPlans([
             { ...streamedPlan, items: [...streamedPlan.items] },
             ...basePlans,
@@ -910,11 +792,6 @@ function AccountPlanner() {
             )
           )
           return
-        }
-        // Revert empty shell if stream failed before first item
-        setPlans(basePlans)
-        if (streamError) {
-          throw new Error(streamError)
         }
       } else {
         const payload = (await res.json()) as {
@@ -931,10 +808,10 @@ function AccountPlanner() {
           code?: string
         }
 
-        if (res.ok && payload.items && payload.items.length > 0) {
+        if (res.ok && payload.items?.length && payload.items.every((item) => item.scriptText?.trim())) {
           const now = new Date().toISOString()
           const nextPlan: ContentPlan = {
-            id: `plan-${Date.now()}`,
+            id: `plan-${Date.parse(now)}`,
             periodLabel: makePeriodLabel(zh),
             focusNote: focusNote.trim(),
             language: planLang,
@@ -975,54 +852,11 @@ function AccountPlanner() {
         }
       }
 
-      // Graceful local demo fallback when server key is not yet set
-      const localItems = buildLocalFallbackItems(
-        profile,
-        countNum,
-        planLang,
-        focusNote
-      )
-      const fallbackPlan: ContentPlan = {
-        id: `plan-${Date.now()}`,
-        periodLabel: makePeriodLabel(zh),
-        focusNote: focusNote.trim(),
-        language: planLang,
-        modelUsed: "local-preview",
-        createdAt: new Date().toISOString(),
-        items: localItems,
-      }
-      persistPlans([fallbackPlan, ...plans])
-      setActivePlanId(fallbackPlan.id)
-      setFallbackNotice(
-        t(
-          "演示模式：当前使用本地示例稿，配置 AI 密钥后可实时生成。",
-          "Preview mode: showing sample scripts until an AI key is configured."
-        )
-      )
+      throw new Error("empty_plan")
     } catch {
-      const localItems = buildLocalFallbackItems(
-        profile,
-        countNum,
-        planLang,
-        focusNote
-      )
-      const fallbackPlan: ContentPlan = {
-        id: `plan-${Date.now()}`,
-        periodLabel: makePeriodLabel(zh),
-        focusNote: focusNote.trim(),
-        language: planLang,
-        modelUsed: "local-preview",
-        createdAt: new Date().toISOString(),
-        items: localItems,
-      }
-      persistPlans([fallbackPlan, ...plans])
-      setActivePlanId(fallbackPlan.id)
-      setFallbackNotice(
-        t(
-          "暂未连通 AI 接口，已展示本地示例稿。",
-          "AI unavailable; showing local sample drafts."
-        )
-      )
+      setPlans(plans)
+      setActivePlanId(activePlanId)
+      toast.error(busyMessage)
     } finally {
       setStreamingPreview(null)
       setGenerating(false)
@@ -1106,7 +940,6 @@ function AccountPlanner() {
       const contentType = res.headers.get("content-type") || ""
 
       if (res.ok && contentType.includes("text/event-stream")) {
-        let streamError: string | null = null
         await consumeSseStream(res, (event, data) => {
           if (event === "preview") {
             setReplacingPreview({
@@ -1134,14 +967,7 @@ function AccountPlanner() {
             }
             return
           }
-          if (event === "error") {
-            streamError =
-              typeof data.message === "string" ? data.message : "replace_failed"
-          }
         })
-        if (!replacement && streamError) {
-          throw new Error(streamError)
-        }
       } else {
         const payload = (await res.json()) as { items?: ReplacementPayload[] }
         if (res.ok && payload.items?.[0]) {
@@ -1149,14 +975,8 @@ function AccountPlanner() {
         }
       }
 
-      const finalReplacement =
-        replacement ??
-        buildLocalFallbackItems(
-          profile,
-          1,
-          targetLang,
-          activePlan.focusNote
-        )[0]
+      const finalReplacement = replacement as ReplacementPayload | null
+      if (!finalReplacement?.scriptText?.trim()) throw new Error("empty_topic")
 
       const now = new Date().toISOString()
       updatePlanItem(targetPlanId, item.id, () => ({
@@ -1186,7 +1006,7 @@ function AccountPlanner() {
         )
       )
     } catch {
-      toast.error(t("换题失败，请重试", "Failed to replace topic"))
+      toast.error(busyMessage)
     } finally {
       setReplacingPreview(null)
       setReplacingId(null)
@@ -1221,7 +1041,6 @@ function AccountPlanner() {
       const contentType = res.headers.get("content-type") || ""
       if (res.ok && contentType.includes("text/event-stream")) {
         let streamedText = ""
-        let streamError: string | null = null
 
         await consumeSseStream(res, (event, data) => {
           if (event === "delta" && typeof data.text === "string") {
@@ -1230,22 +1049,14 @@ function AccountPlanner() {
             return
           }
 
-          if (event === "done" && typeof data.scriptText === "string") {
-            streamedText = data.scriptText.trim()
+          if (event === "done") {
+            streamedText = typeof data.scriptText === "string" ? data.scriptText.trim() : ""
             return
-          }
-
-          if (event === "error") {
-            streamError =
-              typeof data.message === "string" ? data.message : "rewrite_failed"
           }
         })
 
-        if (streamError && !streamedText.trim()) {
-          throw new Error(streamError)
-        }
-
-        const revised = streamedText.trim() || originalScript
+        const revised = streamedText.trim()
+        if (!revised) throw new Error("empty_rewrite")
         updatePlanItem(targetPlanId, targetItemId, (prev) => ({
           ...prev,
           scriptText: revised,
@@ -1266,15 +1077,7 @@ function AccountPlanner() {
       }
 
       const payload = (await res.json()) as { scriptText?: string }
-      if (!res.ok || !payload.scriptText) {
-        toast.info(
-          t(
-            "当前未连通实时 AI 改稿接口，您可以直接在下方文本框中手动修改并保存。",
-            "Live AI rewrite endpoint is not configured yet—you can edit the script directly below."
-          )
-        )
-        return
-      }
+      if (!res.ok || !payload.scriptText?.trim()) throw new Error("empty_rewrite")
       const revised = payload.scriptText.trim()
       updatePlanItem(targetPlanId, targetItemId, (prev) => ({
         ...prev,
@@ -1293,7 +1096,7 @@ function AccountPlanner() {
       setCustomRewrite("")
       toast.success(t("已生成改稿新版本，请重新确认", "Revised version created"))
     } catch {
-      toast.error(t("改稿请求失败，请手动编辑或重试", "Rewrite failed"))
+      toast.error(busyMessage)
     } finally {
       setRewritingPreview("")
       setRewriting(false)
@@ -1753,16 +1556,6 @@ function AccountPlanner() {
                   </div>
                 </CardContent>
               </Card>
-
-              {fallbackNotice && (
-                <Alert>
-                  <Info aria-hidden="true" />
-                  <AlertTitle>
-                    {t("本地预览模式提示", "Local preview drafts")}
-                  </AlertTitle>
-                  <AlertDescription>{fallbackNotice}</AlertDescription>
-                </Alert>
-              )}
 
               {/* Generated Plan & History Tabs */}
               <Tabs

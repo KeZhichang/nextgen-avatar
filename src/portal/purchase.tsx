@@ -458,8 +458,8 @@ function AuthForm({ destination }: { destination: string }) {
             </CardTitle>
             <CardDescription className="text-xs">
               {t(
-                "查看订单进度、在线审片确认与下载 1080P 正式成片",
-                "Manage your avatar video orders, reviews, and 1080P deliveries."
+                "查看订单进度、在线审片确认与下载正式成片",
+                "Manage your avatar video orders, reviews, and deliveries."
               )}
             </CardDescription>
           </CardHeader>
@@ -1547,8 +1547,8 @@ function CheckoutForm() {
                       <span className="text-xs font-medium text-white/75 tabular-nums">
                         USD ·{" "}
                         {t(
-                          `${quotedPlan.count} 条 1080P 成片（约 ${formatDollars(Math.round((quotedPlan.price / quotedPlan.count) * 100) / 100)}/条）`,
-                          `${quotedPlan.count} × 1080P videos (~${formatDollars(Math.round((quotedPlan.price / quotedPlan.count) * 100) / 100)}/vid)`
+                          `${quotedPlan.count} 条成片（约 ${formatDollars(Math.round((quotedPlan.price / quotedPlan.count) * 100) / 100)}/条）`,
+                          `${quotedPlan.count} × videos (~${formatDollars(Math.round((quotedPlan.price / quotedPlan.count) * 100) / 100)}/vid)`
                         )}
                       </span>
                     </div>
@@ -1603,8 +1603,8 @@ function CheckoutForm() {
                       </span>
                       <span className="text-xs leading-relaxed text-muted-foreground">
                         {t(
-                          "1080P 无水印正式成片 · 含专属制作师精制、在线审片修订及人物档案留存",
-                          "1080P watermark-free masters · Dedicated producer, online review & reusable presenter profile"
+                          "无水印正式成片 · 含专属制作师精制、在线审片修订及人物档案留存",
+                          "Watermark-free masters · Dedicated producer, online review & reusable presenter profile"
                         )}
                       </span>
                     </div>
@@ -1756,8 +1756,8 @@ function CheckoutForm() {
                   </CardTitle>
                   <CardDescription className="text-xs">
                     {t(
-                      "无建档费 · 含专属数字人 · 1080P 交付",
-                      "No setup fee · Custom avatar · 1080P delivery"
+                      "无建档费 · 含专属数字人",
+                      "No setup fee · Custom avatar"
                     )}
                   </CardDescription>
                 </div>
@@ -2378,8 +2378,8 @@ function CheckoutForm() {
                   </span>
                   <span className="text-xs text-muted-foreground">
                     {t(
-                      `${plan.count} 条 1080P 成片配额`,
-                      `${plan.count} × 1080P video ${plan.count === 1 ? "credit" : "credits"}`
+                      `${plan.count} 条成片配额`,
+                      `${plan.count} × video ${plan.count === 1 ? "credit" : "credits"}`
                     )}
                   </span>
                 </div>
